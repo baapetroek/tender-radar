@@ -56,12 +56,11 @@ UNIT
 
 cat > /etc/systemd/system/tender-radar.timer <<UNIT
 [Unit]
-Description=Тендерный радар — каждый час
+Description=Тендерный радар — 11:01, 13:01, 15:01, 17:01 по Казахстану
 
 [Timer]
-OnCalendar=*-*-* *:05:00
-RandomizedDelaySec=120
-Persistent=true
+OnCalendar=*-*-* 11,13,15,17:01:00 Asia/Almaty
+Persistent=false
 
 [Install]
 WantedBy=timers.target
@@ -74,7 +73,7 @@ echo
 echo "== Проверка доступа к площадкам с этого сервера =="
 sudo -u radar RADAR_DIR="$BASE/repo" "$BASE/venv/bin/python" "$BASE/repo/bot/radar_bot.py" --probe || true
 echo
-echo "Готово. Робот будет запускаться каждый час (в :05)."
+echo "Готово. Робот будет запускаться в 11:01, 13:01, 15:01 и 17:01 по времени Казахстана; с 18:00 до 11:00 не обновляет."
 echo "Запустить сейчас:   sudo systemctl start tender-radar"
 echo "Смотреть журнал:    journalctl -u tender-radar -n 50 --no-pager"
 echo "Сменить пароль/токен: curl -fsSL https://raw.githubusercontent.com/$REPO_SLUG/main/bot/install.sh | sudo RESET_SECRETS=1 bash"
