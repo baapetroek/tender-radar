@@ -158,6 +158,8 @@ details.tests>summary{cursor:pointer;font-weight:600;min-height:44px;display:fle
 .fg label{display:block;font-size:14px;font-weight:500}
 .fg input[type=text],.fg input[type=number],.fg textarea{display:block;width:100%;margin-top:4px;border:1px solid var(--line);border-radius:8px;background:var(--bg);padding:10px;font-size:16px}
 .fg textarea{min-height:84px;resize:vertical}
+.fg :disabled::placeholder{color:transparent}
+.fg input:disabled,.fg textarea:disabled{color:var(--ink);opacity:1}
 .ck{display:flex;flex-wrap:wrap;gap:6px 14px;margin-top:6px}
 .ck label{display:flex;gap:6px;align-items:center;font-weight:400;min-height:36px}
 .dacts{display:flex;gap:8px;justify-content:flex-end;margin-top:18px;flex-wrap:wrap}
