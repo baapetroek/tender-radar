@@ -55,26 +55,29 @@ a{color:var(--blueink)}
 #mode{flex-basis:100%;margin:0;font-size:13px;color:var(--mute)}
 
 /* шаблоны */
-.main{padding-top:22px;padding-bottom:56px}
-.tbar{margin-bottom:22px}
-.tbar-h{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 12px;margin-bottom:10px}
-.tchips{display:flex;flex-wrap:wrap;gap:6px}
-.tchip{display:inline-flex;align-items:stretch;border:1px solid var(--line);border-radius:999px;background:var(--panel);overflow:hidden;transition:border-color .15s}
+.main{padding-top:16px;padding-bottom:56px}
+.tbar{display:flex;align-items:flex-start;gap:10px;margin-bottom:14px}
+.tbar-h{flex:none;margin:0;padding-top:5px}
+.tbar-h h2{font-size:13px;font-weight:500;color:var(--mute)}
+.tchips{display:flex;flex-wrap:wrap;gap:4px;flex:1}
+.tchip{display:inline-flex;align-items:stretch;border:1px solid var(--line);border-radius:7px;background:var(--panel);overflow:hidden}
 .tchip:hover{border-color:var(--faint)}
-.tchip button{background:none;border:0;color:inherit;min-height:36px;font-size:14px;display:flex;gap:7px;align-items:center}
-.tchip .f{padding:0 4px 0 12px}
-.tchip .f i{width:8px;height:8px;border-radius:50%;flex:none}
-.tchip .f b{font-weight:500;font-size:12px;color:var(--mute);font-variant-numeric:tabular-nums}
-.tchip .dots{padding:0 11px 0 6px;font-size:16px;line-height:1;color:var(--faint)}
+.tchip button{background:none;border:0;color:inherit;min-height:28px;font-size:13px;display:flex;gap:5px;align-items:center;white-space:nowrap}
+.tchip .f{padding:0 8px}
+.tchip .f i{width:6px;height:6px;border-radius:50%;flex:none}
+.tchip .f b{font-weight:500;font-size:11.5px;color:var(--faint);font-variant-numeric:tabular-nums}
+.tchip .dots{padding:0 7px 0 2px;margin-left:-6px;font-size:14px;line-height:1;color:var(--faint)}
 .tchip .dots:hover{color:var(--ink)}
+@media(hover:hover){.tchip .dots{width:0;padding:0;overflow:hidden;opacity:0}
+ .tchip:hover .dots,.tchip:focus-within .dots{width:auto;padding:0 7px 0 2px;opacity:1}}
 .tchip.on{background:var(--ink);color:var(--panel);border-color:var(--ink)}
-.tchip.on .f b,.tchip.on .dots{color:inherit;opacity:.7}
-.tchip.off{opacity:.55}
-.tchip.all .f{padding:0 14px}
+.tchip.on .f b,.tchip.on .dots{color:inherit;opacity:.65}
+.tchip.off{opacity:.5}
 .tchip.more{border-style:dashed}
-.tchip.more .f{padding:0 14px;color:var(--mute)}
-.tchip .f .new{font-weight:600;font-size:11px;color:#fff;background:var(--blue);border-radius:999px;padding:1px 7px;opacity:1}
+.tchip.more .f{color:var(--mute)}
+.tchip .f .new{font-weight:600;font-size:10.5px;color:#fff;background:var(--blue);border-radius:5px;padding:0 5px;line-height:16px;opacity:1}
 .tchip.on .f .new{background:#fff;color:var(--ink);opacity:1}
+.tchip .f .zero{display:none}
 
 /* панель фильтров */
 .res{background:var(--panel);border:1px solid var(--line);border-radius:14px;overflow:clip}
@@ -151,7 +154,8 @@ a{color:var(--blueink)}
  .bar{display:grid;grid-template-columns:1fr 1fr}
  .bar input[type=search],#sort,#fTpl{grid-column:1/-1}
  .toggles{gap:0 14px}
- .tchips{flex-wrap:nowrap;overflow-x:auto;margin:0 -12px;padding:0 12px 4px;scrollbar-width:none}
+ .tbar{flex-direction:column;gap:6px}
+ .tchips{flex-wrap:nowrap;overflow-x:auto;margin:0 -12px;padding:0 12px 4px;scrollbar-width:none;width:calc(100% + 24px)}
  .tchip{flex:none}
  .tools{padding:12px}
  .row{grid-template-columns:52px minmax(0,1fr);gap:4px 12px;padding:14px 12px}
@@ -213,7 +217,7 @@ a{color:var(--blueink)}
 
 <main class="wrap main">
  <section class="tbar">
-  <div class="tbar-h"><h2>Шаблоны</h2><span class="note">Нажмите на шаблон, чтобы оставить только его закупки; ⋯ открывает настройки</span></div>
+  <div class="tbar-h"><h2 title="Нажмите на шаблон, чтобы оставить только его закупки; ⋯ открывает настройки">Шаблоны</h2></div>
   <div id="tplList" class="tchips"><span class="note">Загружаю шаблоны…</span></div>
  </section>
 
@@ -363,10 +367,10 @@ function renderTpls(){
  $("sTpl").textContent=tpls.filter(t=>t.on!==false).length;
  const cnt={},unc={};for(const x of tenders){if(daysLeft(x.deadline)<0)continue;for(const id of x.templateIds||[]){cnt[id]=(cnt[id]||0)+1;if(!seen.has(x.id))unc[id]=(unc[id]||0)+1}}
  const ft=$("fTpl").value;
- const chip=(t,i)=>`<span class="tchip${ft===t.id?" on":""}${t.on===false?" off":""}"><button class="f" data-f="${esc(t.id)}" title="Показать закупки шаблона"><i style="background:${COLORS[i%COLORS.length]}"></i>${esc(t.name)}<b>${cnt[t.id]||0}</b>${unc[t.id]&&unc[t.id]<(cnt[t.id]||0)?`<b class="new" title="Новых, ещё не просмотренных">+${unc[t.id]}</b>`:""}</button><button class="dots" data-edit="${esc(t.id)}" aria-label="Настройки шаблона ${esc(t.name)}" title="Настройки шаблона">⋯</button></span>`;
+ const chip=(t,i)=>`<span class="tchip${ft===t.id?" on":""}${t.on===false?" off":""}"><button class="f" data-f="${esc(t.id)}" title="${esc(t.name)}: показать закупки (${cnt[t.id]||0})"><i style="background:${COLORS[i%COLORS.length]}"></i>${esc(t.name)}<b${cnt[t.id]?"":" class=\"zero\""}>${cnt[t.id]||0}</b>${unc[t.id]&&unc[t.id]<(cnt[t.id]||0)?`<b class="new" title="Новых, ещё не просмотренных">+${unc[t.id]}</b>`:""}</button><button class="dots" data-edit="${esc(t.id)}" aria-label="Настройки шаблона ${esc(t.name)}" title="Настройки шаблона">⋯</button></span>`;
  const list=tpls.map((t,i)=>[t,i]);const main=list.filter(([t])=>(t.group||"main")!=="test"),test=list.filter(([t])=>t.group==="test");
  $("tplList").innerHTML=tpls.length?`<span class="tchip all${ft?"":" on"}"><button class="f" data-f="">Все</button></span>`+main.map(([t,i])=>chip(t,i)).join("")+
-  (test.length?(showTests?test.map(([t,i])=>chip(t,i)).join(""):"")+`<span class="tchip more"><button class="f" data-tests="1">${showTests?"Скрыть тестовые":"Тестовые · "+test.length}</button></span>`:""):`<span class="note">Шаблонов пока нет.</span>`;
+  (test.length?(showTests?test.map(([t,i])=>chip(t,i)).join(""):"")+`<span class="tchip more"><button class="f" data-tests="1">${showTests?"Скрыть тестовые":"Тестовые ("+test.length+")"}</button></span>`:""):`<span class="note">Шаблонов пока нет.</span>`;
  const sel=$("fTpl"),v=sel.value;sel.innerHTML=`<option value="">Все шаблоны</option>`+tpls.map(t=>`<option value="${esc(t.id)}">${esc(t.name)}</option>`).join("");sel.value=v;
 }
 function filtered(){
