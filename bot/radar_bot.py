@@ -1,0 +1,199 @@
+#!/usr/bin/env python3
+"""Тендерный радар — робот обновления.
+
+Раз в час: берёт шаблоны из templates.enc.json, обходит площадки, сопоставляет закупки с шаблонами,
+шифрует результат в data.enc.json и отправляет на GitHub (сайт baapetroek.github.io/tender-radar).
+
+Переменные окружения (файл /etc/tender-radar.env):
+  RADAR_PASSWORD  — пароль сайта (им шифруются данные)
+  GITHUB_TOKEN    — токен GitHub с правом записи в репозиторий
+  RADAR_REPO      — по умолчанию baapetroek/tender-radar
+  RADAR_DIR       — рабочая копия репозитория, по умолчанию /opt/tender-radar/repo
+  RADAR_SOURCES   — список площадок через запятую (по умолчанию все)
+"""
+import argparse, datetime, json, logging, os, re, subprocess, sys, time, traceback
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from radar.crypto import decrypt_file, encrypt_obj
+from radar.matcher import Matcher, derive_queries
+from radar import sources as S
+
+log = logging.getLogger('radar')
+PREFIX = {'ЕИС': 'eis', 'ТЭК-Торг': 'tek', 'РАД': 'rad', 'B2B-Center': 'b2b', 'Bidzaar': 'bz', 'Tender.Pro': 'tp', 'Фабрикант': 'fb'}
+KEEP_DAYS_AFTER_DEADLINE = 3
+
+
+def now():
+    return datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+
+
+def git(repo, *args, check=True):
+    r = subprocess.run(['git', '-C', repo, *args], capture_output=True, text=True)
+    if check and r.returncode:
+        raise RuntimeError(f'git {" ".join(args)}: {r.stderr.strip()}')
+    return r.stdout.strip()
+
+
+def sync_repo(repo, slug, token):
+    url = f'https://x-access-token:{token}@github.com/{slug}.git' if token else f'https://github.com/{slug}.git'
+    if not os.path.isdir(os.path.join(repo, '.git')):
+        os.makedirs(os.path.dirname(repo), exist_ok=True)
+        subprocess.run(['git', 'clone', '-q', url, repo], check=True)
+    git(repo, 'remote', 'set-url', 'origin', url)
+    git(repo, 'fetch', '-q', 'origin', 'main')
+    git(repo, 'reset', '-q', '--hard', 'origin/main')
+
+
+def push(repo, files, msg):
+    for i in range(3):
+        git(repo, 'add', *files)
+        if not git(repo, 'status', '--porcelain', check=False):
+            log.info('Изменений нет — пуш не нужен')
+            return
+        git(repo, '-c', 'user.name=tender-radar-bot', '-c', 'user.email=369544106+baapetroek@users.noreply.github.com', 'commit', '-q', '-m', msg)
+        r = subprocess.run(['git', '-C', repo, 'push', '-q', 'origin', 'HEAD:main'], capture_output=True, text=True)
+        if r.returncode == 0:
+            log.info('Отправлено на GitHub')
+            return
+        log.warning('push не прошёл (%s), повтор после rebase', r.stderr.strip()[:200])
+        git(repo, 'pull', '-q', '--rebase', 'origin', 'main', check=False)
+        time.sleep(5)
+    raise RuntimeError('не удалось отправить на GitHub')
+
+
+def make_id(platform, num):
+    # тот же формат, что у прежнего сборщика (кириллица → _xx), чтобы сохранились отметки на сайте
+    s = PREFIX.get(platform, 'x') + '-' + re.sub(r'[А-Яа-яЁё]', lambda m: '_%x' % ord(m.group()), num)
+    return re.sub(r'[^A-Za-z0-9_\-.~:@+]', '', s)[:120]
+
+
+def to_tender(platform, it, tids, found):
+    num = str(it.get('n') or '').strip()
+    return {
+        'id': make_id(platform, num), 'title': it.get('t') or '', 'customer': it.get('c') or '', 'inn': it.get('inn') or '',
+        'law': it.get('law') or '', 'method': (it.get('m') or '').split(' · ', 1)[-1] if ' · ' in (it.get('m') or '') else '',
+        'number': num, 'price': it.get('pr'), 'currency': it.get('cur') or 'RUB', 'platform': platform, 'deadline': it.get('d') or '',
+        'region': it.get('reg') or '', 'url': it.get('u') or '', 'templateIds': tids, 'status': 'new', 'foundAt': found,
+    }
+
+
+def still_relevant(t):
+    d = t.get('deadline')
+    if not d:
+        return True
+    try:
+        dt = datetime.datetime.fromisoformat(d.replace('Z', '+00:00'))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=S.MSK)
+        return dt > datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=KEEP_DAYS_AFTER_DEADLINE)
+    except ValueError:
+        return True
+
+
+def probe(outdir):
+    """Проверка доступности площадок с этого сервера + сохранение страниц для разработки парсеров."""
+    os.makedirs(outdir, exist_ok=True)
+    s = S.session()
+    for name, url in S.PROBE.items():
+        try:
+            r = s.get(url, timeout=30)
+            fn = os.path.join(outdir, name.replace(' ', '_') + '.html')
+            open(fn, 'w', encoding='utf-8').write(r.text)
+            print(f'{name:14} HTTP {r.status_code}  {len(r.text):>8} байт  → {fn}')
+        except Exception as e:
+            print(f'{name:14} НЕДОСТУПНО: {type(e).__name__}: {str(e)[:120]}')
+
+
+def main():
+    ap = argparse.ArgumentParser(description='Тендерный радар — обновление')
+    ap.add_argument('--dry-run', action='store_true', help='не отправлять на GitHub, только собрать')
+    ap.add_argument('--probe', action='store_true', help='проверить доступность площадок и выйти')
+    ap.add_argument('--sources', default=os.environ.get('RADAR_SOURCES', ''), help='площадки через запятую')
+    ap.add_argument('--no-sync', action='store_true', help='не обновлять рабочую копию репозитория')
+    a = ap.parse_args()
+    logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)s %(message)s')
+
+    if a.probe:
+        probe(os.path.join(os.environ.get('RADAR_DIR', '/opt/tender-radar/repo'), '..', 'probe'))
+        return
+
+    pw = os.environ.get('RADAR_PASSWORD')
+    if not pw:
+        sys.exit('Нет RADAR_PASSWORD (см. /etc/tender-radar.env)')
+    repo = os.environ.get('RADAR_DIR', '/opt/tender-radar/repo')
+    slug = os.environ.get('RADAR_REPO', 'baapetroek/tender-radar')
+    if not a.no_sync:
+        sync_repo(repo, slug, os.environ.get('GITHUB_TOKEN', ''))
+
+    templates = decrypt_file(os.path.join(repo, 'templates.enc.json'), pw)['templates']
+    try:
+        old = decrypt_file(os.path.join(repo, 'data.enc.json'), pw)
+    except FileNotFoundError:
+        old = {'tenders': [], 'meta': {}}
+    old_by_id = {t['id']: t for t in old.get('tenders', [])}
+    matcher = Matcher(templates)
+    kw, cu, inn = derive_queries(templates)
+    log.info('Шаблонов: %d, запросов: ключевые слова %d, заказчики %d, ИНН %d', len(templates), len(kw), len(cu), len(inn))
+
+    want = [x.strip() for x in a.sources.split(',') if x.strip()] or list(S.SOURCES)
+    stamp = now()
+    fresh, ok, failed, stats = {}, [], [], {}
+    for name in want:
+        fn = S.SOURCES.get(name)
+        if not fn:
+            log.warning('Неизвестная площадка %s', name)
+            continue
+        t0 = time.time()
+        try:
+            raw = fn(S.session(), kw, cu, inn)
+        except Exception as e:
+            log.error('%s: ошибка %s', name, e)
+            log.debug(traceback.format_exc())
+            failed.append(name)
+            continue
+        n = 0
+        for it in raw:
+            if not it.get('n') or not S.is_open(it.get('d')):
+                continue
+            tids = matcher.match(it)
+            if not tids:
+                continue
+            t = to_tender(name, it, tids, stamp)
+            prev = old_by_id.get(t['id']) or fresh.get(t['id'])
+            if prev:
+                t['foundAt'] = prev.get('foundAt') or stamp
+                t['templateIds'] = sorted(set(t['templateIds']) | set(fresh.get(t['id'], {}).get('templateIds', [])))
+            fresh[t['id']] = t
+            n += 1
+        ok.append(name)
+        stats[name] = n
+        log.info('%s: получено %d, подходит %d (%.0f с)', name, len(raw), n, time.time() - t0)
+
+    # Дубли 223-ФЗ: одна закупка в ЕИС и на площадке — оставляем ссылку на площадку
+    etp_numbers = {t['number'] for t in fresh.values() if t['platform'] != 'ЕИС'}
+    for k in [k for k, t in fresh.items() if t['platform'] == 'ЕИС' and t['number'] in etp_numbers]:
+        del fresh[k]
+
+    # Площадки, которые сейчас не ответили, — сохраняем их прошлые закупки
+    kept = 0
+    for t in old.get('tenders', []):
+        if t['id'] not in fresh and (t.get('platform') not in ok) and still_relevant(t):
+            fresh[t['id']] = t
+            kept += 1
+
+    tenders = sorted(fresh.values(), key=lambda t: t.get('deadline') or '9999')
+    new_count = sum(1 for t in tenders if t['id'] not in old_by_id)
+    data = {'templates': templates, 'tenders': tenders,
+            'meta': {'lastRun': stamp, 'source': ', '.join(ok), 'failed': failed, 'stats': stats, 'robot': 'vps'}}
+    if not tenders and not ok:
+        sys.exit('Ни одна площадка не ответила — данные не трогаю')
+    out = os.path.join(repo, 'data.enc.json')
+    json.dump(encrypt_obj(data, pw), open(out, 'w'))
+    log.info('Итого %d закупок (новых %d, сохранено со старых площадок %d). Не ответили: %s', len(tenders), new_count, kept, ', '.join(failed) or '—')
+    if a.dry_run:
+        log.info('dry-run: на GitHub не отправляю')
+        return
+    push(repo, ['data.enc.json'], f'Обновление: {len(tenders)} закупок, новых {new_count}')
+
+
+if __name__ == '__main__':
+    main()

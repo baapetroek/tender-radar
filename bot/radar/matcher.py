@@ -1,0 +1,144 @@
+"""Сопоставление закупок с шаблонами (ключевые слова, заказчики, исключения, цена, регион)."""
+import re
+
+LEGAL = r'\b(ПАО|АО|ООО|ОАО|ЗАО|ФАУ|МП|ГУП|СПБ|ГБУ|УК)\b'
+SZ = ['санкт-петербург', 'ленинград', 'карел', 'коми', 'архангельск', 'ненец', 'вологод', 'калининград', 'мурман', 'новгород', 'псков']
+B = '[^а-яёa-z0-9]'
+# Короткие/общие ключевые слова: сами по себе не дают совпадения (Контур отсекал их отраслевым фильтром)
+GENERIC = {'блок', 'элемент', 'ток', 'тп', 'рп', 'тм', 'тс', 'мин', 'автомат', 'провод', 'сухой', 'автоматики', 'терминал',
+           'модернизация', 'реконструкция', 'счетчик', 'инновационный', 'выкаткой', 'подстанция', 'ру 0', 'ру0', 'ру 4', 'ру 6',
+           'ру6', 'ру 10', 'ру10', 'ру 35', 'ру35', 'ру нн', 'ртп', 'брп', 'столбов', 'масляно', 'блочн', 'строительство', 'монтаж',
+           'проект', 'проектирование', 'поставка', 'приобретение', 'закупка'}
+# Приближение «электротехнических» отраслей Контура
+EE = ['трансформ', 'выключ', 'разъедин', 'реклоуз', 'кабел', 'провод', 'ктп', 'подстанц', 'щит', 'шкаф', 'рза', 'реле', 'счетчик',
+      'счётчик', 'светильн', 'освещ', 'насос', 'компрессор', 'генератор', 'электр', 'изолятор', 'ячей', 'кру', 'ксо', 'нку', 'автомат',
+      'предохранит', 'ограничител', 'опн', 'арматур', 'измерит', 'прибор', 'аккумулят', 'ибп', 'источник', 'двигател', 'муфт',
+      'конденсатор', 'реактор', 'лэп']
+NOT_EE = ['охран', 'обув', 'одежд', 'сиз', 'индивидуальной защиты', 'питани', 'уборк', 'клининг', 'страхов', 'юридич', 'консульт',
+          'обучен', 'медицин', 'автомобил', 'топлив', 'гсм', 'канцеляр', 'мебел']
+# Согласованные правила «уточнённых» шаблонов (_ГПТ)
+EXTRA_DROP = {
+    'zakupki-ee-gpt': ['насос', 'труб', 'датчик', 'привод', 'радио', 'связ', 'телемеханик', 'асу тп', 'преобразовател', 'ибп',
+                       'разрядник', 'инструмент', 'средств защиты', 'запчаст', 'запасн', '220 кв', '330 кв', 'акб', 'батаре', 'аккумулят'],
+    'dilerstvo-ee-gpt': ['220 кв', '330 кв', 'невостребованн', 'неликвид'],
+}
+SALE = re.compile(r'^(продажа|реализация)|реализует|неликвид', re.I)
+
+
+def resolve(templates):
+    """Шаблоны с inheritFrom получают поля базового; custDropInn убирает заказчиков."""
+    T = {t['id']: dict(t) for t in templates}
+    for k, t in list(T.items()):
+        b = T.get(t.get('inheritFrom'))
+        if b and not b.get('inheritFrom'):
+            r = {**b, **t}
+            drop = t.get('custDropInn') or []
+            if drop:
+                r['customers'] = [c for c in r.get('customers', []) if c.get('inn') not in drop]
+            T[k] = r
+    return T
+
+
+def _toks(name):
+    out = []
+    for p in re.split(r'",\s*', name):
+        s = re.sub(LEGAL, '', p, flags=re.I).replace('"', '').replace('«', '').replace('»', '').strip(' ,')
+        s = re.sub(r'\s+', ' ', s).upper()
+        if len(s) >= 3:
+            out.append(s)
+    return out
+
+
+def _stem(w):
+    if ' ' in w or not re.match('^[а-яё]+$', w):
+        return w
+    return w[:-2] if len(w) > 7 else (w[:-1] if len(w) > 5 else w)
+
+
+def _hasw(h, w, pre, exact):
+    if not exact and not pre and len(w) > 4:
+        return w in h
+    return re.search('(^|' + B + ')' + re.escape(w) + ('' if pre else '($|' + B + ')'), h) is not None
+
+
+class Matcher:
+    def __init__(self, templates):
+        self.T = resolve(templates)
+        self.rules = []
+        for k, t in self.T.items():
+            if t.get('on') is False or t.get('group') == 'test':
+                continue
+            cus = t.get('customers', [])
+            self.rules.append(dict(
+                id=k,
+                kw=[(w.replace('*', '').lower(), '*' in w) for w in t.get('keywords', [])],
+                exact=bool(t.get('exact')),
+                ex=[w.lower() for w in t.get('exclude', []) if len(w) > 1],
+                inn={c['inn'] for c in cus if c.get('inn')},
+                cn=sorted({x for c in cus for x in _toks(c['name'])}),
+                min=t.get('priceMin') or 0,
+                reg=SZ if t.get('regions') else None,
+                ee=('postavki-ee' in (k, t.get('inheritFrom'))) or k == 'zakupki-ee-gpt',
+                strong=any(w.replace('*', '').lower() in GENERIC for w in t.get('keywords', [])),
+            ))
+
+    def match(self, it):
+        title = (it.get('t') or '').lower()
+        if SALE.search(title):
+            return []
+        cust = (it.get('c') or '').upper().replace('"', '').replace('«', '').replace('»', '')
+        out = []
+        for r in self.rules:
+            if r['inn'] or r['cn']:
+                ok = (it.get('inn') and it['inn'] in r['inn']) or any(
+                    (re.search('(^|[^А-ЯЁA-Z0-9])' + re.escape(n) + '($|[^А-ЯЁA-Z0-9])', cust) if len(n) <= 5 else n in cust)
+                    for n in r['cn'])
+                if not ok:
+                    continue
+            if r['kw']:
+                kws = r['kw']
+                if r['strong']:
+                    kws = [(w, p) for w, p in kws if w not in GENERIC] or kws
+                if not any(_hasw(title, w, p, r['exact']) for w, p in kws):
+                    continue
+            if any(_stem(w) in title for w in r['ex']):
+                continue
+            if r['min'] and it.get('pr') is not None and it['pr'] < r['min']:
+                continue
+            if r['reg']:
+                if not it.get('reg') or not any(x in it['reg'].lower() for x in r['reg']):
+                    continue
+                if not any(x in title for x in EE) or any(x in title for x in NOT_EE):
+                    continue
+            if r['ee'] and (not any(s in title for s in EE) or any(s in title for s in NOT_EE)):
+                continue
+            if any(w in title for w in EXTRA_DROP.get(r['id'], [])):
+                continue
+            out.append(r['id'])
+        return out
+
+
+def derive_queries(templates):
+    """Поисковые запросы для площадок из активных шаблонов."""
+    T = resolve(templates)
+    kw, cu, inn = [], [], []
+    seen = set()
+    def add(lst, q):
+        q = q.strip()
+        if q and q.lower() not in seen:
+            seen.add(q.lower()); lst.append(q)
+    for t in T.values():
+        if t.get('on') is False or t.get('group') == 'test':
+            continue
+        for w in t.get('keywords', []):
+            w = w.replace('*', '').strip()
+            if w.lower() in GENERIC or len(w) < 3:
+                continue
+            add(kw, w)
+        for c in t.get('customers', []):
+            if c.get('inn'):
+                add(inn, c['inn'])
+            for tk in _toks(c['name']):
+                if len(tk) >= 4:
+                    add(cu, tk.title() if not tk.isupper() or len(tk) > 6 else tk)
+    return kw, cu, inn

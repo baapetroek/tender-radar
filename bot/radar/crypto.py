@@ -1,0 +1,24 @@
+"""Шифрование файлов радара: AES-256-GCM, ключ PBKDF2-SHA256 (совместимо со страницей сайта)."""
+import base64, json, os
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
+from cryptography.hazmat.primitives import hashes
+
+ITER = 250000
+
+
+def _key(pw, salt, it):
+    return PBKDF2HMAC(algorithm=hashes.SHA256(), length=32, salt=salt, iterations=it).derive(pw.encode())
+
+
+def decrypt_file(path, pw):
+    E = json.load(open(path))
+    b = base64.b64decode
+    return json.loads(AESGCM(_key(pw, b(E['salt']), E['iter'])).decrypt(b(E['iv']), b(E['ct']), None))
+
+
+def encrypt_obj(obj, pw):
+    salt, iv = os.urandom(16), os.urandom(12)
+    ct = AESGCM(_key(pw, salt, ITER)).encrypt(iv, json.dumps(obj, ensure_ascii=False).encode(), None)
+    b = lambda x: base64.b64encode(x).decode()
+    return {'v': 1, 'kdf': 'PBKDF2-SHA256', 'iter': ITER, 'salt': b(salt), 'iv': b(iv), 'ct': b(ct)}
