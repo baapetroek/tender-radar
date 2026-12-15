@@ -13,13 +13,16 @@
 """
 import argparse, datetime, json, logging, os, re, subprocess, sys, time, traceback
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from radar.crypto import decrypt_file, encrypt_obj
+from radar.crypto import decrypt_file, encrypt_obj, file_salt
+from radar import notify
 from radar.matcher import Matcher, derive_queries
 from radar import sources as S
 
 log = logging.getLogger('radar')
 PREFIX = {'ЕИС': 'eis', 'ТЭК-Торг': 'tek', 'РАД': 'rad', 'B2B-Center': 'b2b', 'Bidzaar': 'bz', 'Tender.Pro': 'tp', 'Фабрикант': 'fb'}
 KEEP_DAYS_AFTER_DEADLINE = 3
+MAX_RESULT_CHECKS = 40
+RECHECK_HOURS = 6
 
 
 def now():
@@ -109,9 +112,18 @@ def main():
     ap.add_argument('--probe', action='store_true', help='проверить доступность площадок и выйти')
     ap.add_argument('--sources', default=os.environ.get('RADAR_SOURCES', ''), help='площадки через запятую')
     ap.add_argument('--no-sync', action='store_true', help='не обновлять рабочую копию репозитория')
+    ap.add_argument('--tg-link', action='store_true', help='узнать chat_id Telegram (для установщика)')
+    ap.add_argument('--test-notify', action='store_true', help='отправить пробное сообщение')
     a = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)s %(message)s')
 
+    if a.tg_link:
+        notify.tg_link()
+        return
+    if a.test_notify:
+        ok = notify.send({'title': 'Проверка связи: Тендерный радар', 'number': '', 'platform': ''}, {'stage': 'робот настроен, итоговые протоколы будут приходить сюда'}, S.session())
+        print('Отправлено' if ok else 'Не отправлено: проверьте TELEGRAM_* / SMTP_* в /etc/tender-radar.env')
+        return
     if a.probe:
         probe(os.path.join(os.environ.get('RADAR_DIR', '/opt/tender-radar/repo'), '..', 'probe'))
         return
@@ -130,6 +142,17 @@ def main():
     except FileNotFoundError:
         old = {'tenders': [], 'meta': {}}
     old_by_id = {t['id']: t for t in old.get('tenders', [])}
+    # пометки пользователя (сайт сохраняет их в state.enc.json)
+    tracked = set()
+    try:
+        st = decrypt_file(os.path.join(repo, 'state.enc.json'), pw)
+        trk_labels = {l['id'] for l in st.get('labels', []) if l.get('track')}
+        tracked = {i for i, v in (st.get('items') or {}).items() if v.get('status') in trk_labels}
+        log.info('Пометки: отслеживается %d закупок', len(tracked))
+    except FileNotFoundError:
+        pass
+    except Exception as e:
+        log.warning('Не удалось прочитать пометки: %s', e)
     matcher = Matcher(templates)
     kw, cu, inn = derive_queries(templates)
     log.info('Шаблонов: %d, запросов: ключевые слова %d, заказчики %d, ИНН %d', len(templates), len(kw), len(cu), len(inn))
@@ -161,6 +184,8 @@ def main():
             prev = old_by_id.get(t['id']) or fresh.get(t['id'])
             if prev:
                 t['foundAt'] = prev.get('foundAt') or stamp
+                if prev.get('result'):
+                    t['result'] = prev['result']
                 t['templateIds'] = sorted(set(t['templateIds']) | set(fresh.get(t['id'], {}).get('templateIds', [])))
             fresh[t['id']] = t
             n += 1
@@ -173,12 +198,54 @@ def main():
     for k in [k for k, t in fresh.items() if t['platform'] == 'ЕИС' and t['number'] in etp_numbers]:
         del fresh[k]
 
-    # Площадки, которые сейчас не ответили, — сохраняем их прошлые закупки
+    # Площадки, которые сейчас не ответили, — сохраняем их прошлые закупки; отслеживаемые храним всегда
     kept = 0
     for t in old.get('tenders', []):
-        if t['id'] not in fresh and (t.get('platform') not in ok) and still_relevant(t):
+        if t['id'] not in fresh and (t['id'] in tracked or ((t.get('platform') not in ok) and still_relevant(t))):
             fresh[t['id']] = t
             kept += 1
+    for t in fresh.values():
+        if t['id'] in tracked:
+            t['pinned'] = True
+        else:
+            t.pop('pinned', None)
+
+    # Итоги отслеживаемых закупок
+    sent = checked = 0
+    now_utc = datetime.datetime.now(datetime.timezone.utc)
+    s_res = S.session()
+    for t in sorted((fresh[i] for i in tracked if i in fresh), key=lambda t: t.get('deadline') or ''):
+        if checked >= MAX_RESULT_CHECKS:
+            break
+        r = t.get('result') or {}
+        if r.get('sentAt') and r.get('protocols'):
+            continue
+        if S.is_open(t.get('deadline')):
+            continue  # подача ещё идёт — итогов нет
+        if r.get('checkedAt'):
+            try:
+                age = now_utc - datetime.datetime.fromisoformat(r['checkedAt'].replace('Z', '+00:00'))
+                if age < datetime.timedelta(hours=RECHECK_HOURS) and not a.sources:
+                    continue
+            except ValueError:
+                pass
+        checked += 1
+        try:
+            nr = S.result_for(s_res, t)
+        except Exception as e:
+            log.warning('Итоги %s: %s', t['id'], e)
+            nr = {'stage': r.get('stage', ''), 'protocols': r.get('protocols', [])}
+        nr = {**r, **{k: v for k, v in nr.items() if v}}
+        nr['checkedAt'] = stamp
+        if nr.get('protocols') and not nr.get('sentAt'):
+            nr.setdefault('foundAt', stamp)
+            if notify.configured() and notify.send(t, nr, s_res):
+                nr['sentAt'] = stamp
+                sent += 1
+        t['result'] = nr
+        time.sleep(1)
+    if tracked:
+        log.info('Итоги: проверено %d, отправлено протоколов %d', checked, sent)
 
     tenders = sorted(fresh.values(), key=lambda t: t.get('deadline') or '9999')
     new_count = sum(1 for t in tenders if t['id'] not in old_by_id)
@@ -187,7 +254,7 @@ def main():
     if not tenders and not ok:
         sys.exit('Ни одна площадка не ответила — данные не трогаю')
     out = os.path.join(repo, 'data.enc.json')
-    json.dump(encrypt_obj(data, pw), open(out, 'w'))
+    json.dump(encrypt_obj(data, pw, file_salt(out)), open(out, 'w'))
     log.info('Итого %d закупок (новых %d, сохранено со старых площадок %d). Не ответили: %s', len(tenders), new_count, kept, ', '.join(failed) or '—')
     if a.dry_run:
         log.info('dry-run: на GitHub не отправляю')

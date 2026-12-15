@@ -46,9 +46,14 @@ a{color:var(--blueink)}
 .brand h1{font:600 15px/1.15 var(--disp);letter-spacing:-.015em;white-space:nowrap}
 .navh{font-size:12.5px;color:var(--faint);padding:0 10px 6px;display:flex;justify-content:space-between;align-items:baseline}
 .tabs{display:flex;flex-direction:column;gap:1px}
-.tab{display:flex;align-items:center;gap:10px;width:100%;min-height:36px;padding:0 10px;border-radius:8px;border:0;background:transparent;font-size:14px;color:var(--ink);text-align:left;font-variant-numeric:tabular-nums}
+.tab{display:flex;align-items:center;gap:10px;width:100%;white-space:nowrap;min-height:36px;padding:0 10px;border-radius:8px;border:0;background:transparent;font-size:14px;color:var(--ink);text-align:left;font-variant-numeric:tabular-nums}
 .tab::before{content:"";flex:none;width:18px;height:18px;background:currentColor;opacity:.55;-webkit-mask:no-repeat center/contain;mask:no-repeat center/contain}
 .tab span{margin-left:auto;font-size:12.5px;color:var(--faint)}
+.tab.lb::before{-webkit-mask:none!important;mask:none!important;width:10px;height:10px;margin:0 4px;border-radius:50%;background:var(--lc);opacity:1}
+.tab[data-tab=results]::before{-webkit-mask-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0z'/%3E%3Cpath d='M17 5h3v2a3 3 0 0 1-3 3M7 5H4v2a3 3 0 0 0 3 3'/%3E%3C/svg%3E");mask-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0z'/%3E%3Cpath d='M17 5h3v2a3 3 0 0 1-3 3M7 5H4v2a3 3 0 0 0 3 3'/%3E%3C/svg%3E")}
+.newres{font-weight:600;font-size:11px;color:#fff;background:var(--green);border-radius:6px;padding:0 6px;line-height:18px}
+.lbopen{border:0;background:none;color:var(--faint);font-size:12px;padding:2px 4px;border-radius:5px}
+.lbopen:hover{color:var(--ink);background:var(--zone)}
 .tab:hover{background:var(--soft)}
 .tab[aria-pressed=true]{background:var(--zone);font-weight:600}
 .tab[aria-pressed=true]::before{opacity:1;color:var(--blueink)}
@@ -144,9 +149,13 @@ a{color:var(--blueink)}
 .ctl input::placeholder{color:var(--faint)}
 .ctl a{font-size:13px;text-decoration:none;font-weight:500}
 .ctl a:hover{text-decoration:underline}
-.row.st-apply::after{content:"";position:absolute;left:0;top:14px;bottom:14px;width:3px;border-radius:2px;background:var(--green)}
-.row.st-watch::after{content:"";position:absolute;left:0;top:14px;bottom:14px;width:3px;border-radius:2px;background:var(--amber)}
-.st-skip{opacity:.5}
+.row[style*="--lc"]::after{content:"";position:absolute;left:0;top:14px;bottom:14px;width:3px;border-radius:2px;background:var(--lc)}
+.row.hid{opacity:.5}
+.rbox{grid-column:2/-1;display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 14px;margin-top:8px;padding:8px 12px;border-radius:8px;font-size:13.5px}
+.rbox.wait{background:var(--soft);color:var(--mute);border:1px dashed var(--line)}
+.rbox.ok{background:color-mix(in srgb,var(--green) 10%,var(--panel));border:1px solid color-mix(in srgb,var(--green) 35%,var(--panel))}
+.rbox.ok b{color:var(--green)}
+.rbox a{font-weight:500;text-decoration:none}.rbox a:hover{text-decoration:underline}
 .btn.more{display:flex;margin:14px auto 18px}.btn.more[hidden]{display:none}
 .empty{margin:18px 12px;border:1px dashed var(--line);border-radius:var(--r);padding:22px;color:var(--mute);font-size:14px}
 .foot{margin-top:18px;font-size:13px;color:var(--mute)}
@@ -193,7 +202,7 @@ a{color:var(--blueink)}
 .fg{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px}
 .fg .w{grid-column:1/-1}
 .fg label{display:block;font-size:13px;font-weight:500;color:var(--mute)}
-.fg input[type=text],.fg input[type=number],.fg textarea,.fg select{display:block;width:100%;margin-top:5px;border:1px solid var(--line);border-radius:8px;background:var(--soft);padding:9px 10px;font-size:15px;color:var(--ink)}
+.fg input[type=text],.fg input[type=password],.fg input[type=number],.fg textarea,.fg select{display:block;width:100%;margin-top:5px;border:1px solid var(--line);border-radius:8px;background:var(--soft);padding:9px 10px;font-size:15px;color:var(--ink)}
 .fg select{min-height:42px}
 .fg input:focus,.fg textarea:focus{background:var(--panel)}
 .fg textarea{min-height:84px;resize:vertical;line-height:1.45}
@@ -212,6 +221,17 @@ a{color:var(--blueink)}
 #ovLogin .dlg{max-width:400px;position:relative}
 #ovLogin .brand{margin:0 0 18px}
 #ovLogin .brand h1{font-size:18px}
+/* окно пометок */
+.lbl{display:flex;flex-direction:column;gap:6px;margin:4px 0 10px}
+.lb{display:grid;grid-template-columns:28px minmax(0,1fr) auto auto 34px;gap:8px;align-items:center}
+.lb .sw{width:22px;height:22px;border-radius:50%;border:2px solid var(--panel);box-shadow:0 0 0 1px var(--line);padding:0}
+.lb input[type=text]{min-height:36px;border:1px solid var(--line);border-radius:8px;background:var(--soft);padding:0 10px;font-size:14.5px}
+.lb input[readonly]{border-color:transparent;color:var(--mute)}
+.lb label{display:flex;gap:5px;align-items:center;font-size:13px;color:var(--mute);white-space:nowrap}
+.lb input[type=checkbox]{accent-color:var(--blue)}
+.sub{font:600 15px/1.3 "Golos Text",sans-serif;margin:20px 0 4px}
+.warn{color:var(--red)}
+@media(max-width:600px){.lb{grid-template-columns:28px minmax(0,1fr) 34px}.lb label{grid-column:2}}
 /* старые карточки шаблонов (если понадобятся) */
 .chips{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0}
 .chip{font-size:13px;padding:3px 8px;border-radius:6px;background:var(--zone)}
@@ -224,7 +244,7 @@ a{color:var(--blueink)}
 <div class="app">
 <aside class="side">
  <div class="brand"><svg viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="10" fill="#1f4fe0"/><circle cx="20" cy="20" r="12" fill="none" stroke="#fff" stroke-opacity=".35" stroke-width="1.5"/><circle cx="20" cy="20" r="6.5" fill="none" stroke="#fff" stroke-opacity=".55" stroke-width="1.5"/><path d="M20 20 L29.5 12.5 A12 12 0 0 1 32 20 Z" fill="#fff" fill-opacity=".9"/><circle cx="26.5" cy="23.5" r="2" fill="#f5b748"/></svg><div><h1>Тендерный радар</h1></div></div>
- <nav aria-label="Статус закупок"><div class="navh">Закупки</div><div class="tabs" id="tabs"></div></nav>
+ <nav aria-label="Статус закупок"><div class="navh">Закупки<button type="button" class="lbopen" id="lbOpen" title="Свои пометки и синхронизация">Пометки ⚙</button></div><div class="tabs" id="tabs"></div></nav>
  <nav aria-label="Шаблоны"><div class="navh"><span title="Нажмите на шаблон, чтобы оставить только его закупки; ⋯ открывает настройки">Шаблоны</span></div><div id="tplList" class="tchips"><span class="note">Загружаю шаблоны…</span></div></nav>
  <div class="sfoot"><button class="btn ghost" id="addTpl">+ Новый шаблон</button><button class="btn ghost" id="logout" hidden>Выйти</button></div>
 </aside>
@@ -237,7 +257,7 @@ a{color:var(--blueink)}
    <div class="stat hot"><b id="sHot">0</b><span>подача ≤ 2 дней</span></div>
    <div class="stat"><b id="sTpl">0</b><span>шаблонов</span></div>
   </div>
-  <p id="mode" hidden>Режим просмотра: статусы и заметки сохраняются в этом браузере, шаблоны меняет владелец.</p>
+  <p id="mode" hidden>Пометки и заметки сохраняются в этом браузере. Чтобы видеть их на всех устройствах и получать протоколы, включите синхронизацию в «Пометки ⚙».</p>
  </header>
  <section class="res">
   <div class="tools">
@@ -246,7 +266,7 @@ a{color:var(--blueink)}
     <select id="fTpl" aria-label="Шаблон"><option value="">Все шаблоны</option></select>
     <select id="fPlat" aria-label="Площадка"><option value="">Все площадки</option></select>
     <select id="fLaw" aria-label="Тип торгов"><option value="">Любой тип</option><option>44-ФЗ</option><option>223-ФЗ</option><option>Коммерческие</option><option>Другие</option></select>
-    <select id="sort" aria-label="Сортировка"><option value="dl">Срок подачи: сначала ближайшие</option><option value="dlDesc">Срок подачи: сначала дальние</option><option value="priceDesc">Цена: по убыванию</option><option value="priceAsc">Цена: по возрастанию</option><option value="found">Сначала новые</option></select>
+    <select id="sort" aria-label="Сортировка"><option value="dl">Срок подачи: сначала ближайшие</option><option value="dlDesc">Срок подачи: сначала дальние</option><option value="priceDesc">Цена: по убыванию</option><option value="priceAsc">Цена: по возрастанию</option><option value="found">Сначала новые</option><option value="upd">Недавно отмеченные</option></select>
    </div>
    <div class="trow">
     <div class="toggles">
@@ -316,6 +336,19 @@ a{color:var(--blueink)}
   <div class="dacts"><button type="submit" class="btn pri" id="pwBtn">Войти</button></div>
  </form>
 </div>
+<div class="ov" id="ovS" hidden>
+ <div class="dlg" role="dialog" aria-labelledby="lbTitle">
+  <h2 id="lbTitle">Пометки закупок</h2>
+  <p class="note" style="margin-top:-6px">Создавайте свои пометки. Для закупок с флажком «следить за итогами» робот ищет итоговый протокол, показывает его во вкладке «Итоги» и присылает вам.</p>
+  <div id="lbList" class="lbl"></div>
+  <button type="button" class="btn sm" id="lbAdd">+ Добавить пометку</button>
+  <h3 class="sub">Синхронизация</h3>
+  <p class="note" id="ghState"></p>
+  <div class="fg"><label class="w">Токен GitHub (тот же, что для сервера: доступ к репозиторию tender-radar, Contents — чтение и запись). Хранится только в этом браузере.<input type="password" id="ghTok" autocomplete="off" placeholder="github_pat_…"></label></div>
+  <p class="note warn" id="syncWarn" hidden></p>
+  <div class="dacts"><button type="button" class="btn ghost del" id="ghOff">Отключить синхронизацию</button><button type="button" class="btn" id="lbCancel">Отмена</button><button type="button" class="btn pri" id="lbSave">Сохранить</button></div>
+ </div>
+</div>
 <div class="toast" id="toast" hidden></div>
 
 <script>
@@ -323,7 +356,11 @@ a{color:var(--blueink)}
 const LAWS=[["44","44-ФЗ"],["223","223-ФЗ"],["615","615 ПП РФ"],["com","Коммерческие"],["cis","Закупки СНГ"],["small","Малые закупки"]];
 const METHODS=["Электронный аукцион","Запрос котировок","Конкурс","Закупка у единственного поставщика","Другие способы"];
 const STAGES=[["apply","Подача заявок"],["comm","Работа комиссии"],["plan","Планируются"]];
-const STATUS=[["new","Новая"],["watch","Интересно"],["apply","Готовим заявку"],["skip","Не подходит"]];
+const DEF_LABELS=[{id:"new",name:"Новая",color:"#1f4fe0",fixed:1},{id:"watch",name:"Интересно",color:"#c27400"},{id:"apply",name:"Готовим заявку",color:"#13804b"},{id:"track",name:"Отследить",color:"#7a3fe0",track:1},{id:"part",name:"Участвуем",color:"#0b8597",track:1},{id:"skip",name:"Не подходит",color:"#8d99a6",hide:1}];
+const LBK="radar-labels-v1";let labelsDoc={labels:DEF_LABELS,updatedAt:""};try{const x=JSON.parse(localStorage.getItem(LBK)||"null");if(x&&Array.isArray(x.labels)&&x.labels.length)labelsDoc=x}catch{}
+let labels=labelsDoc.labels;
+const lab=id=>labels.find(l=>l.id===(id||"new"))||{id:id||"new",name:id||"Новая",color:"#8d99a6"};
+const isHidden=t=>!!lab(t.status).hide, isTracked=t=>!!lab(t.status).track;
 const COLORS=["#1f4fe0","#d0342c","#13804b","#c27400","#7a3fe0","#0b8597"];
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -397,11 +434,12 @@ function filtered(){
  const q=$("q").value.trim().toLowerCase(),fp=$("fPlat").value,ft=$("fTpl").value,fl=$("fLaw").value,past=$("past").checked,ex=$("excl").checked,uo=$("unseen").checked;
  let a=tenders.filter(t=>{
   const dl=daysLeft(t.deadline);
-  if(!past&&dl!=null&&dl<0)return false;
+  if(!past&&dl!=null&&dl<0&&!isTracked(t)&&tab!=="results")return false;
   if(!ex&&excluded(t))return false;
   if(uo&&seen.has(t.id))return false;
-  if(tab==="active"&&t.status==="skip")return false;
-  if(tab!=="active"&&tab!=="all"&&(t.status||"new")!==tab)return false;
+  if(tab==="active"&&isHidden(t))return false;
+  if(tab==="results"&&!isTracked(t))return false;
+  if(tab!=="active"&&tab!=="all"&&tab!=="results"&&(t.status||"new")!==tab)return false;
   if(ft&&!(t.templateIds||[]).includes(ft))return false;
   if(fp&&t.platform!==fp)return false;
   if(fl&&lawGroup(t.law)!==fl)return false;
@@ -410,15 +448,17 @@ function filtered(){
  const s=$("sort").value;
  const P=t=>{const v=Number(t.priceRub??t.price);return isFinite(v)&&v>0?v:null},D=t=>Date.parse(t.deadline)||null;
  const nl=(a,b,f)=>a==null&&b==null?0:a==null?1:b==null?-1:f(a,b);
- a.sort((x,y)=>s==="priceDesc"?nl(P(x),P(y),(a,b)=>b-a):s==="priceAsc"?nl(P(x),P(y),(a,b)=>a-b):s==="found"?String(y.foundAt||"").localeCompare(String(x.foundAt||"")):s==="dlDesc"?nl(D(x),D(y),(a,b)=>b-a):nl(D(x),D(y),(a,b)=>a-b));
+ a.sort((x,y)=>s==="priceDesc"?nl(P(x),P(y),(a,b)=>b-a):s==="priceAsc"?nl(P(x),P(y),(a,b)=>a-b):s==="found"?String(y.foundAt||"").localeCompare(String(x.foundAt||"")):s==="upd"?String(y.updatedAt||"").localeCompare(String(x.updatedAt||"")):s==="dlDesc"?nl(D(x),D(y),(a,b)=>b-a):nl(D(x),D(y),(a,b)=>a-b));
  return a;
 }
 function renderTabs(){
- const c={all:tenders.length,active:0};for(const t of tenders){const s=t.status||"new";c[s]=(c[s]||0)+1;if(s!=="skip")c.active++}
- const T=[["active","В работе"],...STATUS,["all","Все"]];
- $("tabs").innerHTML=T.map(([k,l])=>`<button class="tab" data-tab="${k}" aria-pressed="${tab===k}">${l} <span style="opacity:.6">${c[k]||0}</span></button>`).join("");
+ const c={all:tenders.length,active:0,results:0},rn=tenders.filter(t=>isTracked(t)&&t.result&&(t.result.protocols||[]).length&&!seen.has("res:"+t.id)).length;
+ for(const t of tenders){const s=t.status||"new";c[s]=(c[s]||0)+1;if(!isHidden(t))c.active++;if(isTracked(t))c.results++}
+ if(!labels.some(l=>l.id===tab)&&!["active","all","results"].includes(tab))tab="active";
+ const T=[["active","В работе"],...labels.map(l=>[l.id,l.name,l.color]),["results","Итоги"],["all","Все"]];
+ $("tabs").innerHTML=T.map(([k,l,col])=>`<button class="tab${col?" lb":""}" data-tab="${esc(k)}" aria-pressed="${tab===k}"${col?` style="--lc:${esc(col)}"`:""}>${esc(l)} <span>${k==="results"&&rn?`<b class="newres" title="Новых протоколов">+${rn}</b> `:""}${c[k]||0}</span></button>`).join("");
  $("sAll").textContent=tenders.length;$("sNew").textContent=tenders.filter(t=>!seen.has(t.id)&&!(daysLeft(t.deadline)<0)).length;
- $("sHot").textContent=tenders.filter(t=>{const d=daysLeft(t.deadline);return d!=null&&d>=0&&d<=2&&t.status!=="skip"}).length;
+ $("sHot").textContent=tenders.filter(t=>{const d=daysLeft(t.deadline);return d!=null&&d>=0&&d<=2&&!isHidden(t)}).length;
 }
 function plural(n,f){n=Math.abs(n)%100;const m=n%10;return n>10&&n<20?f[2]:m>1&&m<5?f[1]:m==1?f[0]:f[2]}
 function dlCell(dl){
@@ -428,6 +468,13 @@ function dlCell(dl){
  if(dl<1){const h=Math.max(1,Math.floor(dl*24));return `<div class="dlc hot" title="Осталось меньше суток"><b>${h}</b><span>${plural(h,["час","часа","часов"])}</span><i style="--p:${p.toFixed(3)}"></i></div>`}
  const d=Math.floor(dl);return `<div class="dlc ${lvl}"><b>${d}</b><span>${plural(d,["день","дня","дней"])}</span><i style="--p:${p.toFixed(3)}"></i></div>`;
 }
+function resultBox(t,L){
+ if(!L.track&&!t.result)return "";
+ const r=t.result||{},pr=r.protocols||[];
+ const when=r.checkedAt?new Date(r.checkedAt).toLocaleString("ru-RU",{day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"}):"";
+ if(!pr.length&&!r.winner)return `<div class="rbox wait">Ждём итоговый протокол. ${when?"Последняя проверка: "+esc(when)+(r.stage?", этап: "+esc(r.stage):"")+".":"Робот проверит при следующем обновлении."}</div>`;
+ return `<div class="rbox ok"><b>Итоги${r.stage?": "+esc(r.stage):""}</b>${r.winner?`<span>Победитель: ${esc(r.winner)}${r.winPrice?", "+money(r.winPrice,t.currency):""}</span>`:""}${pr.map(p=>`<a href="${esc(okUrl(p.url))}" target="_blank" rel="noopener">${esc(p.name||"Протокол")}${p.date?" от "+esc(p.date):""} ↗</a>`).join("")}${when?`<span class="note">проверено ${esc(when)}</span>`:""}</div>`;
+}
 function row(t){
  const dl=daysLeft(t.deadline),st=t.status||"new";
  const tags=(t.templateIds||[]).map(id=>{const i=tpls.findIndex(x=>x.id===id);return i<0?"":`<span class="flag" style="--c:${COLORS[i%COLORS.length]}">${esc(tpls[i].name)}</span>`}).join("");
@@ -435,21 +482,22 @@ function row(t){
  const eis=isGov?"https://zakupki.gov.ru/epz/order/extendedsearch/results.html?searchString="+encodeURIComponent(num):"";
  const kont=okUrl(t.url)||(isGov?"https://zakupki.kontur.ru/"+num:"");
  const hasPrice=t.price!=null&&t.price!==""&&isFinite(Number(t.price));
- return `<article class="row st-${esc(st)} ${seen.has(t.id)?"seen":"un"}" data-id="${esc(t.id)}">
+ const L=lab(st);
+ return `<article class="row st-${esc(st)}${L.hide?" hid":""}${L.track?" trk":""} ${seen.has(t.id)?"seen":"un"}" data-id="${esc(t.id)}"${st!=="new"?` style="--lc:${esc(L.color)}"`:""}>
   ${dlCell(dl)}
   <div class="mid"><h3>${kont?`<a href="${esc(kont)}" target="_blank" rel="noopener">${esc(t.title)}</a>`:esc(t.title)}</h3>
   <div class="cust">${esc(t.customer||"Заказчик не указан")}</div>
   <div class="info">${t.law?`<span class="law">${esc(t.law)}</span>`:""}${t.platform?`<span>${esc(t.platform)}</span>`:""}${t.method?`<span>${esc(t.method)}</span>`:""}${num?`<span>№ ${esc(num)}</span>`:""}${t.region?`<span>${esc(t.region)}</span>`:""}${excluded(t)?`<span class="flag ex">слово-исключение</span>`:""}${tags}</div></div>
   <div class="right"><div class="price${hasPrice?"":" na"}">${hasPrice?money(t.price,t.currency):"цена не указана"}</div>${t.priceRub&&t.currency&&t.currency!=="RUB"?`<div class="note">≈ ${money(t.priceRub)}</div>`:""}${t.advance?`<div class="note">Аванс ${esc(t.advance)}</div>`:""}
   ${t.deadline?`<div class="dl">до ${esc(fmtDl(t.deadline))}</div>`:""}</div>
-  <div class="ctl"><select data-st aria-label="Статус">${STATUS.map(([k,l])=>`<option value="${k}"${k===st?" selected":""}>${l}</option>`).join("")}</select>
+  ${resultBox(t,L)}<div class="ctl"><select data-st aria-label="Пометка">${labels.map(l=>`<option value="${esc(l.id)}"${l.id===st?" selected":""}>${esc(l.name)}</option>`).join("")}${labels.some(l=>l.id===st)?"":`<option value="${esc(st)}" selected>${esc(st)}</option>`}</select>
   <input data-note value="${esc(t.note||"")}" placeholder="Добавить заметку" aria-label="Заметка">
   ${kont?`<a href="${esc(kont)}" target="_blank" rel="noopener">${esc(okUrl(t.url)?(t.platform||"Открыть"):"Контур")} ↗</a>`:""}${eis?`<a href="${esc(eis)}" target="_blank" rel="noopener">ЕИС ↗</a>`:""}${okUrl(t.platformUrl)?`<a href="${esc(t.platformUrl)}" target="_blank" rel="noopener">Площадка ↗</a>`:""}</div>
  </article>`;
 }
 function renderList(){
  renderTabs();
- {const ft=$("fTpl").value,tn=ft?(tpls.find(x=>x.id===ft)||{}).name:"";$("vTitle").textContent=tn||"Все закупки";document.title=(tn?tn+" — ":"")+"Тендерный радар"}
+ {const ft=$("fTpl").value,tn=ft?(tpls.find(x=>x.id===ft)||{}).name:"";$("vTitle").textContent=tn||(tab==="active"?"Все закупки":tab==="all"?"Все закупки, включая скрытые":tab==="results"?"Итоги":lab(tab).name);document.title=(tn?tn+" — ":"")+"Тендерный радар"}
  {const sel=$("fPlat"),v=sel.value,ps=[...new Set(tenders.map(t=>t.platform).filter(Boolean))].sort();sel.innerHTML='<option value="">Все площадки</option>'+ps.map(p=>`<option>${esc(p)}</option>`).join('');sel.value=ps.includes(v)?v:''}
  const a=filtered();
  if(!tenders.length){$("list").innerHTML=`<div class="empty">Закупок пока нет. Напишите Claude в чате «обнови тендеры» — он прогонит активные шаблоны и добавит найденное сюда.</div>`;$("more").hidden=true;return}
@@ -502,7 +550,7 @@ $("dDel").onclick=async()=>{
 $("addTpl").onclick=()=>openEd(null);
 $("lClose").onclick=()=>$("ovL").hidden=true;
 for(const o of [$("ov"),$("ovL")])o.addEventListener("click",e=>{if(e.target===o)o.hidden=true});
-document.addEventListener("keydown",e=>{if(e.key==="Escape"){$("ov").hidden=true;$("ovL").hidden=true}});
+document.addEventListener("keydown",e=>{if(e.key==="Escape"){$("ov").hidden=true;$("ovL").hidden=true;$("ovS").hidden=true}});
 
 $("tplList").addEventListener("click",e=>{
  const b=e.target.closest("button");if(!b)return;
@@ -519,12 +567,13 @@ for(const id of["q","fTpl","fPlat","fLaw","sort","past","excl","unseen"])$(id).a
 $("tabs").addEventListener("click",e=>{const b=e.target.closest("[data-tab]");if(b){tab=b.dataset.tab;shown=40;renderList()}});
 $("more").onclick=()=>{shown+=40;renderList()};
 async function patch(id,data){
- const t=tenders.find(x=>x.id===id);if(!t)return;Object.assign(t,data);
- if(!live){local[id]={...(local[id]||{}),...data};saveLocal();return}
+ const t=tenders.find(x=>x.id===id);if(!t)return;data={...data,updatedAt:new Date().toISOString()};Object.assign(t,data);
+ local[id]={...(local[id]||{}),...data};saveLocal();ghQueue();
+ if(!live)return;
  const st={...(state[id]||{}),...data};state[id]=st;
  try{await db.doc("state/"+id).set(st)}catch(e){toast("Не удалось сохранить изменение")}
 }
-$("list").addEventListener("click",e=>{const a=e.target.closest("a[href]"),r=e.target.closest(".row");if(!a||!r)return;markSeen([r.dataset.id]);r.classList.remove("un");r.classList.add("seen");renderTabs();renderTpls()});
+$("list").addEventListener("click",e=>{const a=e.target.closest("a[href]"),r=e.target.closest(".row");if(!a||!r)return;markSeen([r.dataset.id]);if(a.closest(".rbox"))markSeen(["res:"+r.dataset.id]);r.classList.remove("un");r.classList.add("seen");renderTabs();renderTpls()});
 $("seeAll").onclick=()=>{const ids=filtered().map(t=>t.id);if(!ids.length){toast("В текущем списке нечего отмечать");return}markSeen(ids);renderAll();toast("Отмечено просмотренными: "+ids.length)};
 $("list").addEventListener("change",async e=>{
  const r=e.target.closest(".row");if(!r)return;
@@ -536,21 +585,71 @@ $("list").addEventListener("change",async e=>{
 /* данные */
 let base=[],legacy=[],state={},enc=null,snap=null;
 function rebuild(){const m=new Map();for(const t of base)m.set(t.id,t);for(const t of legacy)m.set(t.id,{...(m.get(t.id)||{}),...t});
- tenders=[...m.values()].map(t=>live?(state[t.id]?{...t,...state[t.id]}:t):(local[t.id]?{...t,...local[t.id]}:t))}
+ tenders=[...m.values()].map(t=>{const a=live?state[t.id]:null,b=local[t.id];const o=!a?b:!b?a:(String(a.updatedAt||"")>String(b.updatedAt||"")?a:b);return o?{...t,...o}:t})}
 function rerender(){const f=document.activeElement?.closest?.(".row");if(f&&f.contains(document.activeElement)){renderTabs();renderTpls();return}renderAll()}
 const b64=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));const tob64=u=>btoa(String.fromCharCode(...new Uint8Array(u)));
 const KK="radar-key-v1";
 async function keyFromPw(pw){const k=await crypto.subtle.importKey("raw",new TextEncoder().encode(pw),"PBKDF2",false,["deriveKey"]);
- return crypto.subtle.deriveKey({name:"PBKDF2",salt:b64(enc.salt),iterations:enc.iter,hash:"SHA-256"},k,{name:"AES-GCM",length:256},true,["decrypt"])}
+ return crypto.subtle.deriveKey({name:"PBKDF2",salt:b64(enc.salt),iterations:enc.iter,hash:"SHA-256"},k,{name:"AES-GCM",length:256},true,["encrypt","decrypt"])}
 async function openWith(key){const pt=await crypto.subtle.decrypt({name:"AES-GCM",iv:b64(enc.iv)},key,b64(enc.ct));return JSON.parse(new TextDecoder().decode(pt))}
 function apply(d){snap=d;base=d.tenders||[];meta={...(d.meta||{})};if(!live){tpls=(d.templates||[]).sort((a,b)=>String(a.createdAt).localeCompare(String(b.createdAt)));$("mode").hidden=false;$("logout").hidden=false}
- $("ovLogin").hidden=true;rebuild();renderAll()}
+ $("ovLogin").hidden=true;rebuild();renderAll();ghPull()}
 async function tryStored(){let raw=null;try{raw=localStorage.getItem(KK)||sessionStorage.getItem(KK)}catch{}
- if(!raw)return false;try{const st=JSON.parse(raw);if(st.salt!==enc.salt)return false;const key=await crypto.subtle.importKey("raw",b64(st.k),{name:"AES-GCM"},true,["decrypt"]);apply(await openWith(key));return true}catch{return false}}
+ if(!raw)return false;try{const st=JSON.parse(raw);if(st.salt!==enc.salt)return false;const key=await crypto.subtle.importKey("raw",b64(st.k),{name:"AES-GCM"},true,["encrypt","decrypt"]);aesKey=key;apply(await openWith(key));return true}catch{return false}}
 $("loginForm").addEventListener("submit",async e=>{e.preventDefault();const pw=$("pw").value;$("pwErr").textContent="";$("pwBtn").disabled=true;$("pwBtn").textContent="Проверяю…";
- try{const key=await keyFromPw(pw);const d=await openWith(key);const st=JSON.stringify({salt:enc.salt,k:tob64(await crypto.subtle.exportKey("raw",key))});
+ try{const key=await keyFromPw(pw);const d=await openWith(key);aesKey=key;const st=JSON.stringify({salt:enc.salt,k:tob64(await crypto.subtle.exportKey("raw",key))});
   try{($("pwRemember").checked?localStorage:sessionStorage).setItem(KK,st)}catch{};$("pw").value="";apply(d)}
  catch{$("pwErr").textContent="Неверный пароль"}finally{$("pwBtn").disabled=false;$("pwBtn").textContent="Войти"}});
+/* пометки и синхронизация через GitHub */
+const REPO="baapetroek/tender-radar",GHK="radar-gh-v1";let aesKey=null,ghTok="",ghSha=null,ghTimer=null,ghBusy=false;
+try{ghTok=localStorage.getItem(GHK)||""}catch{}
+function saveLabels(list){labels=list;labelsDoc={labels:list,updatedAt:new Date().toISOString()};try{localStorage.setItem(LBK,JSON.stringify(labelsDoc))}catch{};if(live&&db)db.doc("meta/labels").set(labelsDoc).catch(()=>{});ghQueue();renderAll()}
+async function encObj(o){const iv=crypto.getRandomValues(new Uint8Array(12));const ct=await crypto.subtle.encrypt({name:"AES-GCM",iv},aesKey,new TextEncoder().encode(JSON.stringify(o)));return{v:1,kdf:"PBKDF2-SHA256",iter:enc.iter,salt:enc.salt,iv:tob64(iv),ct:tob64(ct)}}
+async function decObj(e){if(!aesKey||e.salt!==enc.salt)return null;const pt=await crypto.subtle.decrypt({name:"AES-GCM",iv:b64(e.iv)},aesKey,b64(e.ct));return JSON.parse(new TextDecoder().decode(pt))}
+function mergeState(r){if(!r)return false;let ch=false;
+ if(r.labels&&String(r.labelsAt||"")>String(labelsDoc.updatedAt||"")){labelsDoc={labels:r.labels,updatedAt:r.labelsAt};labels=r.labels;try{localStorage.setItem(LBK,JSON.stringify(labelsDoc))}catch{};ch=true}
+ for(const[id,v]of Object.entries(r.items||{})){const l=local[id];if(!l||String(v.updatedAt||"")>String(l.updatedAt||"")){local[id]=v;ch=true}}
+ if(ch)saveLocal();return ch}
+const ghApi=(p,o={})=>fetch("https://api.github.com/repos/"+REPO+"/contents/"+p,{...o,headers:{Accept:"application/vnd.github+json",Authorization:"Bearer "+ghTok,...(o.headers||{})}});
+async function ghPull(){if(!aesKey)return;let e=null;
+ try{if(ghTok){const r=await ghApi("state.enc.json?ref=main");if(r.ok){const j=await r.json();ghSha=j.sha;e=JSON.parse(decodeURIComponent(escape(atob(j.content.replace(/\n/g,"")))))}else if(r.status===401){syncNote("Токен GitHub не подходит — проверьте его в настройках пометок")}}
+  else{const r=await fetch("state.enc.json",{cache:"no-store"});if(r.ok)e=await r.json()}}catch{}
+ try{if(e&&mergeState(await decObj(e))){rebuild();renderAll()}}catch{}}
+function ghQueue(){if(!ghTok||!aesKey)return;clearTimeout(ghTimer);ghTimer=setTimeout(ghPush,1500)}
+async function ghPush(retry){if(ghBusy){ghQueue();return}ghBusy=true;
+ try{if(!ghSha||retry)await ghPull();
+  const items={};for(const[id,v]of Object.entries(local))if(v&&(v.status||v.note))items[id]={status:v.status,note:v.note,updatedAt:v.updatedAt};
+  const body=await encObj({v:1,labels,labelsAt:labelsDoc.updatedAt||"",items,savedAt:new Date().toISOString()});
+  const r=await ghApi("state.enc.json",{method:"PUT",body:JSON.stringify({message:"Пометки закупок",content:btoa(JSON.stringify(body)),branch:"main",...(ghSha?{sha:ghSha}:{})})});
+  if(r.ok){ghSha=(await r.json()).content.sha;syncNote("")}
+  else if((r.status===409||r.status===422)&&!retry){ghBusy=false;return ghPush(true)}
+  else syncNote(r.status===401||r.status===403?"GitHub не принял токен — пометки сохранены только в этом браузере":"Не удалось сохранить пометки на GitHub ("+r.status+")")}
+ catch{syncNote("Нет связи с GitHub — пометки сохранены в этом браузере")}finally{ghBusy=false}}
+function syncNote(t){const el=$("syncWarn");if(el){el.textContent=t;el.hidden=!t}}
+const LCOL=["#1f4fe0","#c27400","#13804b","#7a3fe0","#0b8597","#d0342c","#8d99a6"];
+let lbDraft=[];
+function openLabels(){lbDraft=labels.map(l=>({...l}));drawLabels();$("ghTok").value=ghTok?"••••••••":"";$("ghState").textContent=ghTok?"Синхронизация включена":"Синхронизация выключена: пометки хранятся только в этом браузере, робот их не видит";$("ovS").hidden=false}
+function drawLabels(){$("lbList").innerHTML=lbDraft.map((l,i)=>`<div class="lb" data-i="${i}"><button type="button" class="sw" data-col="${i}" style="background:${esc(l.color)}" aria-label="Сменить цвет" title="Сменить цвет"></button>
+ <input type="text" value="${esc(l.name)}" data-name="${i}" aria-label="Название пометки"${l.fixed?" readonly title='Базовая пометка для новых закупок'":""}>
+ <label title="Робот будет искать итоговый протокол и пришлёт его"><input type="checkbox" data-track="${i}"${l.track?" checked":""}${l.fixed?" disabled":""}> следить за итогами</label>
+ <label title="Не показывать в «В работе»"><input type="checkbox" data-hide="${i}"${l.hide?" checked":""}${l.fixed?" disabled":""}> скрывать</label>
+ ${l.fixed?"<span></span>":`<button type="button" class="btn ghost sm" data-del="${i}" aria-label="Удалить пометку">✕</button>`}</div>`).join("")}
+$("lbList").addEventListener("click",e=>{const c=e.target.closest("[data-col]"),d=e.target.closest("[data-del]");
+ if(c){const l=lbDraft[+c.dataset.col];l.color=LCOL[(LCOL.indexOf(l.color)+1)%LCOL.length];drawLabels()}
+ if(d){const l=lbDraft[+d.dataset.del];const n=tenders.filter(t=>t.status===l.id).length;if(n&&!confirmDel(l,n))return;lbDraft.splice(+d.dataset.del,1);drawLabels()}});
+function confirmDel(l,n){const b=$("lbList").querySelector(`[data-del="${lbDraft.indexOf(l)}"]`);if(b&&b.dataset.sure)return true;if(b){b.dataset.sure=1;b.textContent="Точно?";b.title=n+" закупок с этой пометкой станут «Новая»"}return false}
+$("lbList").addEventListener("input",e=>{const t=e.target;if(t.dataset.name)lbDraft[+t.dataset.name].name=t.value;if(t.dataset.track)lbDraft[+t.dataset.track].track=t.checked?1:0;if(t.dataset.hide)lbDraft[+t.dataset.hide].hide=t.checked?1:0});
+$("lbAdd").onclick=()=>{lbDraft.push({id:"l"+Date.now().toString(36),name:"",color:LCOL[lbDraft.length%LCOL.length]});drawLabels();const ins=$("lbList").querySelectorAll("input[type=text]");ins[ins.length-1].focus()};
+$("lbSave").onclick=async()=>{const list=lbDraft.map(l=>({...l,name:l.name.trim()})).filter(l=>l.name);
+ const tv=$("ghTok").value.trim();if(tv&&!tv.startsWith("••")){ghTok=tv;try{localStorage.setItem(GHK,tv)}catch{};ghSha=null}
+ const gone=new Set(labels.map(l=>l.id).filter(id=>!list.some(l=>l.id===id)));
+ for(const t of tenders)if(gone.has(t.status))await patch(t.id,{status:"new"});
+ saveLabels(list);$("ovS").hidden=true;toast(ghTok?"Пометки сохранены и отправлены на GitHub":"Пометки сохранены в этом браузере");if(ghTok)ghPull()};
+$("ghOff").onclick=()=>{ghTok="";ghSha=null;try{localStorage.removeItem(GHK)}catch{};$("ghTok").value="";$("ghState").textContent="Синхронизация выключена";toast("Токен удалён из этого браузера")};
+$("lbCancel").onclick=()=>$("ovS").hidden=true;
+$("ovS").addEventListener("click",e=>{if(e.target===$("ovS"))$("ovS").hidden=true});
+$("lbOpen").onclick=openLabels;
+setInterval(()=>{if(aesKey&&!document.hidden)ghPull()},120000);
 $("logout").onclick=()=>{try{localStorage.removeItem(KK);sessionStorage.removeItem(KK)}catch{};location.reload()};
 $("addTpl").hidden=true;
 renderAll();
@@ -564,7 +663,8 @@ fetch("data.enc.json",{cache:"no-store"}).then(r=>r.ok?r.json():null).then(async
  db.collection("templates").onSnapshot(s=>{if(s.metadata.fromCache)return;if(!s.docs.length&&!live)return;
   if(!live){live=true;$("mode").hidden=true;$("logout").hidden=true;$("addTpl").hidden=false;
    db.collection("tenders").onSnapshot(s=>{legacy=s.docs.map(d=>({...d.data(),id:d.id}));rebuild();rerender()},()=>{});
-   db.collection("state").onSnapshot(s=>{state={};for(const d of s.docs)state[d.id]=d.data();rebuild();rerender()},()=>{})}
+   db.collection("state").onSnapshot(s=>{state={};for(const d of s.docs)state[d.id]=d.data();rebuild();rerender()},()=>{});
+   db.doc("meta/labels").onSnapshot(d=>{const x=d.exists?d.data():null;if(x&&x.labels&&String(x.updatedAt||"")>String(labelsDoc.updatedAt||"")){labelsDoc=x;labels=x.labels;try{localStorage.setItem(LBK,JSON.stringify(x))}catch{};renderAll()}},()=>{})}
   tpls=s.docs.map(d=>({...d.data(),id:d.id})).sort((a,b)=>String(a.createdAt).localeCompare(String(b.createdAt)));rebuild();renderAll()},()=>{});
 })();
 }

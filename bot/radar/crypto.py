@@ -17,8 +17,16 @@ def decrypt_file(path, pw):
     return json.loads(AESGCM(_key(pw, b(E['salt']), E['iter'])).decrypt(b(E['iv']), b(E['ct']), None))
 
 
-def encrypt_obj(obj, pw):
-    salt, iv = os.urandom(16), os.urandom(12)
+def file_salt(path):
+    """Соль существующего зашифрованного файла: её надо сохранять, иначе сайт попросит пароль заново."""
+    try:
+        return base64.b64decode(json.load(open(path))['salt'])
+    except Exception:
+        return None
+
+
+def encrypt_obj(obj, pw, salt=None):
+    salt, iv = salt or os.urandom(16), os.urandom(12)
     ct = AESGCM(_key(pw, salt, ITER)).encrypt(iv, json.dumps(obj, ensure_ascii=False).encode(), None)
     b = lambda x: base64.b64encode(x).decode()
     return {'v': 1, 'kdf': 'PBKDF2-SHA256', 'iter': ITER, 'salt': b(salt), 'iv': b(iv), 'ct': b(ct)}

@@ -13,6 +13,14 @@ curl -fsSL https://raw.githubusercontent.com/baapetroek/tender-radar/main/bot/in
 Скрипт спросит пароль сайта и токен GitHub (fine-grained token, репозиторий `tender-radar`, Contents: Read and write).
 Секреты хранятся в `/etc/tender-radar.env` с доступом только для root, в репозиторий не попадают.
 
+## Пометки и итоговые протоколы
+
+На сайте в «Пометки ⚙» можно завести свои пометки (например, «Отследить», «Участвуем», «Не интересно») и включить
+«следить за итогами». Сайт сохраняет пометки в зашифрованный `state.enc.json` (для этого в тех же настройках вставляется токен GitHub).
+Робот читает их, после окончания подачи заявок ищет итоговый протокол (ЕИС — для закупок с реестровым номером, страница процедуры — для остальных),
+показывает его во вкладке «Итоги» и присылает в Telegram (и/или на почту: `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `MAIL_TO` в `/etc/tender-radar.env`).
+Пробное сообщение: `sudo bash -c 'set -a; . /etc/tender-radar.env; /opt/tender-radar/venv/bin/python /opt/tender-radar/repo/bot/radar_bot.py --test-notify'`.
+
 ## Команды
 
 | Что | Команда |

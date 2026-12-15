@@ -38,6 +38,29 @@ if [ ! -s "$ENVF" ] || [ "${RESET_SECRETS:-0}" = 1 ]; then
   echo "Секреты сохранены в $ENVF (доступ только root)"
 fi
 
+if ! grep -q '^TELEGRAM_CHAT_ID=.' "$ENVF" 2>/dev/null || [ "${TG_SETUP:-0}" = 1 ]; then
+  echo
+  echo "Итоговые протоколы отслеживаемых закупок робот может присылать в Telegram."
+  read -rp "Настроить Telegram сейчас? [y/N] " ANS </dev/tty || ANS=n
+  if [[ "$ANS" =~ ^[YyДд] ]]; then
+    echo "1) В Telegram откройте @BotFather, отправьте /newbot и придумайте имя — он пришлёт токен бота."
+    echo "Вставьте токен бота (символы не отображаются):"
+    read -rs TT </dev/tty; echo
+    sed -i '/^TELEGRAM_/d' "$ENVF"; echo "TELEGRAM_BOT_TOKEN=$TT" >> "$ENVF"
+    echo "2) Откройте своего нового бота в Telegram и отправьте ему любое сообщение (жду до 3 минут)…"
+    CID=$(TELEGRAM_BOT_TOKEN="$TT" "$BASE/venv/bin/python" "$BASE/repo/bot/radar_bot.py" --tg-link || true)
+    unset TT
+    if [ -n "$CID" ]; then
+      echo "TELEGRAM_CHAT_ID=$CID" >> "$ENVF"
+      set -a; . "$ENVF"; set +a
+      "$BASE/venv/bin/python" "$BASE/repo/bot/radar_bot.py" --test-notify || true
+      echo "Проверьте Telegram — должно прийти пробное сообщение."
+    else
+      echo "Сообщение боту не получено. Повторите позже: curl -fsSL https://raw.githubusercontent.com/$REPO_SLUG/main/bot/install.sh | sudo TG_SETUP=1 bash"
+    fi
+  fi
+fi
+
 cat > /etc/systemd/system/tender-radar.service <<UNIT
 [Unit]
 Description=Тендерный радар — обновление закупок
@@ -76,4 +99,5 @@ echo
 echo "Готово. Робот будет запускаться в 11:01, 13:01, 15:01 и 17:01 по времени Казахстана; с 18:00 до 11:00 не обновляет."
 echo "Запустить сейчас:   sudo systemctl start tender-radar"
 echo "Смотреть журнал:    journalctl -u tender-radar -n 50 --no-pager"
+echo "Настроить Telegram заново: curl -fsSL https://raw.githubusercontent.com/$REPO_SLUG/main/bot/install.sh | sudo TG_SETUP=1 bash"
 echo "Сменить пароль/токен: curl -fsSL https://raw.githubusercontent.com/$REPO_SLUG/main/bot/install.sh | sudo RESET_SECRETS=1 bash"

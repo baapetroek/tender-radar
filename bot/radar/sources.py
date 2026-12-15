@@ -296,3 +296,88 @@ PROBE = {
     'ЕИС': EIS + '/epz/order/extendedsearch/results.html?searchString=%D1%80%D0%B5%D0%BA%D0%BB%D0%BE%D1%83%D0%B7%D0%B5%D1%80&morphology=on&fz44=on&fz223=on&af=on&recordsPerPage=_10',
     'РусГидро': 'https://zakupki.rushydro.ru/',
 }
+
+
+# ---------------------------------------------------------------- итоги закупок (протоколы)
+PROTO = re.compile(r'протокол', re.I)
+FINAL = re.compile(r'итог|подведени|выбор|определени[ея] (поставщика|победителя)|заверш', re.I)
+
+
+def _proto_links(html_text, base):
+    soup = BeautifulSoup(html_text, 'html.parser')
+    out, seen = [], set()
+    for a in soup.find_all('a', href=True):
+        txt = ' '.join((a.get_text() or a.get('title') or '').split())
+        title = a.get('title') or ''
+        if not (PROTO.search(txt) or PROTO.search(title)):
+            continue
+        u = urljoin(base, a['href'])
+        if not u.startswith('http') or u in seen:
+            continue
+        seen.add(u)
+        d = re.search(r'\d\d\.\d\d\.\d{4}', txt + ' ' + title)
+        out.append({'name': (txt or title)[:140], 'url': u, 'date': d[0] if d else '', 'final': bool(FINAL.search(txt + ' ' + title))})
+    out.sort(key=lambda p: not p['final'])
+    return out[:6]
+
+
+def eis_result(s, number):
+    p = {'searchString': number, 'morphology': 'on', 'fz44': 'on', 'fz223': 'on', 'ppRf615': 'on', 'af': 'on', 'ca': 'on', 'pc': 'on',
+         'pa': 'on', 'recordsPerPage': '_10', 'showLotsInfoHidden': 'false'}
+    soup = BeautifulSoup(get(s, EIS + '/epz/order/extendedsearch/results.html?' + urlencode(p)).text, 'html.parser')
+    b = soup.select_one('div.search-registry-entry-block')
+    if not b:
+        return {'stage': 'не найдена в ЕИС'}
+    st = b.select_one('.registry-entry__header-mid__title')
+    a = b.select_one('.registry-entry__header-mid__number a')
+    card = urljoin(EIS, a['href']) if a else ''
+    res = {'stage': ' '.join(st.get_text().split()) if st else '', 'card': card, 'protocols': []}
+    if not card:
+        return res
+    pages = [card.replace('common-info.html', x) for x in ('supplier-results.html', 'protocols.html', 'documents.html')]
+    for u in dict.fromkeys(pages):
+        if u == card:
+            continue
+        try:
+            h = get(s, u, tries=1).text
+        except Exception:
+            continue
+        res['protocols'] += [p for p in _proto_links(h, u) if p['url'] not in {x['url'] for x in res['protocols']}]
+        if 'supplier-results' in u and not res.get('winner'):
+            soup2 = BeautifulSoup(h, 'html.parser')
+            for tr in soup2.find_all('tr'):
+                tx = ' '.join(tr.get_text(' ').split())
+                if re.search(r'победител|1\s*место|заключ.{0,20}контракт', tx, re.I):
+                    m = re.search(r'((?:ООО|АО|ПАО|ЗАО|ИП|ОАО)\s*[«"][^»"]+[»"]|(?:ООО|АО|ПАО|ЗАО|ИП)\s+[А-ЯЁ][^,;]{2,60})', tx)
+                    if m:
+                        res['winner'] = m[1]
+                        pr = re.findall(r'(\d[\d\s]{2,}[,.]\d\d)', tx)
+                        if pr:
+                            res['winPrice'] = num(pr[-1])
+                        break
+        time.sleep(1)
+    res['protocols'] = res['protocols'][:6]
+    return res
+
+
+def page_result(s, url):
+    """Площадки: ищем ссылки на протоколы на странице процедуры (работает там, где страница отдаётся без JavaScript)."""
+    h = get(s, url, tries=2).text
+    return {'stage': '', 'protocols': _proto_links(h, url)}
+
+
+def result_for(s, t):
+    num_ = str(t.get('number') or '')
+    if re.fullmatch(r'\d{11,19}', num_):
+        r = eis_result(s, num_)
+        if r.get('protocols') or not t.get('url'):
+            return r
+        try:
+            r2 = page_result(s, t['url'])
+            r['protocols'] = r2['protocols']
+        except Exception:
+            pass
+        return r
+    if t.get('url'):
+        return page_result(s, t['url'])
+    return {'stage': 'нет ссылки на процедуру'}
