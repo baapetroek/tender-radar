@@ -42,7 +42,7 @@ a{color:var(--blueink)}
   <h1>Тендерный радар<small id="lastRun">Поиск закупок по вашим шаблонам</small></h1>
   <div class="stats">
    <div class="stat"><b id="sAll">0</b><span>в списке</span></div>
-   <div class="stat"><b id="sNew">0</b><span>новых</span></div>
+   <div class="stat"><b id="sNew">0</b><span>не просмотрено</span></div>
    <div class="stat"><b id="sHot">0</b><span>подача ≤ 2 дней</span></div>
    <div class="stat"><b id="sTpl">0</b><span>шаблонов</span></div>
   </div>
@@ -123,24 +123,32 @@ details.tests>summary{cursor:pointer;font-weight:600;min-height:44px;display:fle
 .ctl select{min-height:36px;border-radius:6px;border:1px solid var(--line);background:var(--bg);padding:0 8px;font-size:14px}
 .ctl input{flex:1 1 200px;min-height:36px;border-radius:6px;border:1px solid var(--line);background:var(--bg);padding:0 10px;font-size:16px}
 .ctl a{font-size:14px}
-.st-new{border-left:3px solid var(--blue);padding-left:12px}
-.st-apply{border-left:3px solid var(--green);padding-left:12px}
+.row.un{border-left:3px solid var(--blue);padding-left:12px}
+.row.un h3{font-weight:700}
+.row.seen h3,.row.seen .cust{color:var(--mute)}
+.row.seen h3 a{color:var(--mute)}
+.rhead{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 16px;margin-bottom:12px}
+.rhead h2{margin:0}
+.tchip .f .new{font-weight:700;font-size:12px;opacity:1;color:#fff;background:var(--blue);border-radius:10px;padding:1px 7px}
+.tchip.on .f .new{background:#ffb547;color:#111}
+.row.st-apply{border-left:3px solid var(--green);padding-left:12px}
 .st-skip{opacity:.55}
 .flag{font-size:12px;padding:2px 6px;border-radius:4px;background:var(--zone)}
 .btn.more{display:block;margin:16px auto 0}.btn.more[hidden]{display:none}
 @media(max-width:600px){.row{grid-template-columns:minmax(0,1fr)}.right{text-align:left}}
 </style>
  <section class="res">
-  <h2>Найденные закупки</h2>
+  <div class="rhead"><h2>Найденные закупки</h2><button class="btn" id="seeAll" title="Отметить все закупки текущего списка просмотренными">Просмотреть все</button></div>
   <div class="tabs" id="tabs"></div>
   <div class="bar">
    <input type="search" id="q" placeholder="Поиск по названию, заказчику, номеру">
    <select id="fTpl" aria-label="Шаблон"><option value="">Все шаблоны</option></select>
    <select id="fPlat" aria-label="Площадка"><option value="">Все площадки</option></select>
    <select id="fLaw" aria-label="Тип торгов"><option value="">Любой тип</option><option>44-ФЗ</option><option>223-ФЗ</option><option>Коммерческие</option><option>Другие</option></select>
-   <select id="sort" aria-label="Сортировка"><option value="dl">Срок подачи ↑</option><option value="found">Сначала новые</option><option value="price">Цена ↓</option></select>
+   <select id="sort" aria-label="Сортировка"><option value="dl">Срок подачи: сначала ближайшие</option><option value="dlDesc">Срок подачи: сначала дальние</option><option value="priceDesc">Цена: по убыванию</option><option value="priceAsc">Цена: по возрастанию</option><option value="found">Сначала новые</option></select>
    <label><input type="checkbox" id="past"> показать завершённые</label>
    <label><input type="checkbox" id="excl"> показать исключённые</label>
+   <label><input type="checkbox" id="unseen"> только непросмотренные</label>
   </div>
   <div id="list"><div class="empty">Загружаю закупки…</div></div>
   <button class="btn more" id="more" hidden>Показать ещё</button>
@@ -238,6 +246,8 @@ let db=null,live=false,tpls=[],tenders=[],meta={},editing=null,shown=40,tab="act
 const LK="radar-local-v1";let local={};try{local=JSON.parse(localStorage.getItem(LK)||"{}")}catch{}
 const saveLocal=()=>{try{localStorage.setItem(LK,JSON.stringify(local))}catch{}};
 const overlay=a=>a.map(t=>local[t.id]?{...t,...local[t.id]}:t);
+const SK="radar-seen-v1";let seen=new Set();try{seen=new Set(JSON.parse(localStorage.getItem(SK)||"[]"))}catch{}
+function markSeen(ids){let ch=false;for(const id of ids)if(!seen.has(id)){seen.add(id);ch=true}if(!ch)return;try{localStorage.setItem(SK,JSON.stringify([...seen]))}catch{}}
 
 function toast(t){const el=$("toast");el.textContent=t;el.hidden=false;clearTimeout(toast.t);toast.t=setTimeout(()=>el.hidden=true,2600)}
 function money(n,cur){if(n==null||n==="")return"—";const v=Number(n);if(!isFinite(v))return"—";return v.toLocaleString("ru-RU",{maximumFractionDigits:2})+" "+(cur&&cur!=="RUB"?cur:"₽")}
@@ -287,20 +297,21 @@ function tplCard(t,i,cnt){
 let showTests=false;
 function renderTpls(){
  $("sTpl").textContent=tpls.filter(t=>t.on!==false).length;
- const cnt={};for(const x of tenders)for(const id of x.templateIds||[])cnt[id]=(cnt[id]||0)+1;
+ const cnt={},unc={};for(const x of tenders){if(daysLeft(x.deadline)<0)continue;for(const id of x.templateIds||[]){cnt[id]=(cnt[id]||0)+1;if(!seen.has(x.id))unc[id]=(unc[id]||0)+1}}
  const ft=$("fTpl").value;
- const chip=(t,i)=>`<span class="tchip${ft===t.id?" on":""}${t.on===false?" off":""}"><button class="f" data-f="${esc(t.id)}" title="Показать закупки шаблона"><i style="background:${COLORS[i%COLORS.length]}"></i>${esc(t.name)}<b>${cnt[t.id]||0}</b></button><button class="dots" data-edit="${esc(t.id)}" aria-label="Настройки шаблона ${esc(t.name)}" title="Настройки шаблона">⋯</button></span>`;
+ const chip=(t,i)=>`<span class="tchip${ft===t.id?" on":""}${t.on===false?" off":""}"><button class="f" data-f="${esc(t.id)}" title="Показать закупки шаблона"><i style="background:${COLORS[i%COLORS.length]}"></i>${esc(t.name)}<b>${cnt[t.id]||0}</b>${unc[t.id]&&unc[t.id]<(cnt[t.id]||0)?`<b class="new" title="Новых, ещё не просмотренных">+${unc[t.id]}</b>`:""}</button><button class="dots" data-edit="${esc(t.id)}" aria-label="Настройки шаблона ${esc(t.name)}" title="Настройки шаблона">⋯</button></span>`;
  const list=tpls.map((t,i)=>[t,i]);const main=list.filter(([t])=>(t.group||"main")!=="test"),test=list.filter(([t])=>t.group==="test");
  $("tplList").innerHTML=tpls.length?`<span class="tchip all${ft?"":" on"}"><button class="f" data-f="">Все</button></span>`+main.map(([t,i])=>chip(t,i)).join("")+
   (test.length?(showTests?test.map(([t,i])=>chip(t,i)).join(""):"")+`<span class="tchip more"><button class="f" data-tests="1">${showTests?"Скрыть тестовые":"Тестовые · "+test.length}</button></span>`:""):`<span class="note">Шаблонов пока нет.</span>`;
  const sel=$("fTpl"),v=sel.value;sel.innerHTML=`<option value="">Все шаблоны</option>`+tpls.map(t=>`<option value="${esc(t.id)}">${esc(t.name)}</option>`).join("");sel.value=v;
 }
 function filtered(){
- const q=$("q").value.trim().toLowerCase(),fp=$("fPlat").value,ft=$("fTpl").value,fl=$("fLaw").value,past=$("past").checked,ex=$("excl").checked;
+ const q=$("q").value.trim().toLowerCase(),fp=$("fPlat").value,ft=$("fTpl").value,fl=$("fLaw").value,past=$("past").checked,ex=$("excl").checked,uo=$("unseen").checked;
  let a=tenders.filter(t=>{
   const dl=daysLeft(t.deadline);
   if(!past&&dl!=null&&dl<0)return false;
   if(!ex&&excluded(t))return false;
+  if(uo&&seen.has(t.id))return false;
   if(tab==="active"&&t.status==="skip")return false;
   if(tab!=="active"&&tab!=="all"&&(t.status||"new")!==tab)return false;
   if(ft&&!(t.templateIds||[]).includes(ft))return false;
@@ -309,14 +320,16 @@ function filtered(){
   if(q&&!(t.title+" "+(t.customer||"")+" "+(t.number||"")+" "+(t.region||"")).toLowerCase().includes(q))return false;
   return true});
  const s=$("sort").value;
- a.sort((x,y)=>s==="price"?(Number(y.priceRub??y.price)||0)-(Number(x.priceRub??x.price)||0):s==="found"?String(y.foundAt||"").localeCompare(String(x.foundAt||"")):(Date.parse(x.deadline)||9e15)-(Date.parse(y.deadline)||9e15));
+ const P=t=>{const v=Number(t.priceRub??t.price);return isFinite(v)&&v>0?v:null},D=t=>Date.parse(t.deadline)||null;
+ const nl=(a,b,f)=>a==null&&b==null?0:a==null?1:b==null?-1:f(a,b);
+ a.sort((x,y)=>s==="priceDesc"?nl(P(x),P(y),(a,b)=>b-a):s==="priceAsc"?nl(P(x),P(y),(a,b)=>a-b):s==="found"?String(y.foundAt||"").localeCompare(String(x.foundAt||"")):s==="dlDesc"?nl(D(x),D(y),(a,b)=>b-a):nl(D(x),D(y),(a,b)=>a-b));
  return a;
 }
 function renderTabs(){
  const c={all:tenders.length,active:0};for(const t of tenders){const s=t.status||"new";c[s]=(c[s]||0)+1;if(s!=="skip")c.active++}
  const T=[["active","В работе"],...STATUS,["all","Все"]];
  $("tabs").innerHTML=T.map(([k,l])=>`<button class="tab" data-tab="${k}" aria-pressed="${tab===k}">${l} · ${c[k]||0}</button>`).join("");
- $("sAll").textContent=tenders.length;$("sNew").textContent=c.new||0;
+ $("sAll").textContent=tenders.length;$("sNew").textContent=tenders.filter(t=>!seen.has(t.id)&&!(daysLeft(t.deadline)<0)).length;
  $("sHot").textContent=tenders.filter(t=>{const d=daysLeft(t.deadline);return d!=null&&d>=0&&d<=2&&t.status!=="skip"}).length;
 }
 function row(t){
@@ -326,7 +339,7 @@ function row(t){
  const num=String(t.number||"");const isGov=/^\d{11,19}$/.test(num);
  const eis=isGov?"https://zakupki.gov.ru/epz/order/extendedsearch/results.html?searchString="+encodeURIComponent(num):"";
  const kont=okUrl(t.url)||(isGov?"https://zakupki.kontur.ru/"+num:"");
- return `<article class="row st-${esc(st)}" data-id="${esc(t.id)}">
+ return `<article class="row st-${esc(st)} ${seen.has(t.id)?"seen":"un"}" data-id="${esc(t.id)}">
   <div><h3>${kont?`<a href="${esc(kont)}" target="_blank" rel="noopener">${esc(t.title)}</a>`:esc(t.title)}</h3>
   <div class="cust">${esc(t.customer||"Заказчик не указан")}</div>
   <div class="info"><span class="law">${esc(t.law||"")}</span>${t.method?`<span>${esc(t.method)}</span>`:""}${num?`<span>№ ${esc(num)}</span>`:""}${t.platform?`<span>${esc(t.platform)}</span>`:""}${t.region?`<span>${esc(t.region)}</span>`:""}${excluded(t)?`<span class="flag">слово-исключение</span>`:""}${tags}</div></div>
@@ -404,7 +417,7 @@ $("dEis").onclick=()=>{const t=editing;if(!t)return;$("links").innerHTML=eisLink
 $("dDup").onclick=async()=>{const t=editing;if(!t||!live)return;const c={...t,id:"t"+Date.now().toString(36),name:t.name+" (копия)",lastRunAt:null,createdAt:new Date().toISOString()};delete c.inheritFrom;delete c.custDropInn;$("ov").hidden=true;await saveTpl(c);openEd(c)};
 
 /* фильтры и статусы */
-for(const id of["q","fTpl","fPlat","fLaw","sort","past","excl"])$(id).addEventListener("input",()=>{shown=40;renderList()});
+for(const id of["q","fTpl","fPlat","fLaw","sort","past","excl","unseen"])$(id).addEventListener("input",()=>{shown=40;renderList()});
 $("tabs").addEventListener("click",e=>{const b=e.target.closest("[data-tab]");if(b){tab=b.dataset.tab;shown=40;renderList()}});
 $("more").onclick=()=>{shown+=40;renderList()};
 async function patch(id,data){
@@ -413,9 +426,12 @@ async function patch(id,data){
  const st={...(state[id]||{}),...data};state[id]=st;
  try{await db.doc("state/"+id).set(st)}catch(e){toast("Не удалось сохранить изменение")}
 }
+$("list").addEventListener("click",e=>{const a=e.target.closest("a[href]"),r=e.target.closest(".row");if(!a||!r)return;markSeen([r.dataset.id]);r.classList.remove("un");r.classList.add("seen");renderTabs();renderTpls()});
+$("seeAll").onclick=()=>{const ids=filtered().map(t=>t.id);if(!ids.length){toast("В текущем списке нечего отмечать");return}markSeen(ids);renderAll();toast("Отмечено просмотренными: "+ids.length)};
 $("list").addEventListener("change",async e=>{
  const r=e.target.closest(".row");if(!r)return;
- if(e.target.matches("[data-st]")){await patch(r.dataset.id,{status:e.target.value});renderList()}
+ markSeen([r.dataset.id]);
+ if(e.target.matches("[data-st]")){await patch(r.dataset.id,{status:e.target.value});renderAll()}
  else if(e.target.matches("[data-note]"))await patch(r.dataset.id,{note:e.target.value.trim()});
 });
 
