@@ -71,6 +71,24 @@ if ! grep -q '^TELEGRAM_CHAT_ID=.' "$ENVF" 2>/dev/null || [ "${TG_SETUP:-0}" = 1
   fi
 fi
 
+if [ "${VAULT_SETUP:-0}" = 1 ]; then
+  echo
+  echo "Логины площадок: введите мастер-пароль хранилища (тот, что задавали на сайте в «Логины площадок»)."
+  sudo -u radar git -C "$BASE/repo" pull -q --ff-only 2>/dev/null || true
+  OKV=""
+  for TRY in 1 2 3; do
+    read -rsp "Мастер-пароль (символы не отображаются): " VP </dev/tty; echo
+    CHK=$(sudo -u radar env VAULT_PASSWORD="$VP" RADAR_DIR="$BASE/repo" "$BASE/venv/bin/python" "$BASE/repo/bot/radar_bot.py" --vault-check || true)
+    case "$CHK" in
+      OK:*) echo "   Хранилище открыто: ${CHK#OK:}"
+            grep -v '^VAULT_PASSWORD=' "$ENVF" > "$ENVF.tmp"; printf 'VAULT_PASSWORD=%s\n' "$VP" >> "$ENVF.tmp"; mv "$ENVF.tmp" "$ENVF"; chmod 600 "$ENVF"; OKV=1; break ;;
+      *) echo "   ${CHK#ERR:}" ;;
+    esac
+  done
+  unset VP
+  [ -z "$OKV" ] && echo "Мастер-пароль не сохранён. Повторите: curl -fsSL https://raw.githubusercontent.com/$REPO_SLUG/main/bot/install.sh | sudo VAULT_SETUP=1 bash"
+fi
+
 cat > /etc/systemd/system/tender-radar.service <<UNIT
 [Unit]
 Description=Тендерный радар — обновление закупок

@@ -102,6 +102,29 @@ def push(repo, files, msg):
     raise RuntimeError('не удалось отправить на GitHub после 5 попыток')
 
 
+def vault_load():
+    """Логины площадок из vault.enc.json (мастер-пароль VAULT_PASSWORD): список {platform, url, login, password, note}."""
+    pw = os.environ.get('VAULT_PASSWORD')
+    path = os.path.join(os.environ.get('RADAR_DIR', '/opt/tender-radar/repo'), 'vault.enc.json')
+    if not pw or not os.path.exists(path):
+        return None
+    return decrypt_file(path, pw).get('rows', [])
+
+
+def vault_check():
+    if not os.environ.get('VAULT_PASSWORD'):
+        return 'ERR:мастер-пароль не задан'
+    try:
+        rows = vault_load()
+    except Exception:
+        return 'ERR:мастер-пароль не подходит к хранилищу'
+    if rows is None:
+        return 'ERR:хранилища vault.enc.json ещё нет — создайте его на сайте («Логины площадок»)'
+    from collections import Counter
+    c = Counter(r.get('platform') or 'без названия' for r in rows)
+    return 'OK:' + str(len(rows)) + ' записей: ' + ', '.join(f'{k} {v}' for k, v in c.most_common())
+
+
 def make_id(platform, num):
     # тот же формат, что у прежнего сборщика (кириллица → _xx), чтобы сохранились отметки на сайте
     s = PREFIX.get(platform, 'x') + '-' + re.sub(r'[А-Яа-яЁё]', lambda m: '_%x' % ord(m.group()), num)
@@ -171,6 +194,7 @@ def main():
     ap.add_argument('--tg-link', action='store_true', help='узнать chat_id Telegram (для установщика)')
     ap.add_argument('--tg-check', action='store_true', help='проверить токен Telegram-бота (для установщика)')
     ap.add_argument('--test-notify', action='store_true', help='отправить пробное сообщение')
+    ap.add_argument('--vault-check', action='store_true', help='проверить, что робот открывает хранилище логинов (без вывода секретов)')
     ap.add_argument('--tg-loop', action='store_true', help='служба Telegram-бота: команды из группы каждые 20 с')
     ap.add_argument('--sheet-export', action='store_true', help='выгрузить актуальные закупки для Google-таблицы и выйти')
     ap.add_argument('--if-requested', action='store_true', help='запустить прогон, только если на сайте нажали «Обновить»')
@@ -202,6 +226,9 @@ def main():
     for h in logging.getLogger().handlers:
         h.addFilter(diag.Redact())
 
+    if a.vault_check:
+        print(vault_check())
+        return
     if a.tg_loop:
         tgbot.loop(base)
         return

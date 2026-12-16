@@ -312,6 +312,16 @@ button.stat[data-q=all][aria-pressed=true]{box-shadow:none;border-color:var(--li
 .ck{display:flex;flex-wrap:wrap;gap:4px 14px;margin-top:6px}
 .ck label{display:flex;gap:6px;align-items:center;font-weight:400;min-height:32px;color:var(--ink);font-size:14px}
 .ck input{accent-color:var(--blue)}
+.dlg.wide{max-width:980px}
+.vtab{width:100%;border-collapse:collapse;font-size:13.5px;margin:8px 0}
+.vtab th{text-align:left;color:var(--mute);font-weight:500;padding:4px 6px;border-bottom:1px solid var(--line)}
+.vtab td{padding:3px 4px;border-bottom:1px solid var(--line)}
+.vtab input{width:100%;border:1px solid transparent;border-radius:6px;background:transparent;padding:5px 6px;font-size:13.5px}
+.vtab input:focus{border-color:var(--line);background:var(--soft)}
+.vtab .pw{display:flex;gap:2px;align-items:center}
+.vtab button{border:0;background:none;cursor:pointer;color:var(--mute);font-size:14px;padding:2px 5px}
+.vrow{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0}
+.vrow input[type=password]{border:1px solid var(--line);border-radius:8px;background:var(--soft);padding:7px 10px;font-size:14px;min-width:220px}
 .dacts{display:flex;gap:8px;justify-content:flex-end;margin-top:20px;flex-wrap:wrap}
 .dacts .del{margin-right:auto;color:var(--red)}
 .toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--ink);color:var(--panel);padding:10px 16px;border-radius:8px;font-size:14px;z-index:10}
@@ -347,7 +357,7 @@ button.stat[data-q=all][aria-pressed=true]{box-shadow:none;border-color:var(--li
  <div class="brand"><svg viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="10" fill="#1f4fe0"/><circle cx="20" cy="20" r="12" fill="none" stroke="#fff" stroke-opacity=".35" stroke-width="1.5"/><circle cx="20" cy="20" r="6.5" fill="none" stroke="#fff" stroke-opacity=".55" stroke-width="1.5"/><path d="M20 20 L29.5 12.5 A12 12 0 0 1 32 20 Z" fill="#fff" fill-opacity=".9"/><circle cx="26.5" cy="23.5" r="2" fill="#f5b748"/></svg><div><h1>Тендерный радар</h1></div></div>
  <nav aria-label="Статус закупок"><div class="navh">Закупки<button type="button" class="lbopen" id="lbOpen" title="Свои пометки и синхронизация">Пометки ⚙</button></div><div class="tabs" id="tabs"></div></nav>
  <nav aria-label="Шаблоны"><div class="navh"><span title="Нажмите на шаблон, чтобы оставить только его закупки; ⋯ открывает настройки">Шаблоны</span></div><div id="tplList" class="tchips"><span class="note">Загружаю шаблоны…</span></div></nav>
- <div class="sfoot"><label class="thsel">Тема <select id="themeSel" aria-label="Тема оформления"><option value="">Системная</option><option value="light">Светлая</option><option value="dark">Тёмная</option></select></label><button class="btn ghost" id="addTpl">+ Новый шаблон</button><button class="btn ghost" id="logout" hidden>Выйти</button></div>
+ <div class="sfoot"><label class="thsel">Тема <select id="themeSel" aria-label="Тема оформления"><option value="">Системная</option><option value="light">Светлая</option><option value="dark">Тёмная</option></select></label><button type="button" class="btn ghost" id="vOpen" title="Логины и пароли площадок — зашифрованы мастер-паролем">Логины площадок 🔒</button><button class="btn ghost" id="addTpl">+ Новый шаблон</button><button class="btn ghost" id="logout" hidden>Выйти</button></div>
 </aside>
 <main class="content">
  <header class="top">
@@ -454,6 +464,15 @@ button.stat[data-q=all][aria-pressed=true]{box-shadow:none;border-color:var(--li
   <p id="pwErr" class="note" style="color:var(--red);min-height:1.5em;margin:8px 0 0"></p>
   <div class="dacts"><button type="submit" class="btn pri" id="pwBtn">Войти</button></div>
  </form>
+</div>
+<div class="ov" id="ovV" hidden>
+ <div class="dlg wide" role="dialog" aria-labelledby="vTitle2">
+  <h2 id="vTitle2">Логины площадок</h2>
+  <p class="note" style="margin-top:-6px">Логины и пароли шифруются <b>в этом браузере</b> отдельным мастер-паролем (не паролем сайта) и только потом сохраняются на GitHub (vault.enc.json). Ни GitHub, ни Claude их не видят. Робот получит доступ, когда вы введёте мастер-пароль на сервере.</p>
+  <div id="vBody"></div>
+  <p class="note warn" id="vWarn" hidden></p>
+  <div class="dacts" id="vActs"></div>
+ </div>
 </div>
 <div class="ov" id="ovS" hidden>
  <div class="dlg" role="dialog" aria-labelledby="lbTitle">
@@ -915,6 +934,84 @@ async function findOnPlatforms(num){
  catch(e){delete findWait[k];renderList();toast("Не удалось отправить запрос роботу ("+(e.message||"нет связи")+")");return}
  clearInterval(findTimer);const t0=Date.now();
  findTimer=setInterval(()=>{if(!Object.keys(findWait).length||Date.now()-t0>600000){clearInterval(findTimer);for(const x in findWait)delete findWait[x];renderList();return}loadExtra(true)},20000)}
+
+/* логины площадок: шифрованное хранилище vault.enc.json (мастер-пароль, AES-256-GCM, PBKDF2 250 000) */
+let vKey=null,vSalt=null,vRows=[],vExists=null,vSha=null,vDirty=false;
+const VPLAT=[[/еис|zakupki\.gov/i,"ЕИС","https://zakupki.gov.ru"],[/тэк|tektorg/i,"ТЭК-Торг","https://www.tektorg.ru"],[/росэлторг|roseltorg|россети|русгидро/i,"Росэлторг","https://www.roseltorg.ru"],
+ [/газпромбанк|этп\s*гпб|etpgpb|гпб/i,"ЭТП ГПБ","https://etpgpb.ru"],[/рад\b|lot-online|российский аукционный/i,"РАД","https://lot-online.ru"],[/b2b/i,"B2B-Center","https://www.b2b-center.ru"],
+ [/bidzaar|бидзаар/i,"Bidzaar","https://bidzaar.com"],[/tender\.?pro|тендер\s*про/i,"Tender.Pro","https://www.tender.pro"],[/фабрикант|fabrikant/i,"Фабрикант","https://www.fabrikant.ru"],
+ [/сбер|sberbank-ast|сбербанк-аст/i,"Сбербанк-АСТ","https://www.sberbank-ast.ru"],[/ртс|rts-tender/i,"РТС-тендер","https://www.rts-tender.ru"],[/контур|kontur/i,"Контур.Закупки","https://zakupki.kontur.ru"]];
+function vPlat(s,url){const x=(s||"")+" "+(url||"");for(const[rx,n,u]of VPLAT)if(rx.test(x))return[n,u];return[s||"",url||""]}
+async function vDerive(pw,salt){const k=await crypto.subtle.importKey("raw",new TextEncoder().encode(pw),"PBKDF2",false,["deriveKey"]);
+ return crypto.subtle.deriveKey({name:"PBKDF2",salt,iterations:250000,hash:"SHA-256"},k,{name:"AES-GCM",length:256},false,["encrypt","decrypt"])}
+async function vFetch(){try{if(ghTok){const r=await ghApi("vault.enc.json?ref=main");if(r.status===404)return null;if(!r.ok)throw 0;const j=await r.json();vSha=j.sha;return JSON.parse(atob(j.content.replace(/\n/g,"")))}
+ const r=await fetch("vault.enc.json?t="+Date.now(),{cache:"no-store"});return r.ok?await r.json():null}catch{return undefined}}
+function vNote(s){const w=$("vWarn");w.textContent=s||"";w.hidden=!s}
+async function vOpen(){$("ovV").hidden=false;vNote("");if(vKey){vRender();return}$("vBody").innerHTML='<p class="note">Проверяю хранилище…</p>';$("vActs").innerHTML="";
+ const e=await vFetch();vExists=!!e;
+ if(e===undefined){$("vBody").innerHTML='<p class="note">Нет связи с GitHub — попробуйте позже.</p>';$("vActs").innerHTML='<button type="button" class="btn" id="vX">Закрыть</button>';$("vX").onclick=vClose;return}
+ if(!e){$("vBody").innerHTML=`<p class="note">Хранилища ещё нет. Придумайте <b>мастер-пароль</b> (не меньше 10 символов, не пароль сайта, без пробелов и кавычек) — им шифруются логины. Запишите его: восстановить его нельзя.</p>
+  <div class="vrow"><input type="password" id="vP1" placeholder="Мастер-пароль" autocomplete="new-password"><input type="password" id="vP2" placeholder="Ещё раз" autocomplete="new-password"></div>`;
+  $("vActs").innerHTML='<button type="button" class="btn" id="vX">Отмена</button><button type="button" class="btn pri" id="vGo">Создать хранилище</button>';
+  $("vGo").onclick=async()=>{const a=$("vP1").value,b=$("vP2").value;if(a.length<10)return vNote("Мастер-пароль — не меньше 10 символов");if(a!==b)return vNote("Пароли не совпадают");
+   vSalt=crypto.getRandomValues(new Uint8Array(16));vKey=await vDerive(a,vSalt);vRows=[];vDirty=true;vRender()}}
+ else{$("vBody").innerHTML=`<p class="note">Введите мастер-пароль, чтобы открыть логины.</p><div class="vrow"><input type="password" id="vP1" placeholder="Мастер-пароль" autocomplete="current-password"></div>`;
+  $("vActs").innerHTML='<button type="button" class="btn" id="vX">Отмена</button><button type="button" class="btn pri" id="vGo">Открыть</button>';
+  const go=async()=>{try{const s=b64(e.salt),k=await vDerive($("vP1").value,s);const pt=await crypto.subtle.decrypt({name:"AES-GCM",iv:b64(e.iv)},k,b64(e.ct));
+   vKey=k;vSalt=s;vRows=(JSON.parse(new TextDecoder().decode(pt)).rows)||[];vDirty=false;vRender()}catch{vNote("Мастер-пароль не подходит")}};
+  $("vGo").onclick=go;$("vP1").onkeydown=ev=>{if(ev.key==="Enter")go()}}
+ $("vX").onclick=vClose;setTimeout(()=>{const f=$("vP1");if(f)f.focus()},50)}
+function vClose(){if(vDirty&&!confirm("Есть несохранённые изменения. Закрыть без сохранения?"))return;$("ovV").hidden=true;vKey=null;vRows=[];vDirty=false;$("vBody").innerHTML=""}
+function vRender(){
+ $("vBody").innerHTML=`<div class="vrow"><label class="btn sm" style="cursor:pointer">Загрузить файл…<input type="file" id="vFile" accept=".xlsx,.xls,.ods,.csv,.txt,.tsv" hidden></label><button type="button" class="btn ghost sm" id="vAdd">+ Строка</button><span class="note" style="margin:0">Excel, CSV или текст — переводится в таблицу здесь, в браузере.</span></div>
+ <table class="vtab"><thead><tr><th style="width:17%">Площадка</th><th style="width:20%">Адрес сайта</th><th style="width:20%">Логин</th><th style="width:20%">Пароль</th><th>Примечание</th><th></th></tr></thead><tbody>
+ ${vRows.map((r,i)=>`<tr data-i="${i}"><td><input data-k="platform" value="${esc(r.platform||"")}"></td><td><input data-k="url" value="${esc(r.url||"")}"></td><td><input data-k="login" value="${esc(r.login||"")}" autocomplete="off"></td>
+  <td><span class="pw"><input data-k="password" type="password" value="${esc(r.password||"")}" autocomplete="off"><button type="button" data-a="show" title="Показать">👁</button><button type="button" data-a="copy" title="Копировать пароль">⧉</button></span></td>
+  <td><input data-k="note" value="${esc(r.note||"")}"></td><td><button type="button" data-a="del" title="Удалить строку">✕</button></td></tr>`).join("")||'<tr><td colspan="6" class="note">Записей пока нет — загрузите файл или добавьте строку.</td></tr>'}
+ </tbody></table>`;
+ $("vActs").innerHTML=`<button type="button" class="btn ghost" id="vX">Закрыть и заблокировать</button><button type="button" class="btn pri" id="vSave"${vDirty?"":" disabled"}>Сохранить (${vRows.length})</button>`;
+ $("vX").onclick=vClose;$("vSave").onclick=vSave;$("vAdd").onclick=()=>{vRows.push({platform:"",url:"",login:"",password:"",note:""});vDirty=true;vRender()};
+ $("vFile").onchange=async ev=>{const f=ev.target.files[0];if(!f)return;try{const add=await vParse(f);if(!add.length)return vNote("В файле не нашлось логинов и паролей. Нужны столбцы вроде «Площадка», «Логин», «Пароль».");
+   const key=r=>(r.platform+"|"+r.login).toLowerCase();const m=new Map(vRows.map(r=>[key(r),r]));let nw=0;for(const r of add){if(!m.has(key(r)))nw++;m.set(key(r),{...(m.get(key(r))||{}),...r})}
+   vRows=[...m.values()];vDirty=true;vRender();vNote(`Из файла «${f.name}»: ${add.length} записей (${nw} новых). Проверьте таблицу и нажмите «Сохранить».`)}catch(e){vNote("Не удалось прочитать файл: "+(e.message||e))}finally{ev.target.value=""}};
+ const tb=$("vBody").querySelector("tbody");
+ tb.oninput=ev=>{const i=ev.target.closest("tr")?.dataset.i,k=ev.target.dataset.k;if(i==null||!k)return;vRows[i][k]=ev.target.value;vDirty=true;const b=$("vSave");b.disabled=false};
+ tb.onclick=ev=>{const b=ev.target.closest("button[data-a]");if(!b)return;const tr=b.closest("tr"),i=+tr.dataset.i,pw=tr.querySelector('[data-k="password"]');
+  if(b.dataset.a==="show")pw.type=pw.type==="password"?"text":"password";
+  if(b.dataset.a==="copy")navigator.clipboard?.writeText(vRows[i].password||"").then(()=>toast("Пароль скопирован"),()=>{});
+  if(b.dataset.a==="del"&&confirm("Удалить строку «"+(vRows[i].platform||vRows[i].login||"")+"»?")){vRows.splice(i,1);vDirty=true;vRender()}}}
+async function vSave(){if(!ghTok)return vNote("Чтобы сохранить, включите синхронизацию пометок (токен GitHub в «Пометки ⚙»).");
+ const rows=vRows.map(r=>({platform:(r.platform||"").trim(),url:(r.url||"").trim(),login:(r.login||"").trim(),password:r.password||"",note:(r.note||"").trim()})).filter(r=>r.login||r.password);
+ const iv=crypto.getRandomValues(new Uint8Array(12));const ct=await crypto.subtle.encrypt({name:"AES-GCM",iv},vKey,new TextEncoder().encode(JSON.stringify({v:1,rows,savedAt:new Date().toISOString()})));
+ const body={v:1,kdf:"PBKDF2-SHA256",iter:250000,salt:tob64(vSalt),iv:tob64(iv),ct:tob64(ct)};
+ const put=()=>ghApi("vault.enc.json",{method:"PUT",body:JSON.stringify({message:"Логины площадок (зашифровано)",content:btoa(JSON.stringify(body)),branch:"main",...(vSha?{sha:vSha}:{})})});
+ let r=await put();if(r.status===409||r.status===422){await vFetch();r=await put()}
+ if(!r.ok)return vNote("GitHub не принял сохранение ("+r.status+")");vSha=(await r.json()).content.sha;vRows=rows;vDirty=false;vRender();toast("Логины сохранены (зашифрованы)")}
+let xlsxP=null;
+function loadXlsx(){if(window.XLSX)return Promise.resolve();return xlsxP||(xlsxP=new Promise((ok,no)=>{const e=document.createElement("script");e.src="vendor/xlsx.full.min.js";e.onload=ok;e.onerror=()=>{xlsxP=null;no(new Error("не загрузилась библиотека Excel"))};document.head.appendChild(e)}))}
+async function vParse(f){const ext=(f.name.split(".").pop()||"").toLowerCase();let tables=[];
+ if(["xlsx","xls","ods"].includes(ext)){await loadXlsx();const wb=XLSX.read(await f.arrayBuffer(),{type:"array"});
+  for(const n of wb.SheetNames)tables.push({name:n,rows:XLSX.utils.sheet_to_json(wb.Sheets[n],{header:1,raw:false,defval:""})})}
+ else{const txt=(await f.text()).replace(/\r/g,"");
+  if(/(логин|login)\s*[:=]/i.test(txt))return vBlocks(txt);
+  const ls=txt.split("\n").filter(l=>l.trim());const d=[";","\t",",","|"].map(c=>[c,ls.slice(0,10).reduce((s,l)=>s+l.split(c).length-1,0)]).sort((a,b)=>b[1]-a[1])[0];
+  tables.push({name:"",rows:ls.map(l=>d[1]?l.split(d[0]).map(x=>x.trim().replace(/^"|"$/g,"")):l.trim().split(/\s+/))})}
+ const out=[];for(const tb of tables)out.push(...vTable(tb.rows,tb.name));return out}
+function vTable(rows,sheet){rows=rows.map(r=>r.map(c=>String(c??"").trim())).filter(r=>r.some(Boolean));if(!rows.length)return[];
+ const H={platform:/площад|этп|ресурс|систем|наименован|сервис/i,url:/сайт|url|адрес|ссылк/i,login:/логин|login|пользоват|e-?mail|почт|учетн|учётн/i,password:/парол|password|pass\b|пасс/i,note:/примеч|коммент|эцп|note|описан/i};
+ let hi=-1,col={};for(let i=0;i<Math.min(5,rows.length);i++){const c={};rows[i].forEach((v,j)=>{for(const k in H)if(!(k in c)&&H[k].test(v)){c[k]=j;break}});if("login" in c&&"password" in c){hi=i;col=c;break}}
+ const out=[];
+ if(hi<0){// без заголовка: площадка | логин | пароль | примечание (адрес сайта узнаём по виду)
+  for(const r of rows){const u=r.find(v=>/https?:\/\/|www\.|\.ru\b|\.com\b/i.test(v))||"",rest=r.filter(v=>v!==u);if(rest.length<2)continue;
+   const[p0,l0,pw0,...n]=rest.length>=3?rest:[sheet,...rest];const[p,uu]=vPlat(p0,u);out.push({platform:p,url:u||uu,login:l0,password:pw0||"",note:n.join(" ")})}
+  return out}
+ for(const r of rows.slice(hi+1)){const g=k=>k in col?r[col[k]]||"":"";if(!g("login")&&!g("password"))continue;
+  const[p,u]=vPlat(g("platform")||sheet,g("url"));out.push({platform:p,url:g("url")||u,login:g("login"),password:g("password"),note:g("note")})}
+ return out}
+function vBlocks(txt){const out=[];for(const b of txt.split(/\n\s*\n/)){const o={};for(const l of b.split("\n")){const m=l.match(/^\s*([^:=]{2,30})\s*[:=]\s*(.*)$/);if(!m){if(!o.platform&&l.trim())o.platform=l.trim();continue}
+  const k=m[1].toLowerCase(),v=m[2].trim();if(/логин|login|пользоват|почт|e-?mail/.test(k))o.login=v;else if(/парол|pass/.test(k))o.password=v;else if(/сайт|url|адрес|ссылк/.test(k))o.url=v;else if(/площад|этп|ресурс/.test(k))o.platform=v;else o.note=((o.note||"")+" "+m[1]+": "+v).trim()}
+  if(o.login||o.password){const[p,u]=vPlat(o.platform,o.url);out.push({platform:p,url:o.url||u,login:o.login||"",password:o.password||"",note:o.note||""})}}return out}
+$("vOpen").onclick=vOpen;
 
 /* данные */
 let base=[],legacy=[],state={},enc=null,snap=null;
