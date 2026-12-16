@@ -7,7 +7,7 @@
 ## Установка (Ubuntu 22.04 / 24.04)
 
 ```
-curl -fsSL https://raw.githubusercontent.com/baapetroek/tender-radar/main/bot/install.sh | sudo bash
+read -rs T; curl -fsSL -H "Authorization: Bearer $T" -H "Accept: application/vnd.github.raw+json" https://api.github.com/repos/baapetroek/tender-radar/contents/bot/install.sh | sudo GITHUB_TOKEN="$T" bash
 ```
 
 Скрипт спросит пароль сайта и токен GitHub (fine-grained token, репозиторий `tender-radar`, Contents: Read and write).

@@ -16,7 +16,7 @@ from . import notify
 
 log = logging.getLogger('radar')
 MSK = datetime.timezone(datetime.timedelta(hours=3))
-SITE = 'https://baapetroek.github.io/tender-radar/'
+SITE = os.environ.get('SITE_URL', 'https://baapetroek.github.io/tender-radar/')
 RUN_HOURS = tuple(range(1, 24, 2))  # каждые 2 часа: 01:01, 03:01 … 23:01 МСК
 DEF_LABELS = [{'id': 'new', 'name': 'Новая'}, {'id': 'watch', 'name': 'Интересно'}, {'id': 'apply', 'name': 'Готовим заявку'},
               {'id': 'track', 'name': 'Отследить', 'track': 1}, {'id': 'part', 'name': 'Участвуем', 'track': 1},

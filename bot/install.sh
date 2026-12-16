@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Установка робота «Тендерный радар» на Ubuntu/Debian.
-# Запуск:  curl -fsSL https://raw.githubusercontent.com/baapetroek/tender-radar/main/bot/install.sh | sudo bash
+# Репозиторий приватный, поэтому скрипт скачивается с токеном GitHub (право чтения/записи репозитория):
+#   read -rs T; curl -fsSL -H "Authorization: Bearer $T" -H "Accept: application/vnd.github.raw+json" https://api.github.com/repos/baapetroek/tender-radar/contents/bot/install.sh | sudo GITHUB_TOKEN="$T" bash
 set -euo pipefail
 REPO_SLUG="${RADAR_REPO:-baapetroek/tender-radar}"
 BASE=/opt/tender-radar
@@ -15,10 +16,18 @@ apt-get install -y -qq git python3 python3-venv ca-certificates curl >/dev/null
 
 id radar >/dev/null 2>&1 || useradd --system --home "$BASE" --shell /usr/sbin/nologin radar
 mkdir -p "$BASE"
+# токен для приватного репозитория: из окружения, иначе из /etc/tender-radar.env, иначе спросить
+TOK="${GITHUB_TOKEN:-}"
+[ -z "$TOK" ] && [ -s "$ENVF" ] && TOK=$(grep '^GITHUB_TOKEN=' "$ENVF" | head -1 | cut -d= -f2-)
+if [ -z "$TOK" ]; then
+  echo "Вставьте токен GitHub с правом записи в $REPO_SLUG (символы не отображаются):"
+  read -rs TOK </dev/tty; echo
+fi
+GH_AUTH="Authorization: Basic $(printf 'x-access-token:%s' "$TOK" | base64 -w0)"
 if [ -d "$BASE/repo/.git" ]; then
-  git -C "$BASE/repo" fetch -q origin main && git -C "$BASE/repo" reset -q --hard origin/main
+  git -C "$BASE/repo" -c http.extraheader="$GH_AUTH" fetch -q origin main && git -C "$BASE/repo" reset -q --hard origin/main
 else
-  git clone -q "https://github.com/$REPO_SLUG.git" "$BASE/repo"
+  git -c http.extraheader="$GH_AUTH" clone -q "https://github.com/$REPO_SLUG.git" "$BASE/repo"
 fi
 python3 -m venv "$BASE/venv"
 "$BASE/venv/bin/pip" install -q --upgrade pip
@@ -29,8 +38,7 @@ if [ ! -s "$ENVF" ] || [ "${RESET_SECRETS:-0}" = 1 ]; then
   echo
   echo "Введите пароль сайта радара (символы не отображаются):"
   read -rs RP </dev/tty; echo
-  echo "Вставьте токен GitHub с правом записи в $REPO_SLUG (символы не отображаются):"
-  read -rs GT </dev/tty; echo
+  GT="$TOK"
   umask 077
   printf 'RADAR_PASSWORD=%s\nGITHUB_TOKEN=%s\nRADAR_REPO=%s\nRADAR_DIR=%s\n' "$RP" "$GT" "$REPO_SLUG" "$BASE/repo" > "$ENVF"
   chmod 600 "$ENVF"; chown root:root "$ENVF"
@@ -61,13 +69,13 @@ if ! grep -q '^TELEGRAM_CHAT_ID=.' "$ENVF" 2>/dev/null || [ "${TG_SETUP:-0}" = 1
             radar_py --test-notify || true
             echo "Через 1–2 минуты в группе должно появиться пробное сообщение."
           else
-            echo "Сообщение не получено. Повторите позже: curl -fsSL https://raw.githubusercontent.com/$REPO_SLUG/main/bot/install.sh | sudo TG_SETUP=1 bash"
+            echo "Сообщение не получено. Повторите позже: read -rs T; curl -fsSL -H \"Authorization: Bearer \$T\" -H \"Accept: application/vnd.github.raw+json\" https://api.github.com/repos/$REPO_SLUG/contents/bot/install.sh | sudo GITHUB_TOKEN=\"\$T\" TG_SETUP=1 bash"
           fi ;;
       *) echo "   ${CHK#ERR:}"
-         echo "Telegram не настроен. Исправьте и повторите: curl -fsSL https://raw.githubusercontent.com/$REPO_SLUG/main/bot/install.sh | sudo TG_SETUP=1 bash" ;;
+         echo "Telegram не настроен. Исправьте и повторите: read -rs T; curl -fsSL -H \"Authorization: Bearer \$T\" -H \"Accept: application/vnd.github.raw+json\" https://api.github.com/repos/$REPO_SLUG/contents/bot/install.sh | sudo GITHUB_TOKEN=\"\$T\" TG_SETUP=1 bash" ;;
     esac
   else
-    echo "Хорошо, Telegram пропущен. Когда всё будет готово: curl -fsSL https://raw.githubusercontent.com/$REPO_SLUG/main/bot/install.sh | sudo TG_SETUP=1 bash"
+    echo "Хорошо, Telegram пропущен. Когда всё будет готово: read -rs T; curl -fsSL -H \"Authorization: Bearer \$T\" -H \"Accept: application/vnd.github.raw+json\" https://api.github.com/repos/$REPO_SLUG/contents/bot/install.sh | sudo GITHUB_TOKEN=\"\$T\" TG_SETUP=1 bash"
   fi
 fi
 
@@ -85,7 +93,7 @@ if [ "${VAULT_SETUP:-0}" = 1 ]; then
     esac
   done
   unset VP
-  [ -z "$OKV" ] && echo "Мастер-пароль не сохранён. Повторите: curl -fsSL https://raw.githubusercontent.com/$REPO_SLUG/main/bot/install.sh | sudo VAULT_SETUP=1 bash"
+  [ -z "$OKV" ] && echo "Мастер-пароль не сохранён. Повторите: read -rs T; curl -fsSL -H \"Authorization: Bearer \$T\" -H \"Accept: application/vnd.github.raw+json\" https://api.github.com/repos/$REPO_SLUG/contents/bot/install.sh | sudo GITHUB_TOKEN=\"\$T\" VAULT_SETUP=1 bash"
 fi
 
 bash "$BASE/repo/bot/system/apply.sh"
@@ -100,5 +108,5 @@ echo "Кнопка «Обновить» на сайте запускает ро�
 echo "Обновления ставятся сами: раз в 5 минут сервер забирает новую версию с GitHub (журнал: journalctl -u tender-radar-update)."
 echo "Запустить сейчас:   sudo systemctl start tender-radar"
 echo "Смотреть журнал:    journalctl -u tender-radar -n 50 --no-pager"
-echo "Настроить Telegram заново: curl -fsSL https://raw.githubusercontent.com/$REPO_SLUG/main/bot/install.sh | sudo TG_SETUP=1 bash"
-echo "Сменить пароль/токен: curl -fsSL https://raw.githubusercontent.com/$REPO_SLUG/main/bot/install.sh | sudo RESET_SECRETS=1 bash"
+echo "Настроить Telegram заново: read -rs T; curl -fsSL -H \"Authorization: Bearer \$T\" -H \"Accept: application/vnd.github.raw+json\" https://api.github.com/repos/$REPO_SLUG/contents/bot/install.sh | sudo GITHUB_TOKEN=\"\$T\" TG_SETUP=1 bash"
+echo "Сменить пароль/токен: read -rs T; curl -fsSL -H \"Authorization: Bearer \$T\" -H \"Accept: application/vnd.github.raw+json\" https://api.github.com/repos/$REPO_SLUG/contents/bot/install.sh | sudo GITHUB_TOKEN=\"\$T\" RESET_SECRETS=1 bash"
