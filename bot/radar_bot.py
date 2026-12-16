@@ -118,8 +118,16 @@ def probe(outdir=None):
         fn = 'probe/' + name.replace(' ', '_') + '.html'
         try:
             r = s.get(url, timeout=30)
+            note = ''
+            if S.anubis.is_challenge(r.text):
+                ok, info = S.anubis.solve(s, r)
+                note = '  проверка браузера ' + info
+                if ok:
+                    r = s.get(url, timeout=30)
+                    if S.anubis.is_challenge(r.text):
+                        note += ', но сайт снова показывает проверку'
             files[fn] = r.content
-            lines.append(f'{name:14} HTTP {r.status_code}  {len(r.content):>8} байт')
+            lines.append(f'{name:14} HTTP {r.status_code}  {len(r.content):>8} байт{note}')
         except Exception as e:
             lines.append(f'{name:14} НЕДОСТУПНО: {type(e).__name__}: {str(e)[:400]}')
     text = '\n'.join(lines)

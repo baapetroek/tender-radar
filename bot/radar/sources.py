@@ -5,6 +5,7 @@ import re, time, html, datetime, logging
 from urllib.parse import urlencode, urljoin
 import requests
 from bs4 import BeautifulSoup
+from . import anubis
 
 log = logging.getLogger('radar')
 UA = ('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) '
@@ -48,6 +49,7 @@ def session():
     s = requests.Session()
     s.headers.update({'User-Agent': UA, 'Accept-Language': 'ru-RU,ru;q=0.9,en;q=0.5'})
     s.verify = ca_bundle()
+    anubis.load(s)
     return s
 
 
@@ -59,6 +61,15 @@ def get(s, url, tries=3, **kw):
             if r.status_code in (429, 502, 503, 504):
                 raise requests.HTTPError(f'HTTP {r.status_code}')
             r.raise_for_status()
+            if anubis.is_challenge(r.text):
+                ok, info = anubis.solve(s, r)
+                log.info('%s: проверка браузера %s', url.split('/')[2], info)
+                if not ok:
+                    raise RuntimeError('проверка браузера не пройдена: ' + info)
+                r = s.get(url, **kw)
+                r.raise_for_status()
+                if anubis.is_challenge(r.text):
+                    raise RuntimeError('проверка браузера: после ответа сайт снова показывает проверку')
             return r
         except Exception:
             if i == tries - 1:
