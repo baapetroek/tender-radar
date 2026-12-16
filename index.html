@@ -761,7 +761,7 @@ function renderCard(){
  const F=[["Номер",num?"№ "+esc(num):""],["Площадка",esc(t.platform||"")],["Тип торгов",esc(t.law||"")],["Способ",esc(t.method||"")],
   ["Цена",hasPrice?money(t.price,t.currency)+(t.priceRub&&t.currency&&t.currency!=="RUB"?" (≈ "+money(t.priceRub)+")":""):"не указана"],
   ["Подача до",t.deadline?esc(fmtDl(t.deadline))+(dl!=null?` <span class="hint">(${dl<0?"завершена":Math.floor(dl)===0?"меньше суток":"через "+Math.floor(dl)+" "+plural(Math.floor(dl),["день","дня","дней"])})</span>`:""):""],
-  ["Объявлена",d(t.published)],["В радаре с",d(t.foundAt)],["Регион",esc(t.geo?[t.geo.region,t.geo.city].filter(Boolean).join(", "):(t.region||""))],
+  ["Объявлена",d(t.published)],["В радаре с",d(t.foundAt)],["Регион",esc(t.geo?[t.geo.region,t.geo.city].filter(Boolean).join(", "):(t.region||""))],["Адрес",t.geo&&t.geo.addr?esc(t.geo.addr)+' <span class="hint">(на карте — по адресу)</span>':""],
   ["ИНН заказчика",esc(t.inn||"")],["Шаблоны",esc(tpl.join(", "))],["Аванс",esc(t.advance||"")]].filter(x=>x[1]);
  const u=okUrl(t.url),eis=isGov?"https://zakupki.gov.ru/epz/order/extendedsearch/results.html?searchString="+encodeURIComponent(num):"";
  box.innerHTML=`<h4>Карточка закупки</h4><h3>${u?`<a href="${esc(u)}" target="_blank" rel="noopener">${esc(t.title)}</a>`:esc(t.title)}</h3>
@@ -955,8 +955,8 @@ function mkIcon(n,r,sel){const s=n>=100?46:n>=10?38:32;return L.divIcon({classNa
 function isDark(){const th=document.documentElement.dataset.theme;return th?th==="dark":matchMedia("(prefers-color-scheme: dark)").matches}
 function renderMap(a){
  const pts=new Map();let none=0;
- for(const t of a){const g=t.geo;if(!g||g.lat==null){none++;continue}const k=(+g.lat).toFixed(2)+","+(+g.lon).toFixed(2);let p=pts.get(k);
-  if(!p){p={k,lat:+g.lat,lon:+g.lon,name:g.city||g.region,city:g.city,region:g.region,rg:g.rg,items:[]};pts.set(k,p)}p.items.push(t)}
+ for(const t of a){const g=t.geo;if(!g||g.lat==null){none++;continue}const pr=g.addr?4:2,k=(+g.lat).toFixed(pr)+","+(+g.lon).toFixed(pr);let p=pts.get(k);
+  if(!p){p={k,lat:+g.lat,lon:+g.lon,name:g.addr||g.city||g.region,city:g.city,region:g.region,rg:g.rg,items:[]};pts.set(k,p)}p.items.push(t)}
  const mn=$("mapNone");mn.hidden=!none;mn.innerHTML=none?`Без региона: ${none} ${plural(none,["закупка","закупки","закупок"])} — <button type="button" class="lnk" data-reg="none">показать списком</button>`:"";
  loadLeaflet().then(()=>{
   if(!mapObj){mapObj=L.map("map",{worldCopyJump:true,minZoom:2,maxZoom:18}).setView([60,80],3);mapObj.attributionControl.setPrefix('<a href="https://leafletjs.com" target="_blank" rel="noopener">Leaflet</a>');

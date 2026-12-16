@@ -19,6 +19,7 @@ from radar import notify, diag, tgbot
 from radar.matcher import Matcher, derive_queries
 from radar import sources as S
 from radar.geo import foreign_reason, locate
+from radar.geocode import Geocoder, extract as extract_addr
 
 log = logging.getLogger('radar')
 PREFIX = {'ЕИС': 'eis', 'ТЭК-Торг': 'tek', 'РАД': 'rad', 'B2B-Center': 'b2b', 'Bidzaar': 'bz', 'Tender.Pro': 'tp', 'Фабрикант': 'fb', 'Росэлторг': 'rt', 'ЭТП ГПБ': 'gpb'}
@@ -392,15 +393,27 @@ def run(a, slug, logfile=None):
             tgbot.report_failures(failed, errors, (old.get('meta') or {}).get('failed'))
         except Exception as e:
             log.warning('Telegram: %s', e)
-    located = 0
-    for t in tenders:  # регион и город для карты на сайте
+    located = addressed = 0
+    gc = Geocoder(os.environ.get('RADAR_BASE', '/opt/tender-radar'))
+    for t in tenders:  # регион и город для карты на сайте; если в названии есть адрес — точка по адресу
         g = locate(t)
+        addr = extract_addr(t.get('title'))
+        if addr:
+            p = gc.lookup(addr, g['region'] if g else '')
+            if p:
+                if not g:
+                    g = locate({'title': p['label']})
+                if g:
+                    g = {**g, 'lat': p['lat'], 'lon': p['lon'], 'addr': addr, 'by': 'address' if p.get('precise') else 'address~'}
+                    addressed += 1
         if g:
             t['geo'] = g
             located += 1
         else:
             t.pop('geo', None)
-    log.info('Регион определён у %d из %d закупок', located, len(tenders))
+    gc.save()
+    log.info('Регион определён у %d из %d закупок; по адресу из названия — %d (геокодер: новых запросов %d, из кэша %d)',
+             located, len(tenders), addressed, gc.new, gc.hits)
     new_count = sum(1 for t in tenders if t['id'] not in old_by_id)
     data = {'templates': templates, 'tenders': tenders,
             'meta': {'lastRun': stamp, 'source': ', '.join(ok), 'failed': failed, 'stats': stats, 'robot': 'vps'}}
