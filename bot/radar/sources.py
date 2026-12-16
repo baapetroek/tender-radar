@@ -97,7 +97,7 @@ def num(x):
 
 
 def ru_date(s, default_time='23:59'):
-    m = re.search(r'(\d\d)\.(\d\d)\.(\d{4})(?:\s*(\d\d:\d\d))?', s or '')
+    m = re.search(r'(\d\d)\.(\d\d)\.(\d{4})(?:\s*(?:в\s*)?(\d\d:\d\d))?', s or '')
     if not m:
         return ''
     return f'{m[3]}-{m[2]}-{m[1]}T{m[4] or default_time}:00+03:00'
@@ -356,6 +356,108 @@ def fabrikant(s, kw, cu, inn):
     return res
 
 
+# ---------------------------------------------------------------- Росэлторг (44-ФЗ, 223-ФЗ, секции Россети, РусГидро и др.)
+def _roseltorg_parse(text):
+    soup = BeautifulSoup(text, 'html.parser')
+    out = []
+    for card in soup.select('div.search-results__item'):
+        a = card.select_one('.search-results__subject a')
+        lot = card.select_one('.search-results__lot a')
+        if not a or not lot:
+            continue
+        number = re.sub(r'\s*\(.*$', '', lot.get_text(strip=True))
+        cust_a = card.select_one('.search-results__customer a')
+        inn_m = re.search(r'ИНН\s*(\d{10,12})', str(card.select_one('.search-results__customer') or ''))
+        reg = card.select_one('.search-results__region .search-results__tooltip')
+        sec = card.select_one('.search-results__section .search-results__tooltip')
+        typ = card.select_one('.search-results__type')
+        sm = card.select_one('.search-results__sum p') or card.select_one('.search-results__sum')
+        tm = card.select_one('.search-results__time')
+        law = sec.get_text(strip=True) if sec else ''
+        out.append(dict(n=number, t=' '.join(a.get_text().split()), c=' '.join(cust_a.get_text().split()) if cust_a else '',
+                        inn=inn_m[1] if inn_m else '', pr=num(sm.get_text(' ', strip=True).replace(' ,', ',')) if sm else None, cur='RUB',
+                        d=ru_date(tm.get_text(' ', strip=True) if tm else ''), reg=re.sub(r'^\d+\.\s*', '', reg.get_text(strip=True)) if reg else '',
+                        u=urljoin('https://www.roseltorg.ru', a.get('href', '')),
+                        law='44-ФЗ' if '44' in law else ('223-ФЗ' if ('223' in law or law) else ''),
+                        m='Росэлторг · ' + ' · '.join(x for x in (law, typ.get_text(strip=True) if typ else '') if x)))
+    return out
+
+
+def roseltorg(s, kw, cu, inn):
+    res = []
+    for q in kw + cu + inn:
+        for page in range(4):
+            r = get(s, 'https://www.roseltorg.ru/procedures/search?' + urlencode({'query_field': q, 'page': page}))
+            items = [x for x in _roseltorg_parse(r.text) if is_open(x['d'])]
+            res += items
+            if 'page=' + str(page + 1) not in r.text or not items:
+                break
+            time.sleep(0.8)
+    return res
+
+
+# ---------------------------------------------------------------- ЭТП ГПБ (etpgpb.ru: 223-ФЗ, 44-ФЗ, коммерческие)
+_RU_MONTHS = {m: i + 1 for i, m in enumerate(['январ', 'феврал', 'март', 'апрел', 'ма', 'июн', 'июл', 'август', 'сентябр', 'октябр', 'ноябр', 'декабр'])}
+
+
+def gpb_date(t):
+    """«20 мая 2026, 03:00 Z» → ISO по МСК."""
+    m = re.search(r'(\d{1,2})\s+([а-яё]+)\s+(\d{4})(?:,\s*(\d\d):(\d\d))?\s*(Z)?', t or '', re.I)
+    if not m:
+        return ''
+    mon = next((v for k, v in sorted(_RU_MONTHS.items(), key=lambda kv: -len(kv[0])) if m[2].lower().startswith(k)), None)
+    if not mon:
+        return ''
+    dt = datetime.datetime(int(m[3]), mon, int(m[1]), int(m[4] or 23), int(m[5] or 59),
+                           tzinfo=datetime.timezone.utc if m[6] else MSK)
+    return dt.astimezone(MSK).isoformat(timespec='seconds')
+
+
+def _gpb_parse(text):
+    soup = BeautifulSoup(text, 'html.parser')
+    out = []
+    for card in soup.select('article.proceduresCard'):
+        a = card.select_one('a.vTitle[href*="/procedures/"]') or card.select_one('.productCard__title a')
+        if not a:
+            continue
+        head = ' '.join((card.select_one('header') or card).get_text(' ').split())
+        nm = re.search(r'№\s*([A-Za-zА-Яа-я]*\d[\w-]*)', head)
+        info = {}
+        for it in card.select('.cardBody__infoItem'):
+            parts = [x.strip() for x in it.stripped_strings]
+            if parts:
+                info[parts[0]] = ', '.join(parts[1:])
+        dates = {}
+        for it in card.select('.procedureDateExpired'):
+            parts = [x.strip() for x in it.stripped_strings]
+            if len(parts) >= 2:
+                dates[parts[0]] = ' '.join(parts[1:])
+        pr = card.select_one('.cardBody__price')
+        sec = info.get('Секция', '')
+        typ = re.search(r'№\s*\S+\s+(.*?)\s+Лоты', head)
+        out.append(dict(n=nm[1] if nm else '', t=' '.join(a.get_text().split()), c=info.get('Заказчики') or info.get('Организатор') or '',
+                        pr=num(pr.get_text()) if pr else None, cur='RUB', d=gpb_date(dates.get('Подача заявок до', '')),
+                        pub=gpb_date(dates.get('Дата публикации', '')), reg=info.get('Регионы', ''),
+                        u=urljoin('https://etpgpb.ru', a.get('href', '')),
+                        law='44-ФЗ' if '44' in sec else ('223-ФЗ' if '223' in sec else 'Коммерческие'),
+                        m='ЭТП ГПБ · ' + ' · '.join(x for x in (sec, typ[1] if typ else '') if x)))
+    return out
+
+
+def etpgpb(s, kw, cu, inn):
+    res = []
+    for q in kw + cu + inn:
+        for page in range(1, 4):
+            p = {'search': q, 'procedure[stage][0]': 'accepting', 'page': page, 'per': 50}
+            r = get(s, 'https://etpgpb.ru/procedures/?' + urlencode(p))
+            items = [x for x in _gpb_parse(r.text) if is_open(x['d'])]
+            res += items
+            if len(items) < 50:
+                break
+            time.sleep(0.8)
+    return res
+
+
 SOURCES = {
     'ЕИС': eis,
     'ТЭК-Торг': tektorg,
@@ -364,6 +466,8 @@ SOURCES = {
     'Bidzaar': bidzaar,
     'Tender.Pro': tenderpro,
     'Фабрикант': fabrikant,
+    'Росэлторг': roseltorg,
+    'ЭТП ГПБ': etpgpb,
 }
 
 # Площадки, для которых парсер ещё не написан: probe сохраняет пример страницы для разработки
