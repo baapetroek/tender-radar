@@ -66,7 +66,7 @@ class Matcher:
         self.T = resolve(templates)
         self.rules = []
         for k, t in self.T.items():
-            if t.get('on') is False or t.get('group') == 'test':
+            if t.get('on') is False or t.get('group') == 'test' or t.get('engine') == 'klod':
                 continue
             cus = t.get('customers', [])
             self.rules.append(dict(
@@ -130,7 +130,7 @@ def derive_queries(templates):
     for t in T.values():
         if t.get('on') is False or t.get('group') == 'test':
             continue
-        for w in t.get('keywords', []):
+        for w in list(t.get('keywords', [])) + list(t.get('seedQueries', [])):
             w = w.replace('*', '').strip()
             if w.lower() in GENERIC or len(w) < 3:
                 continue

@@ -1,0 +1,226 @@
+"""Шаблон «Дилерство_Клод»: поиск по названию и (экономно) по содержимому закупки.
+
+Алгоритм (дёшево -> дорого):
+ 1. Название: регулярные выражения по группам оборудования + исключения. Совпало — закупка принята без загрузок.
+ 2. Кандидат на глубокую проверку: название не совпало, но оно «общее» (оборудование, комплектующие, ЗИП, подстанция,
+    трансформатор без напряжения…) и это не явный нерелевант. Остальные закупки не проверяются вообще.
+ 3. Глубокая проверка: страница лота (текст) -> при необходимости до 3 файлов ТЗ/спецификаций (docx/pdf/xlsx, до 6 МБ).
+    Каждая закупка проверяется один раз (кэш deep-cache.json), за прогон не больше maxPerRun загрузок, пауза между запросами.
+"""
+import io, json, logging, os, re, time, zipfile
+from urllib.parse import urljoin
+
+log = logging.getLogger('radar.klod')
+
+_LAT = str.maketrans('ВТЕАКНОРСМХвтеакнорсмх', 'BTEAKHOPCMXbteakhopcmx')
+
+
+def norm(s):
+    return re.sub(r'\s+', ' ', (s or '').replace('ё', 'е').replace('Ё', 'Е').translate(_LAT).lower())
+
+
+def _n(p):  # шаблон пишем по-русски, приводим так же, как текст
+    return re.compile(norm(p))
+
+
+V = r'(6|10|20|35|110|6[,.]3|10[,.]5)\s*(кв|kv)'
+VOLT = re.compile(norm(V) + r'|6\s*[-–/]\s*110\s*кв|(6|10|20)\s*/\s*(0[,.]4|6|10)|110\s*/\s*(35|10|6)')
+# имя группы -> список шаблонов; transformer обрабатывается отдельно (нужно напряжение)
+GROUPS = {
+    'вакуумный выключатель': [
+        r'вакуумн\w*\s+(\w+\s+){0,2}(выключател|коммутатор)', r'выключател\w*\s+(\w+\s+){0,2}вакуумн',
+        r'\bвв\s*[/-]?\s*t[еэe]l?\b', r'\bвв\s*[/-]?\s*тэл\b', r'электромагнитн\w*\s+защелк'],
+    'реклоузер': [r'реклоуз', r'реклоз', r'пункт\w*\s+секционирован', r'секционирующ\w*\s+пункт'],
+    'ретрофит': [r'ретрофит', r'retrofit'],
+    'выкатной элемент': [r'выкатн\w*\s+(элемент|блок|тележк|модул)', r'тележк\w*\s+выкатн'],
+    'терминал РЗА': [
+        r'терминал\w*\s+(\w+\s+){0,2}(защит|рза|релейн)', r'\bрза\b', r'релейн\w*\s+защит', r'микропроцессорн\w*\s+(защит|терминал|устройств)',
+        r'сириус[\s-]*(2|3|ми|л|т|вл|ум|\d)', r'терминал\w*[^.]{0,40}сириус', r'бмрз', r'бэмп', r'sepam', r'siprotec', r'micom',
+        r'шкаф\w*\s+(\w+\s+){0,2}(рза|релейн)'],
+}
+GROUPS = {k: [_n(p) for p in v] for k, v in GROUPS.items()}
+TRAFO = _n(r'трансформатор\w*')
+TRAFO_MARK = _n(r'\b(тмг|тмн|тдн|трдн|трдцн|тсз|тсзн|тмз|тмф|тмфг|тднг|тсгл|тлс|твт|тм|тс)[-\s]?\d')
+TRAFO_NOT = _n(r'трансформатор\w*\s+(тока|напряжени)|измерительн\w*\s+трансформатор|трансформатор\w*\s+(нулев|заземл)')
+MODERN = _n(r'(модернизац|реконструкц|техническ\w*\s+перевооружен|замен|капитальн\w*\s+ремонт|ремонт)\w*[^.]{0,80}'
+            r'(подстанц|ячеек|ячейк|\bкру|\bксо|распределительн\w*\s+устройств|\bору\b|\bзру\b|\bрп\b|\bтп\b|ктп|\bпс\b)')
+CIVIL = [norm(x) for x in ('строительн', 'здани', 'кровл', 'благоустро', 'фундамент', 'ограждени', 'дорог', 'фасад', 'помещени')]
+EXCL = [norm(x) for x in ('однофазн', 'нагревательн', 'сварочн', 'печн', 'для сварки')]
+SALE = re.compile(r'^(продажа|реализация)|реализует|неликвид', re.I)
+
+# «общие» названия, под которыми может прятаться нужное оборудование
+GENERIC = _n(r'оборудован|комплектующ|запасн|\bзип\b|материал|мтр|тмц|продукци|товар|аппарат|устройств|изделия|электро|подстанц|'
+             r'\bкру|\bксо|ктп|распределительн|коммутацион|трансформатор|энергетическ|\bпс\b|\bру\b|лот\b')
+ENERGY_CUST = _n(r'россет|фск|мрск|ЭС\b|энерго|электросет|сетев|сетей|генерац|тэс|тэц|гэс|огк|тгк|газпром|русгидро|роснефтегаз|'
+                 r'сетевая компания|электрическ|атомэнерго|ржд')
+NOT_EE = [norm(x) for x in ('охран', 'обув', 'одежд', 'сиз', 'питани', 'уборк', 'клининг', 'страхов', 'юридич', 'консул',
+                            'обучен', 'медицин', 'автомобил', 'топлив', 'гсм', 'канцеляр', 'мебел', 'продукт', 'услуг по')]
+
+
+def title_hits(text):
+    """Группы оборудования, найденные в тексте (без учёта исключений)."""
+    t = norm(text)
+    hits = [g for g, pats in GROUPS.items() if any(p.search(t) for p in pats)]
+    if TRAFO.search(t) and not TRAFO_NOT.search(t) and (VOLT.search(t) or TRAFO_MARK.search(t)):
+        hits.append('трансформатор 6–110 кВ')
+    if MODERN.search(t):
+        hits.append('модернизация ПС')
+    return hits
+
+
+def weak_transformer(text):
+    t = norm(text)
+    return bool(TRAFO.search(t) and not TRAFO_NOT.search(t) and not VOLT.search(t) and not TRAFO_MARK.search(t))
+
+
+def excluded(title, extra=()):
+    t = norm(title)
+    return any(w in t for w in EXCL) or any(norm(w) in t for w in extra if len(w) > 1)
+
+
+def _docx(b):
+    z = zipfile.ZipFile(io.BytesIO(b))
+    x = z.read('word/document.xml').decode('utf8', 'ignore')
+    return re.sub(r'<[^>]+>', ' ', x)
+
+
+def _xlsx(b):
+    z = zipfile.ZipFile(io.BytesIO(b))
+    out = []
+    for n in z.namelist():
+        if n.endswith('sharedStrings.xml'):
+            out.append(re.sub(r'<[^>]+>', ' ', z.read(n).decode('utf8', 'ignore')))
+    return ' '.join(out)
+
+
+def _pdf(b):
+    try:
+        from pypdf import PdfReader
+    except ImportError:
+        return ''
+    r = PdfReader(io.BytesIO(b))
+    return ' '.join((p.extract_text() or '') for p in r.pages[:40])
+
+
+def extract(name, b):
+    n = name.lower()
+    try:
+        if n.endswith('.docx'):
+            return _docx(b)
+        if n.endswith('.xlsx'):
+            return _xlsx(b)
+        if n.endswith('.pdf'):
+            return _pdf(b)
+    except Exception as e:  # битый файл — просто пропускаем
+        log.info('Файл %s не разобран: %s', name, type(e).__name__)
+    return ''
+
+
+DOC_EXT = ('.docx', '.xlsx', '.pdf')
+DOC_PRIO = re.compile(r'тз|техническ|специфик|задани|описани|опросн|приложени|характеристик|ведомост', re.I)
+
+
+class Klod:
+    def __init__(self, tpl, base, session, max_per_run=None):
+        self.tpl = tpl
+        self.extra_ex = tpl.get('exclude') or []
+        d = tpl.get('deep') or {}
+        self.deep_on = d.get('enabled', True)
+        self.max = int(os.environ.get('RADAR_DEEP_MAX') or max_per_run or d.get('maxPerRun') or 40)
+        self.pmin = tpl.get('priceMin') or 0
+        self.s = session
+        self.path = os.path.join(base, 'deep-cache.json')
+        try:
+            self.cache = json.load(open(self.path, encoding='utf-8'))
+        except (OSError, ValueError):
+            self.cache = {}
+        self.stats = dict(title=0, deep_checked=0, deep_hit=0, cached=0, skipped_budget=0, errors=0)
+
+    def save(self):
+        cut = time.time() - 90 * 86400  # храним 90 дней
+        self.cache = {k: v for k, v in self.cache.items() if v.get('at', 0) > cut}
+        try:
+            json.dump(self.cache, open(self.path, 'w', encoding='utf-8'), ensure_ascii=False)
+        except OSError as e:
+            log.warning('Кэш глубокой проверки не сохранён: %s', e)
+
+    def is_candidate(self, it):
+        title = it.get('t') or ''
+        t = norm(title)
+        if any(w in t for w in NOT_EE):
+            return False
+        cust = norm(it.get('c') or '')
+        if weak_transformer(title):
+            return True
+        return bool(GENERIC.search(t)) and (bool(ENERGY_CUST.search(cust)) or bool(re.search(norm(r'электро|подстанц|энерг|кру|ксо|ктп'), t)))
+
+    def match(self, key, it):
+        """-> (подходит?, пояснение)"""
+        title = it.get('t') or ''
+        if SALE.search(title) or excluded(title, self.extra_ex):
+            return False, ''
+        if self.pmin and it.get('pr') is not None and it['pr'] < self.pmin:
+            return False, ''
+        hits = title_hits(title)
+        if hits:
+            if hits == ['модернизация ПС'] and any(w in norm(title) for w in CIVIL):
+                pass  # строительная часть: сначала проверим содержимое
+            else:
+                self.stats['title'] += 1
+                return True, 'в названии: ' + ', '.join(hits)
+        if not self.deep_on or not it.get('u') or not self.is_candidate(it):
+            return False, ''
+        c = self.cache.get(key)
+        ttl = 86400 if c and c.get('err') else 14 * 86400
+        if c and time.time() - c.get('at', 0) < ttl:
+            self.stats['cached'] += 1
+            return (True, 'в документации: ' + ', '.join(c['hit'])) if c.get('hit') else (False, '')
+        if self.stats['deep_checked'] >= self.max:
+            self.stats['skipped_budget'] += 1
+            return False, ''
+        self.stats['deep_checked'] += 1
+        try:
+            hit = self.deep(it['u'])
+            self.cache[key] = {'at': time.time(), 'hit': hit}
+        except Exception as e:
+            self.stats['errors'] += 1
+            self.cache[key] = {'at': time.time(), 'hit': [], 'err': type(e).__name__}
+            log.info('Глубокая проверка %s: %s', key, type(e).__name__)
+            return False, ''
+        if hit:
+            self.stats['deep_hit'] += 1
+            return True, 'в документации: ' + ', '.join(hit)
+        return False, ''
+
+    def deep(self, url):
+        from bs4 import BeautifulSoup
+        r = self.s.get(url, timeout=20)
+        time.sleep(1)
+        r.raise_for_status()
+        soup = BeautifulSoup(r.text, 'html.parser')
+        links = []
+        for a in soup.find_all('a', href=True):
+            h, label = a['href'], a.get_text(' ', strip=True)
+            if any(x in (h.split('?')[0] + ' ' + label).lower() for x in DOC_EXT):
+                links.append((0 if DOC_PRIO.search(label + ' ' + h) else 1, label or h, urljoin(url, h)))
+        for s in soup(['script', 'style', 'nav', 'footer']):
+            s.decompose()
+        text = soup.get_text(' ', strip=True)[:300000]
+        hit = set(title_hits(text))
+        if not hit:
+            for _, label, h in sorted(links)[:3]:
+                if not h.startswith('https://'):
+                    continue
+                fr = self.s.get(h, timeout=30, stream=True)
+                time.sleep(1)
+                if fr.status_code != 200 or int(fr.headers.get('Content-Length') or 0) > 6_000_000:
+                    continue
+                data = fr.raw.read(6_000_001, decode_content=True)
+                if len(data) > 6_000_000:
+                    continue
+                name = label if label.lower().endswith(DOC_EXT) else h.split('?')[0]
+                hit |= set(title_hits(extract(name, data)[:400000]))
+                if hit:
+                    break
+        hit.discard('модернизация ПС') if len(hit) > 1 else None
+        return sorted(hit)

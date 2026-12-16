@@ -17,6 +17,7 @@ sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))  # realpath: к�
 from radar.crypto import decrypt_file, encrypt_obj, file_salt
 from radar import notify, diag, tgbot, sheet, archive
 from radar.matcher import Matcher, derive_queries
+from radar.klod import Klod
 from radar import sources as S
 from radar.geo import foreign_reason, locate
 from radar.geocode import Geocoder, extract as extract_addr
@@ -171,6 +172,7 @@ def to_tender(platform, it, tids, found):
         'number': num, 'price': it.get('pr'), 'currency': it.get('cur') or 'RUB', 'platform': platform, 'deadline': it.get('d') or '',
         'region': it.get('reg') or '', 'url': it.get('u') or '', 'templateIds': tids, 'status': 'new', 'foundAt': found,
         'published': it.get('pub') or '',
+        **({'why': it['why']} if it.get('why') else {}),
     }
 
 
@@ -217,6 +219,29 @@ def probe(outdir=None):
     return files
 
 
+def install_template(tid, slug):
+    """Разовая команда пользователя: кладёт встроенный шаблон в templates.enc.json (существующие шаблоны и правки не трогает)."""
+    pw = os.environ.get('RADAR_PASSWORD')
+    if not pw:
+        sys.exit('Нет RADAR_PASSWORD (см. /etc/tender-radar.env)')
+    repo = os.environ.get('RADAR_DIR', '/opt/tender-radar/repo')
+    sync_repo(repo, slug, os.environ.get('GITHUB_TOKEN', ''))
+    src = os.path.join(repo, 'bot', 'radar', 'builtin', tid + '.json')
+    if not os.path.isfile(src):
+        sys.exit('Нет встроенного шаблона ' + tid)
+    new = json.load(open(src, encoding='utf-8'))
+    path = os.path.join(repo, 'templates.enc.json')
+    doc = decrypt_file(path, pw)
+    if any(t.get('id') == new['id'] for t in doc['templates']):
+        print('Шаблон уже есть, ничего не меняю:', new['name'])
+        return
+    doc['templates'].append(new)
+    with open(path, 'w') as fh:
+        json.dump(encrypt_obj(doc, pw, file_salt(path)), fh)
+    push(repo, ['templates.enc.json'], 'Добавлен шаблон ' + new['name'])
+    print('Шаблон добавлен:', new['name'], '— обновите страницу сайта; закупки появятся после ближайшего прогона')
+
+
 def main():
     ap = argparse.ArgumentParser(description='Тендерный радар — обновление')
     ap.add_argument('--dry-run', action='store_true', help='не отправлять на GitHub, только собрать')
@@ -227,6 +252,7 @@ def main():
     ap.add_argument('--tg-check', action='store_true', help='проверить токен Telegram-бота (для установщика)')
     ap.add_argument('--test-notify', action='store_true', help='отправить пробное сообщение')
     ap.add_argument('--vault-check', action='store_true', help='проверить, что робот открывает хранилище логинов (без вывода секретов)')
+    ap.add_argument('--install-template', metavar='ID', help='добавить встроенный шаблон (например dilerstvo-klod) в templates.enc.json; существующий не перезаписывается')
     ap.add_argument('--tg-loop', action='store_true', help='служба Telegram-бота: команды из группы каждые 20 с')
     ap.add_argument('--sheet-export', action='store_true', help='выгрузить актуальные закупки для Google-таблицы и выйти')
     ap.add_argument('--alert', metavar='TEXT', help='отправить тревогу в рабочую группу Telegram и выйти (для update.sh)')
@@ -256,6 +282,8 @@ def main():
     for h in logging.getLogger().handlers:
         h.addFilter(diag.Redact())
 
+    if a.install_template:
+        return install_template(a.install_template, slug)
     if a.vault_check:
         print(vault_check())
         return
@@ -355,6 +383,8 @@ def run(a, slug, logfile=None):
     except Exception as e:
         log.warning('Не удалось прочитать пометки: %s', e)
     matcher = Matcher(templates)
+    ktpl = next((t for t in templates if t.get('engine') == 'klod' and t.get('on') is not False), None)
+    klod = Klod(ktpl, os.environ.get('RADAR_BASE', '/opt/tender-radar'), S.session()) if ktpl else None
     try:
         vc = vault_check()
         log.info('Логины площадок: %s', vc[3:] if vc.startswith('OK:') else 'нет доступа (' + vc[4:] + ')')
@@ -389,6 +419,11 @@ def run(a, slug, logfile=None):
                 foreign += 1
                 continue
             tids = matcher.match(it)
+            if klod:
+                okk, why = klod.match(name + ':' + str(it.get('n')), it)
+                if okk:
+                    tids = tids + [ktpl['id']]
+                    it = {**it, 'why': why}
             if not tids:
                 continue
             t = to_tender(name, it, tids, stamp)
@@ -407,6 +442,9 @@ def run(a, slug, logfile=None):
         stats[name] = n
         log.info('%s: получено %d, подходит %d (%.0f с)', name, len(raw), n, time.time() - t0)
 
+    if klod:
+        klod.save()
+        log.info('Дилерство_Клод: %s', ', '.join(f'{k}={v}' for k, v in klod.stats.items()))
     for name, keys in S.SAMPLE_KEYS.items():
         log.info('Поля %s: %s', name, ', '.join(keys)[:1500])
     # Дубли 223-ФЗ: одна закупка в ЕИС и на площадке — оставляем ссылку на площадку
