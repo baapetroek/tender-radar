@@ -1006,7 +1006,7 @@ function vTable(rows,sheet){rows=rows.map(r=>r.map(c=>String(c??"").trim())).fil
    const[p0,l0,pw0,...n]=rest.length>=3?rest:[sheet,...rest];const[p,uu]=vPlat(p0,u);out.push({platform:p,url:u||uu,login:l0,password:pw0||"",note:n.join(" ")})}
   return out}
  for(const r of rows.slice(hi+1)){const g=k=>k in col?r[col[k]]||"":"";if(!g("login")&&!g("password"))continue;
-  const[p,u]=vPlat(g("platform")||sheet,g("url"));out.push({platform:p,url:g("url")||u,login:g("login"),password:g("password"),note:g("note")})}
+  const[p,u]=vPlat(g("platform")||sheet,g("url"));out.push({platform:g("platform")||p,url:g("url")||u,login:g("login"),password:g("password"),note:g("note")})}
  return out}
 function vBlocks(txt){const out=[];for(const b of txt.split(/\n\s*\n/)){const o={};for(const l of b.split("\n")){const m=l.match(/^\s*([^:=]{2,30})\s*[:=]\s*(.*)$/);if(!m){if(!o.platform&&l.trim())o.platform=l.trim();continue}
   const k=m[1].toLowerCase(),v=m[2].trim();if(/логин|login|пользоват|почт|e-?mail/.test(k))o.login=v;else if(/парол|pass/.test(k))o.password=v;else if(/сайт|url|адрес|ссылк/.test(k))o.url=v;else if(/площад|этп|ресурс/.test(k))o.platform=v;else o.note=((o.note||"")+" "+m[1]+": "+v).trim()}
