@@ -506,7 +506,7 @@ const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&
 const lines=s=>s.split(/\n|;/).map(x=>x.trim()).filter(Boolean);
 const csv=s=>s.split(",").map(x=>x.trim()).filter(Boolean);
 const okUrl=u=>typeof u==="string"&&u.startsWith("https://")?u:"";
-let db=null,live=false,tpls=[],tenders=[],meta={},editing=null,shown=40,tab="active";
+let db=null,live=false,tplBusy=false,tpls=[],tenders=[],meta={},editing=null,shown=40,tab="active";
 const LK="radar-local-v1";let local={};try{local=JSON.parse(localStorage.getItem(LK)||"{}")}catch{}
 const saveLocal=()=>{try{localStorage.setItem(LK,JSON.stringify(local))}catch{}};
 const overlay=a=>a.map(t=>local[t.id]?{...t,...local[t.id]}:t);
@@ -681,7 +681,7 @@ $("ckLaw").innerHTML=LAWS.map(([k,l])=>`<label><input type="checkbox" value="${k
 $("ckMeth").innerHTML=METHODS.map(m=>`<label><input type="checkbox" value="${esc(m)}">${esc(m)}</label>`).join("");
 $("ckStage").innerHTML=STAGES.map(([k,l])=>`<label><input type="checkbox" value="${k}">${l}</label>`).join("");
 function openEd(t){
- const ro=!live;editing=t||null;$("dTitle").textContent=ro?(t?.name||"Шаблон"):(t?"Изменить шаблон":"Новый шаблон");$("dDel").hidden=!t||ro;$("dDup").hidden=!t||ro;$("dEis").hidden=!t;$("dSave").hidden=ro;$("dCancel").textContent=ro?"Закрыть":"Отмена";
+ const ro=!canEdit();editing=t||null;$("dTitle").textContent=ro?(t?.name||"Шаблон"):(t?"Изменить шаблон":"Новый шаблон");$("dDel").hidden=!t||ro;$("dDup").hidden=!t||ro;$("dEis").hidden=!t;$("dSave").hidden=ro;$("dCancel").textContent=ro?"Закрыть":"Отмена";
  for(const el of $("form").querySelectorAll("input,textarea,select"))el.disabled=ro;
  const v=t||{laws:["44","223","com"],stages:["apply"],on:true};
  $("fName").value=v.name||"";$("fKw").value=(v.keywords||[]).join("\n");$("fEx").value=(v.exclude||[]).join("\n");
@@ -691,11 +691,12 @@ function openEd(t){
  $("fInd").value=(v.industries||[]).join("\n");$("fKurl").value=v.konturUrl||"";$("fKeep").value=v.keepRules||"";$("fDrop").value=v.dropRules||"";$("fGrp").value=v.group||"main";
  $("fReg").value=(v.regions||[]).join(", ");$("fMin").value=v.priceMin||"";$("fMax").value=v.priceMax||"";$("fDays").value=v.days||"";$("fLead").value=v.lead||"";
  $("fCin").value=(v.customers||[]).map(c=>(c.inn?c.inn+" ":"")+c.name).join("\n");$("fCex").value=(v.custEx||[]).join(", ");$("fExact").checked=!!v.exact;$("fDocs").checked=!!v.docs;$("fOn").checked=v.on!==false;$("fNote").value=v.note||"";
- $("ov").hidden=false;if(!ro)$("fName").focus();
+ $("ov").hidden=false;if(!ro)$("fName").focus();else if(!live)toast("Чтобы править шаблоны, включите синхронизацию: Пометки ⚙ → токен GitHub");
 }
 async function saveTpl(t){
  const i=tpls.findIndex(x=>x.id===t.id);if(i<0)tpls.push(t);else tpls[i]=t;renderAll();
  if(db){try{await db.doc("templates/"+t.id).set(t)}catch(e){toast("Не удалось сохранить: "+(e.code||"ошибка"))}}
+ else pushTpls()
 }
 $("form").addEventListener("submit",async e=>{
  e.preventDefault();
@@ -716,6 +717,7 @@ $("dDel").onclick=async()=>{
  if(b.dataset.sure!=="1"){b.dataset.sure="1";b.textContent="Точно удалить?";setTimeout(()=>{b.dataset.sure="";b.textContent="Удалить"},3000);return}
  b.dataset.sure="";b.textContent="Удалить";const id=editing.id;tpls=tpls.filter(t=>t.id!==id);$("ov").hidden=true;renderAll();
  if(db){try{await db.doc("templates/"+id).delete()}catch(e){toast("Не удалось удалить")}}
+ else pushTpls()
 };
 $("addTpl").onclick=()=>openEd(null);
 $("lClose").onclick=()=>$("ovL").hidden=true;
@@ -730,7 +732,7 @@ $("tplList").addEventListener("click",e=>{
 });
 $("fTpl").addEventListener("input",()=>renderTpls());
 $("dEis").onclick=()=>{const t=editing;if(!t)return;$("links").innerHTML=eisLinks(t).map(([k,u])=>`<a class="btn" style="display:flex;align-items:center" href="${esc(u)}" target="_blank" rel="noopener">${esc(k)} →</a>`).join("")||'<p class="note">Нет ключевых слов и ИНН для поиска.</p>';$("ovL").hidden=false};
-$("dDup").onclick=async()=>{const t=editing;if(!t||!live)return;const c={...t,id:"t"+Date.now().toString(36),name:t.name+" (копия)",lastRunAt:null,createdAt:new Date().toISOString()};delete c.inheritFrom;delete c.custDropInn;$("ov").hidden=true;await saveTpl(c);openEd(c)};
+$("dDup").onclick=async()=>{const t=editing;if(!t||!canEdit())return;const c={...t,id:"t"+Date.now().toString(36),name:t.name+" (копия)",lastRunAt:null,createdAt:new Date().toISOString()};delete c.inheritFrom;delete c.custDropInn;$("ov").hidden=true;await saveTpl(c);openEd(c)};
 
 /* фильтры и статусы */
 for(const id of["q","fTpl","fPlat","fReg","fLaw","sort","past","excl","unseen","fFrom","fTo"])$(id).addEventListener("input",()=>{shown=40;renderList()});
@@ -1052,7 +1054,7 @@ async function keyFromPw(pw){const k=await crypto.subtle.importKey("raw",new Tex
  return crypto.subtle.deriveKey({name:"PBKDF2",salt:b64(enc.salt),iterations:enc.iter,hash:"SHA-256"},k,{name:"AES-GCM",length:256},true,["encrypt","decrypt"])}
 async function openWith(key){const pt=await crypto.subtle.decrypt({name:"AES-GCM",iv:b64(enc.iv)},key,b64(enc.ct));return JSON.parse(new TextDecoder().decode(pt))}
 function apply(d){snap=d;base=d.tenders||[];meta={...(d.meta||{})};if(!live){tpls=(d.templates||[]).sort((a,b)=>String(a.createdAt).localeCompare(String(b.createdAt)));$("mode").hidden=false;$("logout").hidden=false}
- $("ovLogin").hidden=true;rebuild();renderAll();ghPull()}
+ $("ovLogin").hidden=true;rebuild();renderAll();showAdd();ghPull();loadTpls()}
 async function tryStored(){let raw=null;try{raw=localStorage.getItem(KK)||sessionStorage.getItem(KK)}catch{}
  if(!raw)return false;try{const st=JSON.parse(raw);if(st.salt!==enc.salt||st.iter!==enc.iter||!(st.exp>Date.now())){localStorage.removeItem(KK);sessionStorage.removeItem(KK);return false}const key=await crypto.subtle.importKey("raw",b64(st.k),{name:"AES-GCM"},true,["encrypt","decrypt"]);aesKey=key;apply(await openWith(key));return true}catch{return false}}
 $("loginForm").addEventListener("submit",async e=>{e.preventDefault();const pw=$("pw").value;$("pwErr").textContent="";$("pwBtn").disabled=true;$("pwBtn").textContent="Проверяю…";
@@ -1086,6 +1088,24 @@ async function ghPush(retry){if(ghBusy){ghQueue();return}ghBusy=true;
   else if((r.status===409||r.status===422)&&!retry){ghBusy=false;return ghPush(true)}
   else syncNote(r.status===401||r.status===403?"GitHub не принял токен — пометки сохранены только в этом браузере":"Не удалось сохранить пометки на GitHub ("+r.status+")")}
  catch{syncNote("Нет связи с GitHub — пометки сохранены в этом браузере")}finally{ghBusy=false}}
+const canEdit=()=>live||!!ghTok;
+function showAdd(){$("addTpl").hidden=!canEdit()}
+/* шаблоны: правки сохраняются в templates.enc.json на GitHub (робот берёт их со следующего прогона) */
+async function pushTpls(retry){
+ if(!ghTok){toast("Правки сохранены только в этом браузере: включите синхронизацию (Пометки ⚙ → токен GitHub)");return}
+ if(tplBusy){setTimeout(()=>pushTpls(retry),700);return}tplBusy=true;
+ try{let sha=null,cur={};const g=await ghApi("templates.enc.json?ref=main");
+  if(g.ok){const j=await g.json();sha=j.sha;try{cur=(await decObj(JSON.parse(decodeURIComponent(escape(atob(j.content.replace(/\n/g,"")))))))||{}}catch{}}
+  else if(g.status===401||g.status===403){toast("GitHub не принял токен — шаблон сохранён только в этом браузере");return}
+  const body=await encObj({...cur,templates:tpls,savedAt:new Date().toISOString()});
+  const r=await ghApi("templates.enc.json",{method:"PUT",body:JSON.stringify({message:"Шаблоны (сайт)",content:btoa(JSON.stringify(body)),branch:"main",...(sha?{sha}:{})})});
+  if(r.ok)toast("Шаблоны сохранены на GitHub — робот учтёт их со следующего прогона");
+  else if((r.status===409||r.status===422)&&!retry){tplBusy=false;return pushTpls(true)}
+  else toast("Не удалось сохранить шаблоны на GitHub ("+r.status+")")}
+ catch{toast("Нет связи с GitHub — шаблон сохранён только в этом браузере")}finally{tplBusy=false}}
+async function loadTpls(){ // актуальные шаблоны (правки с сайта новее, чем в data.enc.json)
+ if(live||!aesKey)return;
+ try{const x=await getEnc("templates.enc.json",true);if(x&&Array.isArray(x.templates)&&x.templates.length){tpls=x.templates.sort((a,b)=>String(a.createdAt).localeCompare(String(b.createdAt)));rebuild();renderAll()}}catch{}}
 function syncNote(t){const el=$("syncWarn");if(el){el.textContent=t;el.hidden=!t}}
 const LCOL=["#1f4fe0","#c27400","#13804b","#7a3fe0","#0b8597","#d0342c","#8d99a6"];
 let lbDraft=[];
@@ -1102,11 +1122,11 @@ function confirmDel(l,n){const b=$("lbList").querySelector(`[data-del="${lbDraft
 $("lbList").addEventListener("input",e=>{const t=e.target;if(t.dataset.name)lbDraft[+t.dataset.name].name=t.value;if(t.dataset.track)lbDraft[+t.dataset.track].track=t.checked?1:0;if(t.dataset.hide)lbDraft[+t.dataset.hide].hide=t.checked?1:0});
 $("lbAdd").onclick=()=>{lbDraft.push({id:"l"+Date.now().toString(36),name:"",color:LCOL[lbDraft.length%LCOL.length]});drawLabels();const ins=$("lbList").querySelectorAll("input[type=text]");ins[ins.length-1].focus()};
 $("lbSave").onclick=async()=>{const list=lbDraft.map(l=>({...l,name:l.name.trim()})).filter(l=>l.name);
- const tv=$("ghTok").value.trim();if(tv&&!tv.startsWith("••")){ghTok=tv;try{localStorage.setItem(GHK,tv)}catch{};ghSha=null}
+ const tv=$("ghTok").value.trim();if(tv&&!tv.startsWith("••")){ghTok=tv;try{localStorage.setItem(GHK,tv)}catch{};ghSha=null;showAdd()}
  const gone=new Set(labels.map(l=>l.id).filter(id=>!list.some(l=>l.id===id)));
  for(const t of tenders)if(gone.has(t.status))await patch(t.id,{status:"new"});
  saveLabels(list);$("ovS").hidden=true;toast(ghTok?"Пометки сохранены и отправлены на GitHub":"Пометки сохранены в этом браузере");if(ghTok)ghPull()};
-$("ghOff").onclick=()=>{ghTok="";ghSha=null;try{localStorage.removeItem(GHK)}catch{};$("ghTok").value="";$("ghState").textContent="Синхронизация выключена";toast("Токен удалён из этого браузера")};
+$("ghOff").onclick=()=>{ghTok="";showAdd();ghSha=null;try{localStorage.removeItem(GHK)}catch{};$("ghTok").value="";$("ghState").textContent="Синхронизация выключена";toast("Токен удалён из этого браузера")};
 $("lbCancel").onclick=()=>$("ovS").hidden=true;
 $("ovS").addEventListener("click",e=>{if(e.target===$("ovS"))$("ovS").hidden=true});
 $("lbOpen").onclick=openLabels;
