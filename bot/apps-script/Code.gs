@@ -10,13 +10,18 @@
  *                   GH_REPO  — необязательно, по умолчанию baapetroek/tender-radar-tg;
  *                   FILES_FOLDER — необязательно, ID папки «05_Файлы закупок» на Google Диске.
  * Файлы, присланные в группу с номером закупки в подписи, сохраняются в FILES_FOLDER/<номер>.
+ * Google-таблица: раз в день в 17:00 МСК (функция sheetSync) новые закупки из sheet/tenders.json дописываются
+ * во вкладку «Claude_Шаблоны» таблицы SHEET_ID; столбцы — как во вкладке-образце SHEET_GID.
  * Один раз запустить функцию setup. Подробно — bot/apps-script/README.md.
  */
-var VERSION = '3';
+var VERSION = '4';
 var P = PropertiesService.getScriptProperties();
 var KEEP = 300;            // сколько последних сообщений хранить в in/queue.json
 var HEARTBEAT_MIN = 60;    // как часто обновлять status.json без событий
 var FILES_FOLDER = '1sftW9XUMe8TAqlAN3NzbxFEZcVecspEY'; // Tender-Radar/05_Файлы закупок
+var SHEET_ID = '1ly1Ei-Bsdh6wEBAj61RkVxeYwPJkYfL6kADDNXIOqOc'; // «Контур.Закупки — 14 шаблонов за год»
+var SHEET_GID = 1721606601;     // вкладка-образец: её строка заголовков копируется
+var SHEET_TAB = 'Claude_Шаблоны';
 var ALLOWED = ['sendMessage', 'editMessageText', 'deleteMessage', 'setMyCommands', 'sendChatAction', 'answerCallbackQuery', 'pinChatMessage'];
 
 function token_() {
@@ -76,6 +81,12 @@ function setup() {
     if (t.getHandlerFunction() === 'poll') ScriptApp.deleteTrigger(t);
   });
   ScriptApp.newTrigger('poll').timeBased().everyMinutes(1).create();
+  ScriptApp.getProjectTriggers().forEach(function (t) {
+    if (t.getHandlerFunction() === 'sheetSync') ScriptApp.deleteTrigger(t);
+  });
+  ScriptApp.newTrigger('sheetSync').timeBased().everyDays(1).atHour(17).nearMinute(0).inTimezone('Europe/Moscow').create();
+  try { SpreadsheetApp.openById(P.getProperty('SHEET_ID') || SHEET_ID).getName(); }
+  catch (e) { Logger.log('Внимание: нет доступа к Google-таблице — ' + (e.message || e) + '. Нужен доступ на редактирование для этого аккаунта.'); }
   P.setProperty('BOT', JSON.stringify({username: me.result.username, privacy: !me.result.can_read_all_group_messages}));
   status_(true);
   poll();
@@ -84,6 +95,7 @@ function setup() {
     Logger.log('Внимание: у бота включён privacy mode. В @BotFather: /setprivacy → @' + me.result.username +
       ' → Disable, потом удалите бота из группы и добавьте снова.');
   }
+  Logger.log('Google-таблица: новые закупки будут дописываться во вкладку «' + SHEET_TAB + '» каждый день в 17:00 МСК (сейчас — функция sheetSync).');
   Logger.log('Готово. Скрипт будет работать сам раз в минуту. Дальше — шаг на сервере (install.sh с TG_SETUP=1).');
 }
 
@@ -209,5 +221,99 @@ function poll() {
     try { inbound_(); } catch (e) { status_(false, e.message || e); }
     try { outbound_(); } catch (e) { status_(false, e.message || e); }
     status_(false);
+  } finally { lock.releaseLock(); }
+}
+
+
+/* ---------------------------------------------------------------- Google-таблица (вкладка Claude_Шаблоны) */
+var FIELDS = [ // поле выгрузки ← слова в заголовке столбца (проверяются по порядку; первое совпадение)
+  ['inn', ['инн']],
+  ['customer', ['заказчик', 'организатор', 'покупател']],
+  ['published', ['публикац', 'размещ', 'объявлен', 'опубликов']],
+  ['deadline', ['окончан', 'срок подач', 'прием заяв', 'приём заяв', 'подача заяв']],
+  ['found', ['добавлен', 'найден', 'дата поиска']],
+  ['number', ['номер', '№', 'реестр']],
+  ['templates', ['шаблон']],
+  ['title', ['наименован', 'название', 'предмет', 'объект закуп']],
+  ['price', ['нмц', 'начальн', 'цена', 'сумма', 'стоимост']],
+  ['currency', ['валют']],
+  ['law', ['закон', 'фз', 'тип торг']],
+  ['method', ['способ', 'процедур', 'форма торг']],
+  ['platform', ['площадк', 'этп', 'источник']],
+  ['address', ['адрес']],
+  ['region', ['регион', 'субъект', 'место постав', 'город']],
+  ['url', ['ссылк', 'url', 'адрес страниц']]];
+var DEFAULT_HEADERS = ['Номер закупки', 'Наименование закупки', 'Заказчик', 'ИНН заказчика', 'НМЦ', 'Валюта', 'Тип торгов', 'Способ',
+  'Площадка', 'Регион', 'Дата публикации', 'Окончание подачи заявок', 'Ссылка', 'Шаблоны', 'Добавлено радаром'];
+
+function fieldFor_(header) {
+  var h = String(header || '').toLowerCase().replace(/ё/g, 'е');
+  if (!h) return '';
+  for (var i = 0; i < FIELDS.length; i++)
+    for (var j = 0; j < FIELDS[i][1].length; j++)
+      if (h.indexOf(FIELDS[i][1][j]) >= 0) return FIELDS[i][0];
+  return '';
+}
+
+/** Дописать новые закупки во вкладку Claude_Шаблоны. Запускается триггером в 17:00 МСК или вручную. */
+function sheetSync() {
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(60000)) return;
+  try {
+    var r = gh_('get', 'sheet/tenders.json', null, true);
+    if (r.getResponseCode() === 404) throw new Error('Робот ещё не выгрузил закупки (sheet/tenders.json). На сервере: radar_bot.py --sheet-export');
+    if (r.getResponseCode() !== 200) throw new Error('GitHub: чтение sheet/tenders.json — HTTP ' + r.getResponseCode());
+    var exp = JSON.parse(r.getContentText()), rows = exp.rows || [];
+    var ss = SpreadsheetApp.openById(P.getProperty('SHEET_ID') || SHEET_ID);
+    var sh = ss.getSheetByName(SHEET_TAB), created = false;
+    if (!sh) {
+      var gid = Number(P.getProperty('SHEET_GID') || SHEET_GID), tpl = null;
+      ss.getSheets().forEach(function (s) { if (s.getSheetId() === gid) tpl = s; });
+      var hdr = DEFAULT_HEADERS;
+      if (tpl && tpl.getLastColumn() > 0) {
+        hdr = tpl.getRange(1, 1, 1, tpl.getLastColumn()).getDisplayValues()[0];
+        while (hdr.length && !hdr[hdr.length - 1]) hdr.pop();
+      }
+      sh = ss.insertSheet(SHEET_TAB);
+      sh.getRange(1, 1, 1, hdr.length).setValues([hdr]).setFontWeight('bold');
+      if (tpl) {
+        try { tpl.getRange(1, 1, 1, hdr.length).copyTo(sh.getRange(1, 1, 1, hdr.length), SpreadsheetApp.CopyPasteType.PASTE_FORMAT, false); } catch (e) {}
+        for (var c = 1; c <= hdr.length; c++) { try { sh.setColumnWidth(c, tpl.getColumnWidth(c)); } catch (e) {} }
+      }
+      sh.setFrozenRows(1);
+      created = true;
+    }
+    var headers = sh.getRange(1, 1, 1, Math.max(1, sh.getLastColumn())).getDisplayValues()[0];
+    var map = headers.map(fieldFor_);
+    var keyCol = map.indexOf('number'), urlCol = map.indexOf('url');
+    // уже внесённые закупки: по номеру (или ссылке, если столбца номера нет)
+    var have = {}, last = sh.getLastRow();
+    if (last > 1) {
+      var col = keyCol >= 0 ? keyCol : urlCol;
+      if (col >= 0) sh.getRange(2, col + 1, last - 1, 1).getDisplayValues().forEach(function (v) { if (v[0]) have[String(v[0]).trim()] = 1; });
+    }
+    var add = [];
+    rows.forEach(function (x) {
+      var key = keyCol >= 0 ? x.number : x.url;
+      if (!key || have[key]) return;
+      have[key] = 1;
+      add.push(map.map(function (f) {
+        if (!f) return '';
+        if (f === 'price') return x.price == null || x.price === '' ? '' : Number(x.price);
+        if (f === 'region') return [x.region, x.city].filter(String).join(', ');
+        if (f === 'number') return x.number ? "'" + x.number : ''; // как текст, чтобы длинные номера не превращались в 3,26E+10
+        return x[f] == null ? '' : String(x[f]);
+      }));
+    });
+    if (add.length) sh.getRange(sh.getLastRow() + 1, 1, add.length, headers.length).setValues(add);
+    var unmapped = headers.filter(function (h, i) { return h && !map[i]; });
+    var msg = 'Вкладка «' + SHEET_TAB + '»' + (created ? ' создана' : '') + ': добавлено ' + add.length + ' новых закупок из ' + rows.length +
+      ' актуальных (выгрузка робота от ' + (exp.updated || '?') + ').' + (unmapped.length ? ' Не заполняются столбцы: ' + unmapped.join(', ') + '.' : '');
+    Logger.log(msg);
+    P.setProperty('SHEET_LAST', msg);
+    return msg;
+  } catch (e) {
+    status_(false, 'Таблица: ' + (e.message || e));
+    throw e;
   } finally { lock.releaseLock(); }
 }

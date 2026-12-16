@@ -15,7 +15,7 @@ import argparse, datetime, fcntl, json, logging, os, re, subprocess, sys, time, 
 import requests
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from radar.crypto import decrypt_file, encrypt_obj, file_salt
-from radar import notify, diag, tgbot
+from radar import notify, diag, tgbot, sheet
 from radar.matcher import Matcher, derive_queries
 from radar import sources as S
 from radar.geo import foreign_reason, locate
@@ -171,6 +171,7 @@ def main():
     ap.add_argument('--tg-link', action='store_true', help='узнать chat_id Telegram (для установщика)')
     ap.add_argument('--tg-check', action='store_true', help='проверить токен Telegram-бота (для установщика)')
     ap.add_argument('--test-notify', action='store_true', help='отправить пробное сообщение')
+    ap.add_argument('--sheet-export', action='store_true', help='выгрузить актуальные закупки для Google-таблицы и выйти')
     ap.add_argument('--if-requested', action='store_true', help='запустить прогон, только если на сайте нажали «Обновить»')
     a = ap.parse_args()
     slug = os.environ.get('RADAR_REPO', 'baapetroek/tender-radar')
@@ -187,6 +188,12 @@ def main():
     for h in logging.getLogger().handlers:
         h.addFilter(diag.Redact())
 
+    if a.sheet_export:
+        data, _ = tgbot.load_data(os.environ['RADAR_PASSWORD'])
+        n = sheet.export(data)
+        print(f'Выгружено для Google-таблицы: {n} актуальных закупок. Теперь в скрипте Google запустите sheetSync.' if n is not None
+              else 'Не настроено: нужен TG_REPO (Telegram через GitHub) в /etc/tender-radar.env')
+        return
     if a.tg_check:
         notify.tg_check()
         return
@@ -442,6 +449,10 @@ def run(a, slug, logfile=None):
     except OSError as e:
         log.warning('Журнал в diag/ не записан: %s', e)
     push(repo, files, f'Обновление: {len(tenders)} закупок, новых {new_count}')
+    try:
+        sheet.export(data)  # список для Google-таблицы (вкладка Claude_Шаблоны)
+    except Exception as e:
+        log.warning('Выгрузка для Google-таблицы не удалась: %s', diag.redact(str(e))[:300])
 
 
 if __name__ == '__main__':
