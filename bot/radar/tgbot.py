@@ -33,6 +33,9 @@ HELP = ('Команды бота Тендерного радара:\n'
         'Сайт: ' + SITE)
 
 
+_UNKNOWN = set()
+
+
 def chat_id():
     return os.environ.get('TELEGRAM_CHAT_ID', '')
 
@@ -504,6 +507,17 @@ def _process_inbox(base):
             in_group = str(ch.get('id')) == str(chat_id())
             private_ok = ch.get('type') == 'private' and x.get('ok')  # скрипт Google проверил: автор — участник рабочей группы
             if not (in_group or private_ok):
+                if ch.get('type') in ('group', 'supergroup') and ch.get('id') not in _UNKNOWN:
+                    _UNKNOWN.add(ch.get('id'))
+                    log.warning('Telegram: сообщение из чужой группы %s (%s), а в TELEGRAM_CHAT_ID: %s', ch.get('id'), ch.get('title'), chat_id())
+                    if (x.get('text') or '').lstrip().startswith('/'):
+                        CUR[0] = ch.get('id')
+                        try:
+                            say('Эта группа не подключена к радару. Её id: %s. На сервере в TELEGRAM_CHAT_ID: %s.' % (ch.get('id'), chat_id() or 'пусто'), x.get('mid'))
+                        except Exception:
+                            pass
+                        finally:
+                            CUR[0] = None
                 after = x['id']
                 json.dump({'after': after}, open(off_file, 'w'))
                 continue
