@@ -89,7 +89,7 @@ if [ "${VAULT_SETUP:-0}" = 1 ]; then
 fi
 
 bash "$BASE/repo/bot/system/apply.sh"
-sudo -u radar git -C "$BASE/repo" rev-parse HEAD > "$BASE/applied"
+git -c safe.directory="*" -C "$BASE/code" rev-parse HEAD > "$BASE/applied"
 
 echo
 echo "== Проверка доступа к площадкам с этого сервера =="

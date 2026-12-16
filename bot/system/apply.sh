@@ -4,7 +4,9 @@
 set -euo pipefail
 BASE=/opt/tender-radar
 ENVF=/etc/tender-radar.env
-R="$BASE/repo"
+R="$BASE/repo"          # данные (робот обновляет сам, без проверок)
+C="$BASE/code"          # код, который запускается: меняет только root после проверки подписи (update.sh)
+SIGNERS=/etc/tender-radar/allowed_signers
 CHANGED=0
 unit() {  # записать юнит, если текст изменился
   local f="/etc/systemd/system/$1" tmp; tmp=$(mktemp)
@@ -12,14 +14,30 @@ unit() {  # записать юнит, если текст изменился
   if ! cmp -s "$tmp" "$f"; then mv "$tmp" "$f"; chmod 644 "$f"; CHANGED=1; echo "   обновлено: $1"; else rm -f "$tmp"; fi
 }
 
+# доверенный ключ подписи обновлений кода (создаётся один раз; заменить можно только вручную от root)
+mkdir -p /etc/tender-radar
+if [ ! -s "$SIGNERS" ]; then
+  echo 'radar-release namespaces="git" '"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFYYkfOin30klGSkEf0j/go8jKD5tzCNYyuFTTIjEfY2" > "$SIGNERS"
+  chmod 644 "$SIGNERS"; echo "   записан доверенный ключ подписи обновлений"
+fi
+# папка кода (первый раз — копия текущей версии; дальше её обновляет только update.sh после проверки подписи)
+if [ ! -d "$C/.git" ]; then
+  git -c safe.directory='*' clone -q --no-hardlinks "$R" "$C"
+  git -C "$C" -c safe.directory='*' checkout -q --detach "$(git -c safe.directory='*' -C "$R" rev-parse HEAD)"
+  echo "   создана папка кода $C"
+fi
+chown -R root:root "$C"; chmod -R go-w "$C"
+
 # зависимости Python — только если изменился requirements.txt
-REQ=$(sha256sum "$R/bot/requirements.txt" | cut -c1-16)
+REQ=$(sha256sum "$C/bot/requirements.txt" | cut -c1-16)
 if [ "$(cat "$BASE/req.hash" 2>/dev/null || true)" != "$REQ" ]; then
   [ -x "$BASE/venv/bin/pip" ] || python3 -m venv "$BASE/venv"
   "$BASE/venv/bin/pip" install -q --upgrade pip
-  "$BASE/venv/bin/pip" install -q -r "$R/bot/requirements.txt"
+  "$BASE/venv/bin/pip" install -q -r "$C/bot/requirements.txt"
   echo "$REQ" > "$BASE/req.hash"; echo "   обновлены зависимости Python"
 fi
+# окружение Python тоже только для чтения роботу (иначе через него можно подменить код в обход подписи)
+chown -R root:root "$BASE/venv"; chmod -R go-w "$BASE/venv"
 
 unit tender-radar.service <<UNIT
 [Unit]
@@ -32,7 +50,8 @@ Type=oneshot
 User=radar
 EnvironmentFile=$ENVF
 WorkingDirectory=$BASE
-ExecStart=$BASE/venv/bin/python $BASE/repo/bot/radar_bot.py
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=$BASE/venv/bin/python $C/bot/radar_bot.py
 TimeoutStartSec=50min
 Nice=10
 UNIT
@@ -61,7 +80,8 @@ Type=oneshot
 User=radar
 EnvironmentFile=$ENVF
 WorkingDirectory=$BASE
-ExecStart=$BASE/venv/bin/python $BASE/repo/bot/radar_bot.py --if-requested
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=$BASE/venv/bin/python $C/bot/radar_bot.py --if-requested
 TimeoutStartSec=50min
 Nice=10
 UNIT
@@ -90,7 +110,8 @@ Type=simple
 User=radar
 EnvironmentFile=$ENVF
 WorkingDirectory=$BASE
-ExecStart=$BASE/venv/bin/python $BASE/repo/bot/radar_bot.py --tg-loop
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=$BASE/venv/bin/python $C/bot/radar_bot.py --tg-loop
 Restart=always
 RestartSec=30
 
@@ -107,7 +128,7 @@ After=network-online.target
 
 [Service]
 Type=oneshot
-ExecStart=/bin/bash $R/bot/system/update.sh
+ExecStart=/bin/bash $C/bot/system/update.sh
 TimeoutStartSec=15min
 UNIT
 
@@ -123,8 +144,32 @@ OnUnitActiveSec=5min
 WantedBy=timers.target
 UNIT
 
+# --- защита сервера (один раз): брандмауэр, fail2ban против перебора паролей SSH, автообновления безопасности
+if [ ! -f "$BASE/.hardened-v1" ]; then
+  echo "   защита сервера: брандмауэр, fail2ban, автообновления безопасности Ubuntu"
+  export DEBIAN_FRONTEND=noninteractive
+  apt-get install -y -qq ufw fail2ban unattended-upgrades python3-systemd >/dev/null 2>&1 || apt-get install -y -qq ufw fail2ban unattended-upgrades >/dev/null 2>&1 || true
+  SSHP=$(sshd -T 2>/dev/null | awk '/^port /{print $2}' | sort -un); [ -z "$SSHP" ] && SSHP=22
+  if command -v ufw >/dev/null 2>&1; then
+    # всё, что сейчас слушает извне (не только SSH), оставляем открытым — чтобы не сломать другие сервисы сервера
+    LP() { ss -Hl"$1"n 2>/dev/null | awk '{print $4}' | grep -vE '^(127\.|\[::1\]|\[::ffff:127\.)' | sed -E 's/.*:([0-9]+)$/\1/' | grep -E '^[0-9]+$' | sort -un || true; }
+    TCP=$(LP t); UDP=$(LP u)
+    for p in $SSHP $TCP; do ufw allow "$p/tcp" >/dev/null; done
+    for p in $UDP; do ufw allow "$p/udp" >/dev/null; done
+    ufw default deny incoming >/dev/null; ufw default allow outgoing >/dev/null
+    ufw --force enable >/dev/null && echo "   брандмауэр включён; открыто TCP: $(echo $SSHP $TCP | tr ' ' '\n' | sort -un | tr '\n' ' ')${UDP:+; UDP: $(echo $UDP)}"
+  fi
+  if [ -d /etc/fail2ban ]; then
+    BACKEND=auto; [ -f /var/log/auth.log ] || BACKEND=systemd
+    printf '[sshd]\nenabled = true\nport = %s\nbackend = %s\nmaxretry = 5\nfindtime = 10m\nbantime = 1h\n' "$(echo $SSHP | tr ' ' ',')" "$BACKEND" > /etc/fail2ban/jail.d/tender-radar.local
+    systemctl enable fail2ban >/dev/null 2>&1; systemctl restart fail2ban >/dev/null 2>&1 && echo "   fail2ban: 5 неверных входов по SSH за 10 мин — блок на 1 час"
+  fi
+  mkdir -p /etc/apt/apt.conf.d; printf 'APT::Periodic::Update-Package-Lists "1";\nAPT::Periodic::Unattended-Upgrade "1";\n' > /etc/apt/apt.conf.d/20auto-upgrades || true
+  touch "$BASE/.hardened-v1"
+fi
+
 [ "$CHANGED" = 1 ] && systemctl daemon-reload
 systemctl enable --now tender-radar.timer tender-radar-poll.timer tender-radar-update.timer >/dev/null 2>&1
 systemctl enable tender-radar-tg.service >/dev/null 2>&1
 systemctl restart tender-radar-tg.service   # бот команд — сразу на новом коде
-chown -R radar:radar "$BASE/repo" "$BASE/venv" 2>/dev/null || true
+chown -R radar:radar "$BASE/repo" 2>/dev/null || true

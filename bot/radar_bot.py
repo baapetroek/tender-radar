@@ -229,6 +229,7 @@ def main():
     ap.add_argument('--vault-check', action='store_true', help='проверить, что робот открывает хранилище логинов (без вывода секретов)')
     ap.add_argument('--tg-loop', action='store_true', help='служба Telegram-бота: команды из группы каждые 20 с')
     ap.add_argument('--sheet-export', action='store_true', help='выгрузить актуальные закупки для Google-таблицы и выйти')
+    ap.add_argument('--alert', metavar='TEXT', help='отправить тревогу в рабочую группу Telegram и выйти (для update.sh)')
     ap.add_argument('--if-requested', action='store_true', help='запустить прогон, только если на сайте нажали «Обновить»')
     a = ap.parse_args()
     slug = os.environ.get('RADAR_REPO', 'baapetroek/tender-radar')
@@ -280,6 +281,10 @@ def main():
         return
     if a.tg_link:
         notify.tg_link()
+        return
+    if a.alert:
+        from radar import tgbot
+        print('Отправлено' if tgbot.say(a.alert) else 'Не отправлено')
         return
     if a.test_notify:
         ok = notify.send({'title': 'Проверка связи: Тендерный радар', 'number': '', 'platform': ''}, {'stage': 'робот настроен, итоговые протоколы будут приходить сюда'}, S.session())
