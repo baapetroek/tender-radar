@@ -131,6 +131,9 @@ a{color:var(--blueink)}
 .mnone{margin:0;padding:10px 18px 14px;font-size:13px;color:var(--mute);border-top:1px solid var(--line)}
 .lnk{border:0;background:none;padding:0;color:var(--blueink);font:inherit;cursor:pointer;text-decoration:underline}
 .leaflet-container{font-family:"Golos Text",system-ui,sans-serif}
+.leaflet-tile-pane{filter:saturate(.55)}
+:root[data-theme=dark] .leaflet-tile-pane{filter:invert(1) hue-rotate(180deg) saturate(.5) brightness(.9) contrast(.9)}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]) .leaflet-tile-pane{filter:invert(1) hue-rotate(180deg) saturate(.5) brightness(.9) contrast(.9)}}
 #fReg{max-width:200px}
 #fPlat{max-width:170px}
 @media(max-width:900px){.mapw{grid-template-columns:1fr}#map{height:60vh}.mside{border-left:0;border-top:1px solid var(--line);height:auto;max-height:none}}
@@ -761,7 +764,7 @@ function renderMap(a){
  const mn=$("mapNone");mn.hidden=!none;mn.innerHTML=none?`Без региона: ${none} ${plural(none,["закупка","закупки","закупок"])} — <button type="button" class="lnk" data-reg="none">показать списком</button>`:"";
  loadLeaflet().then(()=>{
   if(!mapObj){mapObj=L.map("map",{worldCopyJump:true}).setView([60,80],3);mapObj.attributionControl.setPrefix('<a href="https://leafletjs.com" target="_blank" rel="noopener">Leaflet</a>');
-   L.tileLayer(`https://{s}.basemaps.cartocdn.com/${isDark()?"dark_all":"light_all"}/{z}/{x}/{y}{r}.png`,{subdomains:"abcd",maxZoom:18,attribution:'&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>, &copy; <a href="https://carto.com/attributions" target="_blank" rel="noopener">CARTO</a>'}).addTo(mapObj)}
+   L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",{maxZoom:19,attribution:'&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">участники OpenStreetMap</a>'}).addTo(mapObj)}
   if(mapLayer)mapLayer.remove();
   mapLayer=L.markerClusterGroup({showCoverageOnHover:false,maxClusterRadius:40,spiderfyOnMaxZoom:true,
    iconCreateFunction:c=>{let n=0,r=3;for(const m of c.getAllChildMarkers()){n+=m.options.n;r=Math.min(r,m.options.r)}return mkIcon(n,r)}});
