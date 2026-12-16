@@ -53,7 +53,7 @@ def session():
     return s
 
 
-def get(s, url, tries=3, **kw):
+def get(s, url, tries=4, **kw):
     kw.setdefault('timeout', 40)
     for i in range(tries):
         try:
@@ -74,7 +74,7 @@ def get(s, url, tries=3, **kw):
         except Exception:
             if i == tries - 1:
                 raise
-            time.sleep(3 * (i + 1))
+            time.sleep(4 * (i + 1))
 
 
 def post(s, url, tries=3, **kw):

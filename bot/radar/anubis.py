@@ -117,11 +117,17 @@ def solve(s, resp, timeout=40):
     else:
         return False, f'неизвестный тип проверки «{method}»'
     took = time.time() - t0
-    try:
-        r = s.get(api, params=params, timeout=timeout, headers={'Referer': resp.url})
-    except Exception as e:
-        return False, f'ответ не отправлен: {type(e).__name__}: {e}'
-    if r.status_code >= 400 or is_challenge(r.text):
-        return False, f'сайт не принял ответ (HTTP {r.status_code}, {method}, сложность {difficulty})'
-    save(s, sp.netloc)
-    return True, f'пройдена за {took:.1f} с ({method}, сложность {difficulty})'
+    r = None
+    for attempt in range(3):  # без перехода по редиректу: сбой самой страницы сайта (502) — не провал проверки
+        try:
+            r = s.get(api, params=params, timeout=timeout, headers={'Referer': resp.url}, allow_redirects=False)
+        except Exception as e:
+            return False, f'ответ не отправлен: {type(e).__name__}: {e}'
+        if r.status_code in (500, 502, 503, 504):
+            time.sleep(3 * (attempt + 1))
+            continue
+        break
+    if r.status_code in (301, 302, 303, 307, 308) or (r.status_code < 400 and not is_challenge(r.text)):
+        save(s, sp.netloc)
+        return True, f'пройдена за {took:.1f} с ({method}, сложность {difficulty})'
+    return False, f'сайт не принял ответ (HTTP {r.status_code}, {method}, сложность {difficulty})'
