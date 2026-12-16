@@ -63,21 +63,41 @@ def requested(slug):
 
 
 def push(repo, files, msg):
-    for i in range(3):
+    """Отправить файлы робота на GitHub. Если за время прогона в main появились чужие коммиты (сайт: пометки,
+    кнопка «Обновить»), берём свежий origin/main, заново кладём поверх свои файлы и повторяем — без rebase и конфликтов."""
+    snap = {}
+    for f in files:
+        p = os.path.join(repo, f)
+        snap[f] = open(p, 'rb').read() if os.path.isfile(p) else None
+    for i in range(5):
+        for f, data in snap.items():
+            p = os.path.join(repo, f)
+            if data is None:
+                if os.path.isfile(p):
+                    os.remove(p)
+            else:
+                os.makedirs(os.path.dirname(p) or repo, exist_ok=True)
+                with open(p, 'wb') as fh:
+                    fh.write(data)
         present = [f for f in files if os.path.exists(os.path.join(repo, f)) or git(repo, 'ls-files', f, check=False)]
-        git(repo, 'add', '--', *present)
-        if not git(repo, 'status', '--porcelain', check=False):
+        if present:
+            git(repo, 'add', '-A', '--', *present)
+        staged = subprocess.run(['git', '-C', repo, 'diff', '--cached', '--quiet']).returncode != 0
+        ahead = int(git(repo, 'rev-list', '--count', 'origin/main..HEAD', check=False) or 0)
+        if not staged and not ahead:
             log.info('Изменений нет — пуш не нужен')
             return
-        git(repo, '-c', 'user.name=tender-radar-bot', '-c', 'user.email=369544106+baapetroek@users.noreply.github.com', 'commit', '-q', '-m', msg)
+        if staged:
+            git(repo, '-c', 'user.name=tender-radar-bot', '-c', 'user.email=369544106+baapetroek@users.noreply.github.com', 'commit', '-q', '-m', msg)
         r = subprocess.run(['git', '-C', repo, 'push', '-q', 'origin', 'HEAD:main'], capture_output=True, text=True)
         if r.returncode == 0:
-            log.info('Отправлено на GitHub')
+            log.info('Отправлено на GitHub' + (f' (с попытки {i + 1})' if i else ''))
             return
-        log.warning('push не прошёл (%s), повтор после rebase', r.stderr.strip()[:200])
-        git(repo, 'pull', '-q', '--rebase', 'origin', 'main', check=False)
-        time.sleep(5)
-    raise RuntimeError('не удалось отправить на GitHub')
+        log.warning('push не прошёл (%s) — беру свежий main и повторяю', r.stderr.strip()[:200])
+        time.sleep(3 + 5 * i)
+        git(repo, 'fetch', '-q', 'origin', 'main', check=False)
+        git(repo, 'reset', '-q', '--hard', 'origin/main')
+    raise RuntimeError('не удалось отправить на GitHub после 5 попыток')
 
 
 def make_id(platform, num):
