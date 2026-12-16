@@ -20,9 +20,9 @@ def redact(text):
 
 class Redact(logging.Filter):
     def filter(self, record):
-        record.msg = redact(str(record.msg))
-        if record.args:
-            record.args = tuple(redact(str(a)) for a in record.args)
+        # сначала подставляем аргументы (иначе %d ломается на строках), потом скрываем секреты
+        record.msg = redact(record.getMessage())
+        record.args = None
         return True
 
 

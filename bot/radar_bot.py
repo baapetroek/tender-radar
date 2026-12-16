@@ -17,6 +17,7 @@ from radar.crypto import decrypt_file, encrypt_obj, file_salt
 from radar import notify, diag
 from radar.matcher import Matcher, derive_queries
 from radar import sources as S
+from radar.geo import foreign_reason
 
 log = logging.getLogger('radar')
 PREFIX = {'ЕИС': 'eis', 'ТЭК-Торг': 'tek', 'РАД': 'rad', 'B2B-Center': 'b2b', 'Bidzaar': 'bz', 'Tender.Pro': 'tp', 'Фабрикант': 'fb'}
@@ -179,11 +180,12 @@ def run(a, slug):
         old = {'tenders': [], 'meta': {}}
     old_by_id = {t['id']: t for t in old.get('tenders', [])}
     # пометки пользователя (сайт сохраняет их в state.enc.json)
-    tracked = set()
+    tracked, marked = set(), set()
     try:
         st = decrypt_file(os.path.join(repo, 'state.enc.json'), pw)
         trk_labels = {l['id'] for l in st.get('labels', []) if l.get('track')}
         tracked = {i for i, v in (st.get('items') or {}).items() if v.get('status') in trk_labels}
+        marked = {i for i, v in (st.get('items') or {}).items() if (v.get('status') or 'new') != 'new' or v.get('note')}
         log.info('Пометки: отслеживается %d закупок', len(tracked))
     except FileNotFoundError:
         pass
@@ -196,6 +198,7 @@ def run(a, slug):
     want = [x.strip() for x in a.sources.split(',') if x.strip()] or list(S.SOURCES)
     stamp = now()
     fresh, ok, failed, stats = {}, [], [], {}
+    foreign = 0
     for name in want:
         fn = S.SOURCES.get(name)
         if not fn:
@@ -212,6 +215,9 @@ def run(a, slug):
         n = 0
         for it in raw:
             if not it.get('n') or not S.is_open(it.get('d')):
+                continue
+            if foreign_reason(it):
+                foreign += 1
                 continue
             tids = matcher.match(it)
             if not tids:
@@ -237,6 +243,9 @@ def run(a, slug):
     # Площадки, которые сейчас не ответили, — сохраняем их прошлые закупки; отслеживаемые храним всегда
     kept = 0
     for t in old.get('tenders', []):
+        if t['id'] not in tracked and t['id'] not in marked and foreign_reason(t):
+            foreign += 1
+            continue  # только Россия; закупки с пометками пользователя не трогаем
         if t['id'] not in fresh and (t['id'] in tracked or ((t.get('platform') not in ok) and still_relevant(t))):
             fresh[t['id']] = t
             kept += 1
@@ -291,7 +300,8 @@ def run(a, slug):
         sys.exit('Ни одна площадка не ответила — данные не трогаю')
     out = os.path.join(repo, 'data.enc.json')
     json.dump(encrypt_obj(data, pw, file_salt(out)), open(out, 'w'))
-    log.info('Итого %d закупок (новых %d, сохранено со старых площадок %d). Не ответили: %s', len(tenders), new_count, kept, ', '.join(failed) or '—')
+    log.info('Итого %d закупок (новых %d, сохранено со старых площадок %d, отброшено не из России %d). Не ответили: %s',
+             len(tenders), new_count, kept, foreign, ', '.join(failed) or '—')
     if a.dry_run:
         log.info('dry-run: на GitHub не отправляю')
         return
