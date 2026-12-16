@@ -17,7 +17,7 @@
  * Этот файл НЕ вставляется в редактор: его загружает Code.gs (загрузчик) с GitHub, поэтому
  * обновления приходят сами в течение ~15 минут. Функции здесь — обычные; загрузчик вызывает setup/poll/sheetSync.
  */
-var VERSION = '6';
+var VERSION = '7';
 var P = PropertiesService.getScriptProperties();
 var KEEP = 300;            // сколько последних сообщений хранить в in/queue.json
 var HEARTBEAT_MIN = 60;    // как часто обновлять status.json без событий
@@ -134,6 +134,7 @@ function short_(u) {
   var x = {id: u.update_id, chat: {id: m.migrate_to_chat_id || chat.id, type: chat.type, title: chat.title || ''},
     from: [from.first_name, from.last_name].filter(Boolean).join(' ') || from.username || '',
     date: m.date || msg.date || 0, text: (m.text || m.caption || (u.callback_query && u.callback_query.data) || '').slice(0, 1000)};
+  if (from.id) x.uid = from.id;
   if (m.message_id) x.mid = m.message_id;
   if (m.reply_to_message) x.reply = (m.reply_to_message.text || m.reply_to_message.caption || '').slice(0, 300);
   if (m.document) x.file = {id: m.document.file_id, name: m.document.file_name || 'file', size: m.document.file_size || 0};
@@ -156,6 +157,12 @@ function inbound_(wait) {
   var q = [], cur = gh_('get', 'in/queue.json', null, true);
   if (cur.getResponseCode() === 200) { try { q = JSON.parse(cur.getContentText()); } catch (e) { q = []; } }
   var fresh = r.result.map(short_);
+  if (!P.getProperty('GROUP_ID')) { // группа уже есть в прежних сообщениях очереди
+    for (var i = q.length - 1; i >= 0; i--) {
+      if (q[i].chat && (q[i].chat.type === 'group' || q[i].chat.type === 'supergroup')) { P.setProperty('GROUP_ID', String(q[i].chat.id)); break; }
+    }
+  }
+  fresh.forEach(function (x) { try { vouch_(x); } catch (e) { status_(false, 'проверка участника: ' + (e.message || e)); } });
   fresh.forEach(function (x) { q.push(x); offset = x.id + 1; });
   ghPut_('in/queue.json', JSON.stringify(q.slice(-KEEP)), 'Сообщения из Telegram');
   P.setProperty('OFFSET', String(offset));
@@ -171,6 +178,21 @@ function inbound_(wait) {
     try { saveFile_(x, m[0]); } catch (e) { status_(false, 'файл ' + x.file.name + ': ' + (e.message || e)); }
   });
   return fresh;
+}
+
+/** Рабочая группа — первая группа, из которой пришло сообщение (запоминается). Личные сообщения боту принимаются
+ *  только от участников этой группы: скрипт проверяет членство (getChatMember) и ставит x.ok = 1. */
+function vouch_(x) {
+  if (!x.chat || !x.chat.id) return;
+  if (x.chat.type === 'group' || x.chat.type === 'supergroup') {
+    if (!P.getProperty('GROUP_ID')) P.setProperty('GROUP_ID', String(x.chat.id));
+    return;
+  }
+  if (x.chat.type !== 'private' || !x.uid) return;
+  var gid = P.getProperty('GROUP_ID');
+  if (!gid) return;
+  var r = tg_('getChatMember', {chat_id: gid, user_id: x.uid});
+  if (r.ok && ['creator', 'administrator', 'member', 'restricted'].indexOf(r.result.status) >= 0) x.ok = 1;
 }
 
 /** Сообщение, на которое ответит сервер (а не сам скрипт): номер закупки, /find, /tag, /status, «найти …». */

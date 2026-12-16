@@ -24,6 +24,7 @@ DEF_LABELS = [{'id': 'new', 'name': 'Новая'}, {'id': 'watch', 'name': 'Ин
 SYNONYMS = {'снять': 'new', 'сбросить': 'new', 'сброс': 'new', 'нет': 'skip', 'неподходит': 'skip', 'отказ': 'skip',
             'заявка': 'apply', 'готовим': 'apply', 'следить': 'track', 'участие': 'part', 'участвуем': 'part', 'интересно': 'watch'}
 REMIND_LABELS = ('apply', 'part')
+CUR = [None]  # чат текущего сообщения: ответ уходит туда же (группа или личный чат участника)
 CTX = {}  # общие для службы: to_tender (из radar_bot)
 HELP = ('Команды бота Тендерного радара:\n'
         '• <номер> <пометка> — поставить пометку, например: 0373100000126000001 участвуем\n'
@@ -64,7 +65,7 @@ def say(text, reply_to=None):
     """Простое сообщение в рабочую группу. Ошибки только пишутся в журнал."""
     if not (notify.tg_ready() and chat_id()):
         return False
-    p = {'chat_id': chat_id(), 'text': text[:4000], 'disable_web_page_preview': True}
+    p = {'chat_id': CUR[0] or chat_id(), 'text': text[:4000], 'disable_web_page_preview': True}
     if reply_to:
         p['reply_to_message_id'] = reply_to
         p['allow_sending_without_reply'] = True
@@ -479,12 +480,20 @@ def _process_inbox(base):
         ctx = {'running': running}
         pw = os.environ['RADAR_PASSWORD']
         for x in sorted(msgs, key=lambda x: x['id']):
-            if str((x.get('chat') or {}).get('id')) != str(chat_id()):
+            ch = x.get('chat') or {}
+            in_group = str(ch.get('id')) == str(chat_id())
+            private_ok = ch.get('type') == 'private' and x.get('ok')  # скрипт Google проверил: автор — участник рабочей группы
+            if not (in_group or private_ok):
+                after = x['id']
+                json.dump({'after': after}, open(off_file, 'w'))
                 continue
+            CUR[0] = None if in_group else ch.get('id')
             try:
                 handle(x, pw, ctx)
             except Exception as e:
                 log.warning('Telegram: сообщение %s не обработано: %s', x.get('id'), e)
+            finally:
+                CUR[0] = None
             after = x['id']
             json.dump({'after': after}, open(off_file, 'w'))
     json.dump({'after': last}, open(off_file, 'w'))  # при первом запуске старые сообщения пропускаем
