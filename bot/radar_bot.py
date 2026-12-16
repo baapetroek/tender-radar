@@ -237,7 +237,8 @@ def main():
     base = os.environ.get('RADAR_BASE', '/opt/tender-radar')
     if a.if_requested:
         try:
-            tgbot.process_inbox(base)  # команды из Telegram-группы — раз в 2 минуты, даже во время прогона
+            tgbot.CTX['to_tender'] = to_tender
+            tgbot.process_inbox(base)  # запасной путь: обычно команды разбирает служба tender-radar-tg каждые 3 с
         except Exception as e:
             log.warning('Telegram: команды не обработаны: %s', diag.redact(str(e))[:300])
         try:
@@ -245,19 +246,10 @@ def main():
             serverkey.publish(slug)  # открытый ключ сервера — для передачи мастер-пароля с сайта
         except Exception as e:
             log.warning('Ключ сервера не выложен: %s', diag.redact(str(e))[:200])
-        pf = archive.pending(slug) if os.environ.get('RADAR_PASSWORD') else None
-        if pf:  # «Найти на площадках» с сайта: поиск закупки по номеру, в том числе завершённой
-            nums, sha = pf
-            try:
-                n, miss = archive.lookup(slug, os.environ['RADAR_PASSWORD'], nums, S, to_tender, S.eis_any_stage)
-                log.info('Поиск по номеру %s: найдено %d, не найдено %s', ', '.join(nums), n, ', '.join(miss) or '—')
-            except Exception as e:
-                log.warning('Поиск по номеру не удался: %s', diag.redact(str(e))[:300])
-            try:
-                requests.delete(archive._api(slug, archive.FIND), headers=archive._hdr(),
-                                json={'message': 'Поиск по номеру выполнен', 'sha': sha, 'branch': 'main'}, timeout=30)
-            except requests.RequestException:
-                pass
+        try:  # «Найти на площадках» с сайта — обычно отвечает служба Telegram-бота за секунды; здесь запасной путь
+            archive.serve_site(slug, S, to_tender, conditional=False)
+        except Exception as e:
+            log.warning('Поиск по номеру: %s', diag.redact(str(e))[:300])
         if not requested(slug):
             return  # тихо выходим: журнал прошлого прогона не трогаем
     logfile = None
@@ -268,7 +260,8 @@ def main():
         print(vault_check())
         return
     if a.tg_loop:
-        tgbot.loop(base)
+        S.FAST = True  # поиск по запросу — быстро, без долгих повторов
+        tgbot.loop(base, extra=lambda: archive.serve_site(slug, S, to_tender), to_tender=to_tender)
         return
     if a.sheet_export:
         data, _ = tgbot.load_data(os.environ['RADAR_PASSWORD'])

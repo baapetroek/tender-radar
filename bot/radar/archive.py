@@ -46,72 +46,141 @@ def update(old_archive, old_tenders, new_tenders, stamp):
 
 # ---------------------------------------------------------------- поиск по номеру (requests/find.json)
 def _api(slug, path):
-    return f'https://api.github.com/repos/{slug}/contents/{path}'
+    from .notify import GH_API
+    return f'{GH_API}/repos/{slug}/contents/{path}'
 
 
 def _hdr():
     return {'Authorization': 'Bearer ' + os.environ.get('GITHUB_TOKEN', ''), 'Accept': 'application/vnd.github+json'}
 
 
-def pending(slug):
-    """Список номеров из requests/find.json или None."""
+_etag = {}
+
+
+def pending(slug, conditional=False):
+    """Список номеров из requests/find.json и sha или None.
+    conditional=True — запрос с If-None-Match: если файл не менялся, GitHub отвечает 304 и это не тратит лимит API."""
+    h = _hdr()
+    if conditional and _etag.get(FIND):
+        h['If-None-Match'] = _etag[FIND]
     try:
-        r = requests.get(_api(slug, FIND), headers=_hdr(), params={'ref': 'main'}, timeout=20)
+        r = requests.get(_api(slug, FIND), headers=h, params={'ref': 'main'}, timeout=15)
+        if r.status_code in (200, 404) and r.headers.get('ETag'):
+            _etag[FIND] = r.headers['ETag']
         if r.status_code != 200:
             return None
         j = r.json()
         req = json.loads(base64.b64decode(j['content']))
-        return [str(n).strip() for n in req.get('numbers', []) if str(n).strip()][:10], j['sha']
+        nums = [str(n).strip() for n in req.get('numbers', []) if str(n).strip()][:10]
+        return (nums, j['sha']) if nums else None
     except Exception:
         return None
 
 
-def lookup(slug, pw, numbers, sources, to_tender, eis_any_stage):
-    """Ищет номера на площадках, дописывает найденное в found.enc.json, удаляет запрос."""
-    found, s = {}, sources.session()
-    for num in numbers:
-        hits = []
-        try:
-            hits += [('ЕИС', it) for it in eis_any_stage(s, num) if it.get('n') == num]
-        except Exception as e:
-            log.warning('Поиск %s в ЕИС: %s', num, e)
-        if not hits:
-            for name, fn in sources.SOURCES.items():
-                if name == 'ЕИС':
-                    continue
-                try:
-                    hits += [(name, it) for it in fn(s, [num], [], []) if str(it.get('n') or '').strip() == num]
-                except Exception as e:
-                    log.warning('Поиск %s на %s: %s', num, name, e)
-                if hits:
-                    break
-        for name, it in hits:
-            t = to_tender(name, it, [], datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='seconds').replace('+00:00', 'Z'))
-            t['searched'] = num
-            found[t['id']] = {k: v for k, v in t.items() if v not in (None, '', [])}
-        log.info('Поиск по номеру %s: найдено %d', num, len([1 for n, _ in hits]))
-    # дописываем в found.enc.json
+def done(slug, sha):
+    try:
+        requests.delete(_api(slug, FIND), headers=_hdr(), json={'message': 'Поиск по номеру выполнен', 'sha': sha, 'branch': 'main'}, timeout=30)
+    except requests.RequestException:
+        pass
+
+
+def search_number(sources, num, budget=12):
+    """Поиск номера сразу на всех площадках параллельно (ЕИС — на любом этапе, включая завершённые).
+    Возвращает [(площадка, запись)] как только что-то найдено, но не позже чем через budget секунд."""
+    import concurrent.futures as cf
+    num = str(num).strip()
+
+    def eis():
+        return [('ЕИС', it) for it in sources.eis_any_stage(sources.session(), num) if it.get('n') == num]
+
+    def one(name, fn):
+        return [(name, it) for it in fn(sources.session(), [num], [], []) if str(it.get('n') or '').strip() == num]
+
+    ex = cf.ThreadPoolExecutor(max_workers=len(sources.SOURCES))
+    futs = {ex.submit(eis): 'ЕИС'}
+    for name, fn in sources.SOURCES.items():
+        if name != 'ЕИС':
+            futs[ex.submit(one, name, fn)] = name
+    hits, t0 = [], time.time()
+    try:
+        for f in cf.as_completed(futs, timeout=budget):
+            try:
+                r = f.result()
+            except Exception as e:
+                log.info('Поиск %s на %s: %s', num, futs[f], str(e)[:150])
+                continue
+            if r:
+                hits = r
+                break
+    except cf.TimeoutError:
+        log.info('Поиск %s: за %d с ответили не все площадки', num, budget)
+    ex.shutdown(wait=False, cancel_futures=True)
+    log.info('Поиск по номеру %s: %s за %.1f с', num, ', '.join(sorted({n for n, _ in hits})) or 'не найдено', time.time() - t0)
+    return hits
+
+
+def load_found(slug, pw):
+    """(список, sha, соль) из found.enc.json."""
     r = requests.get(_api(slug, 'found.enc.json'), headers=_hdr(), params={'ref': 'main'}, timeout=30)
-    prev, sha, salt = [], None, None
-    if r.status_code == 200:
-        j = r.json()
-        sha = j['sha']
-        E = json.loads(base64.b64decode(j['content']))
-        salt = base64.b64decode(E['salt'])
-        prev = decrypt_obj(E, pw).get('tenders', [])
-    if salt is None:
-        d = requests.get(_api(slug, 'data.enc.json'), headers=_hdr(), params={'ref': 'main'}, timeout=30).json()
-        salt = base64.b64decode(json.loads(base64.b64decode(d['content']) if d.get('content') else
-                                           requests.get(d['download_url'], timeout=60).content)['salt'])
-    keep = [t for t in prev if t['id'] not in found]
-    tenders = (list(found.values()) + keep)[:FOUND_MAX]
+    if r.status_code != 200:
+        return [], None, None
+    j = r.json()
+    E = json.loads(base64.b64decode(j['content']) if j.get('content') else requests.get(j['download_url'], timeout=60).content)
+    return decrypt_obj(E, pw).get('tenders', []), j['sha'], base64.b64decode(E['salt'])
+
+
+def save_found(slug, pw, new, misses=(), salt=None):
+    """Дописать найденные закупки в начало found.enc.json (повтор при одновременной записи)."""
+    for attempt in range(3):
+        prev, sha, fsalt = load_found(slug, pw)
+        salt2 = fsalt or salt
+        if salt2 is None:
+            d = requests.get(_api(slug, 'data.enc.json'), headers=_hdr(), params={'ref': 'main'}, timeout=30).json()
+            salt2 = base64.b64decode(json.loads(base64.b64decode(d['content']) if d.get('content') else
+                                                requests.get(d['download_url'], timeout=60).content)['salt'])
+        ids = {t['id'] for t in new}
+        tenders = (list(new) + [t for t in prev if t['id'] not in ids])[:FOUND_MAX]
+        body = {'tenders': tenders, 'notFound': list(misses), 'updated': datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='seconds')}
+        enc = json.dumps(encrypt_obj(body, pw, salt2)).encode()
+        req = {'message': f'Поиск по номеру: найдено {len(new)}', 'content': base64.b64encode(enc).decode(), 'branch': 'main'}
+        if sha:
+            req['sha'] = sha
+        r = requests.put(_api(slug, 'found.enc.json'), headers=_hdr(), json=req, timeout=60)
+        if r.status_code < 300:
+            return True
+        if r.status_code not in (409, 422):
+            raise RuntimeError(f'GitHub: HTTP {r.status_code} {r.text[:200]}')
+    return False
+
+
+def as_found(name, it, num, to_tender):
+    t = to_tender(name, it, [], datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='seconds').replace('+00:00', 'Z'))
+    t['searched'] = num
+    return {k: v for k, v in t.items() if v not in (None, '', [])}
+
+
+def lookup(slug, pw, numbers, sources, to_tender, eis_any_stage=None):
+    """Ищет номера на площадках (параллельно), дописывает найденное в found.enc.json."""
+    found = {}
+    for num in numbers:
+        for name, it in search_number(sources, num):
+            t = as_found(name, it, num, to_tender)
+            found[t['id']] = t
     misses = [n for n in numbers if not any(t.get('searched') == n for t in found.values())]
-    body = {'tenders': tenders, 'notFound': misses, 'updated': datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='seconds')}
-    enc = json.dumps(encrypt_obj(body, pw, salt)).encode()
-    req = {'message': f'Поиск по номеру: найдено {len(found)}', 'content': base64.b64encode(enc).decode(), 'branch': 'main'}
-    if sha:
-        req['sha'] = sha
-    r = requests.put(_api(slug, 'found.enc.json'), headers=_hdr(), json=req, timeout=60)
-    if r.status_code >= 300:
-        raise RuntimeError(f'GitHub: HTTP {r.status_code} {r.text[:200]}')
+    save_found(slug, pw, list(found.values()), misses)
     return len(found), misses
+
+
+def serve_site(slug, sources, to_tender, conditional=True):
+    """Запрос «Найти на площадках» с сайта: проверить requests/find.json, найти, ответить, удалить запрос."""
+    pw = os.environ.get('RADAR_PASSWORD')
+    pf = pending(slug, conditional) if pw else None
+    if not pf:
+        return
+    nums, sha = pf
+    try:
+        n, miss = lookup(slug, pw, nums, sources, to_tender)
+        log.info('Поиск по номеру с сайта %s: найдено %d, не найдено %s', ', '.join(nums), n, ', '.join(miss) or '—')
+    except Exception as e:
+        log.warning('Поиск по номеру не удался: %s', str(e)[:300])
+    done(slug, sha)

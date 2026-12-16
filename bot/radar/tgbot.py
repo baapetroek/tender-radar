@@ -24,9 +24,11 @@ DEF_LABELS = [{'id': 'new', 'name': 'Новая'}, {'id': 'watch', 'name': 'Ин
 SYNONYMS = {'снять': 'new', 'сбросить': 'new', 'сброс': 'new', 'нет': 'skip', 'неподходит': 'skip', 'отказ': 'skip',
             'заявка': 'apply', 'готовим': 'apply', 'следить': 'track', 'участие': 'part', 'участвуем': 'part', 'интересно': 'watch'}
 REMIND_LABELS = ('apply', 'part')
+CTX = {}  # общие для службы: to_tender (из radar_bot)
 HELP = ('Команды бота Тендерного радара:\n'
         '• <номер> <пометка> — поставить пометку, например: 0373100000126000001 участвуем\n'
         '  (то же: /tag <номер> <пометка>). Пометки: {labels}; «снять» — убрать пометку.\n'
+        '• Найти любую закупку (и новую, и завершённую, даже если её нет в радаре): пришлите номер или /find <номер или слова>.\n'
         '• /status — когда был прогон, сколько закупок, какие площадки не ответили.\n'
         '• Файл с номером закупки в подписи — сохраняется на Google Диск в папку закупки.\n'
         'Сайт: ' + SITE)
@@ -36,21 +38,25 @@ def chat_id():
     return os.environ.get('TELEGRAM_CHAT_ID', '')
 
 
-def loop(base, every=20):
-    """Служба tender-radar-tg: команды из группы каждые 20 секунд."""
+def loop(base, every=3, extra=None, to_tender=None):
+    """Служба tender-radar-tg: команды из группы и запросы «Найти на площадках» с сайта — каждые 3 секунды.
+    Пока ничего не менялось, GitHub отвечает 304 (лимит API не тратится)."""
     import sys, time, glob
     here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     stamp = lambda: max(os.path.getmtime(f) for f in glob.glob(os.path.join(here, '**', '*.py'), recursive=True))
     started = stamp()
-    log.info('Telegram-бот: команды из группы каждые %d с', every)
+    CTX['to_tender'] = to_tender
+    log.info('Telegram-бот: команды из группы и поиск с сайта каждые %d с', every)
     while True:
         if stamp() != started:
             log.info('Telegram-бот: код обновился — перезапуск')
             sys.exit(0)  # systemd (Restart=always) запустит снова уже с новым кодом
-        try:
-            process_inbox(base)
-        except Exception as e:
-            log.warning('Telegram: %s', str(e)[:300])
+        for fn in (lambda: process_inbox(base), extra):
+            if fn:
+                try:
+                    fn()
+                except Exception as e:
+                    log.warning('Telegram/поиск: %s', str(e)[:300])
         time.sleep(every)
 
 
@@ -234,6 +240,14 @@ def handle(msg, pw, ctx):
         data, _ = _data(pw, ctx)
         say(status_text(data, ctx.get('running')), mid)
         return
+    fm = FIND_RE.match(text)
+    if fm:
+        q = fm[1].strip()
+        if not q:
+            say('Формат: /find <номер закупки или слова>, например: /find 32616562992 или /find реклоузер Россети', mid)
+            return
+        find(q, pw, ctx, mid)
+        return
     explicit = low.startswith('/tag')
     m = CMD.match(text)
     if not m:
@@ -241,6 +255,9 @@ def handle(msg, pw, ctx):
             say('Формат: /tag <номер закупки> <пометка>, например: /tag 0373100000126000001 участвуем', mid)
         return
     number, rest = m[2], m[3].strip()
+    if not rest and not explicit:
+        find(number, pw, ctx, mid)  # просто номер — ищем закупку
+        return
     labels = _labels(pw, ctx)
     label, _tail = find_label(rest, labels)
     if not label:
@@ -248,12 +265,15 @@ def handle(msg, pw, ctx):
             say('Не понял пометку «' + rest[:40] + '». Есть: ' + ', '.join(l['name'].lower() for l in labels) + ', «снять».', mid)
         return  # обычная переписка с номером — не реагируем
     data, salt = _data(pw, ctx)
-    key = norm(number)
-    hits = [t for t in data.get('tenders', []) if norm(t.get('number')) == key or norm(t.get('id', '').split('-', 1)[-1]) == key]
-    if not hits:
-        say(f'Закупки № {number} нет в радаре (ищу по номеру среди найденных закупок). Проверьте номер на сайте.', mid)
-        return
-    ok = set_mark(pw, [t['id'] for t in hits], label['id'], salt)
+    hits = by_number(number, pw, ctx)
+    origin = ''
+    if not hits:  # нет ни в радаре, ни в архиве — ищем на площадках и добавляем в «Найденные»
+        hits = from_platforms(number, pw, ctx)
+        if not hits:
+            say(f'Закупка № {number} не найдена ни в радаре, ни на площадках. Проверьте номер.', mid)
+            return
+        origin = '\nЗакупки не было в радаре — нашёл на площадке и добавил на сайт (видна в поиске по номеру).'
+    ok = set_mark(pw, [t['id'] for t, _w in hits], label['id'], salt)
     who = (' — ' + msg['from']) if msg.get('from') else ''
     if ok:
         what = 'Пометка снята' if label['id'] == 'new' else f'Пометка «{label["name"]}»'
@@ -262,10 +282,147 @@ def handle(msg, pw, ctx):
             extra = '\nБуду присылать протоколы по этой закупке.'
         elif label['id'] in REMIND_LABELS:
             extra = '\nНапомню о сроке подачи за 2 дня и в последний день.'
-        say(f'{what}{who}:\n' + '\n'.join(short(t) for t in hits[:3]) + extra, mid)
+        say(f'{what}{who}:\n' + '\n'.join(short(t) for t, _w in hits[:3]) + origin + extra, mid)
         log.info('Telegram: %s → %s', number, label['id'])
     else:
         say('Не удалось сохранить пометку (одновременная правка с сайта). Повторите через минуту.', mid)
+
+
+# ---------------------------------------------------------------- поиск закупок (радар, архив, найденные, площадки)
+FIND_RE = re.compile(r'^\s*(?:/find(?:@\w+)?|/search(?:@\w+)?|найти|найди|поиск)\b\s*:?\s*(.*)$', re.I | re.S)
+WHERE = {'radar': 'в радаре', 'found': 'найдена по запросу', 'archive': 'завершена (архив радара)', 'new': 'найдена на площадке сейчас'}
+
+
+def _pool(pw, ctx):
+    """Все известные закупки: [(закупка, где)] — актуальные, найденные по запросу, архив завершённых."""
+    if 'pool' not in ctx:
+        from . import archive
+        data, _ = _data(pw, ctx)
+        pool, seen = [], set()
+        srcs = [('radar', lambda: data.get('tenders', []))]
+        srcs.append(('found', lambda: archive.load_found(_slug(), pw)[0]))
+        def arc():
+            raw, _ = gh_get('archive.enc.json')
+            return decrypt_obj(json.loads(raw), pw).get('tenders', []) if raw else []
+        srcs.append(('archive', arc))
+        for where, fn in srcs:
+            try:
+                for t in fn():
+                    if t.get('id') and t['id'] not in seen:
+                        seen.add(t['id'])
+                        pool.append((t, where))
+            except Exception as e:
+                log.warning('Поиск: %s не прочитан: %s', where, str(e)[:150])
+        ctx['pool'] = pool
+    return ctx['pool']
+
+
+def by_number(number, pw, ctx):
+    key = norm(number)
+    return [(t, w) for t, w in _pool(pw, ctx) if norm(t.get('number')) == key or norm(t.get('id', '').split('-', 1)[-1]) == key]
+
+
+def _stem(w):
+    w = norm(w)
+    return w[:-2] if len(w) > 6 else w
+
+
+def by_words(q, pw, ctx, limit=5):
+    words = [_stem(w) for w in q.split() if len(norm(w)) >= 3]
+    if not words:
+        return []
+    out = []
+    for t, w in _pool(pw, ctx):
+        hay = norm(' '.join(str(t.get(k) or '') for k in ('title', 'customer', 'number', 'platform', 'region')))
+        if all(x in hay for x in words):
+            out.append((t, w))
+    order = {'radar': 0, 'found': 1, 'archive': 2}
+    out.sort(key=lambda x: str(x[0].get('deadline') or ''), reverse=True)  # сначала свежие
+    out.sort(key=lambda x: order.get(x[1], 3))                              # радар, затем найденные, затем архив
+    return out[:limit]
+
+
+def from_platforms(number, pw, ctx):
+    """Найти номер на площадках (параллельно, до ~12 с) и дописать в found.enc.json."""
+    from . import archive, sources
+    to_tender = ctx.get('to_tender') or CTX.get('to_tender')
+    if not to_tender:
+        return []
+    hits = [archive.as_found(n, it, number, to_tender) for n, it in archive.search_number(sources, number)]
+    if hits:
+        _d, salt = _data(pw, ctx)
+        archive.save_found(_slug(), pw, hits, (), salt)
+        ctx.pop('pool', None)
+    return [(t, 'new') for t in hits]
+
+
+def from_platform_words(q, pw, ctx, limit=5):
+    """Слова, которых нет в радаре: поиск в ЕИС на любом этапе (первая страница)."""
+    from . import archive, sources
+    to_tender = ctx.get('to_tender') or CTX.get('to_tender')
+    if not to_tender:
+        return []
+    try:
+        items = sources._eis_page(sources.session(), q, 1, any_stage=True)[:limit]
+    except Exception as e:
+        log.info('Поиск слов в ЕИС: %s', str(e)[:150])
+        return []
+    hits = [archive.as_found('ЕИС', it, q, to_tender) for it in items]
+    if hits:
+        _d, salt = _data(pw, ctx)
+        archive.save_found(_slug(), pw, hits, (), salt)
+        ctx.pop('pool', None)
+    return [(t, 'new') for t in hits]
+
+
+def _money(v, cur='RUB'):
+    try:
+        s = f'{float(v):,.2f}'.replace(',', ' ').replace('.', ',').replace(',00', '')
+        return s + (' ₽' if (cur or 'RUB') in ('RUB', 'RUR', '₽') else ' ' + cur)
+    except (TypeError, ValueError):
+        return ''
+
+
+def card(t, where, items, labels):
+    lines = ['«' + (t.get('title') or '')[:200] + '»']
+    lines.append(' · '.join(x for x in [('№ ' + t['number']) if t.get('number') else '', t.get('platform') or '', t.get('customer') or ''] if x))
+    info = []
+    if t.get('price'):
+        info.append('НМЦ ' + _money(t['price'], t.get('currency')))
+    if t.get('deadline'):
+        info.append('подача до ' + fmt_dt(t['deadline']))
+    info.append(WHERE.get(where, ''))
+    st = (items.get(t.get('id')) or {}).get('status')
+    if st and st != 'new':
+        info.append('пометка «' + next((l['name'] for l in labels if l['id'] == st), st) + '»')
+    lines.append(' · '.join(x for x in info if x))
+    if t.get('url'):
+        lines.append(t['url'])
+    return '\n'.join(lines)
+
+
+def find(q, pw, ctx, mid=None):
+    m = CMD.match(q)
+    is_num = bool(m) and not m[3].strip()
+    if not is_num and len(q.split()) == 1 and len(re.sub(r'\D', '', q)) >= 3:  # один «код» с цифрами, например B2B-555
+        m, is_num = [None, None, q.strip().lstrip('№').strip(), ''], True
+    if is_num:
+        hits = by_number(m[2], pw, ctx) or from_platforms(m[2], pw, ctx)
+    else:
+        hits = by_words(q, pw, ctx) or from_platform_words(q, pw, ctx)
+    if not hits:
+        say((f'Закупка № {m[2]} не найдена ни в радаре, ни в архиве, ни на площадках. Проверьте номер.' if is_num else
+             f'По словам «{q[:60]}» ничего не нашёл ни в радаре, ни в архиве, ни в ЕИС.'), mid)
+        return
+    try:
+        st, _sha, _salt = load_state(pw)
+    except Exception:
+        st = {}
+    items, labels = st.get('items') or {}, st.get('labels') or DEF_LABELS
+    head = 'Найдено' + (f' ({len(hits)})' if len(hits) > 1 else '') + ':'
+    tail = ('\nПоставить пометку: «<номер> <пометка>», например: ' + (hits[0][0].get('number') or '<номер>') + ' участвуем. '
+            'Пометки: ' + ', '.join(l['name'].lower() for l in labels) + '.')
+    say(head + '\n\n' + '\n\n'.join(card(t, w, items, labels) for t, w in hits[:5]) + '\n' + tail, mid)
 
 
 def _data(pw, ctx):
@@ -292,7 +449,15 @@ def process_inbox(base):
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
+        lock.close()
         return
+    try:
+        _process_inbox(base)
+    finally:
+        lock.close()  # явно: ссылки из пойманных исключений могли бы держать файл (и блокировку) открытым
+
+
+def _process_inbox(base):
     off_file = os.path.join(base, 'tg-offset.json')
     try:
         after = json.load(open(off_file)).get('after', 0)

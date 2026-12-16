@@ -53,8 +53,13 @@ def session():
     return s
 
 
+FAST = False  # быстрый режим для поиска по запросу (бот, «Найти на площадках»): меньше повторов и короче ожидание
+
+
 def get(s, url, tries=4, **kw):
     kw.setdefault('timeout', 40)
+    if FAST:
+        tries, kw['timeout'] = min(tries, 2), min(kw['timeout'], 9)
     for i in range(tries):
         try:
             r = s.get(url, **kw)
@@ -74,7 +79,7 @@ def get(s, url, tries=4, **kw):
         except Exception:
             if i == tries - 1:
                 raise
-            time.sleep(4 * (i + 1))
+            time.sleep(1 if FAST else 4 * (i + 1))
 
 
 def post(s, url, tries=3, **kw):

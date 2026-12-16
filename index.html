@@ -670,7 +670,7 @@ function renderList(){
  const qv=$("q").value.trim(),isNum=/^[\dA-Za-zА-Яа-я\-\/.]*\d{6,}[\dA-Za-zА-Яа-я\-\/.]*$/.test(qv);
  if(qv.length>=3)loadExtra();
  $("list").innerHTML=(a.length?a.slice(0,shown).map(row).join(""):`<div class="empty">Ничего не подходит под фильтры.${extraBusy?" Ищу в архиве завершённых…":""}</div>`)+
-  (isNum&&!a.some(t=>norm(t.number)===norm(qv))?`<div class="empty findbox">${findWait[norm(qv)]?`Робот ищет № ${esc(qv)} на площадках (ЕИС, затем остальные) — результат появится здесь через 2–5 минут.`:findMiss.has(norm(qv))?`№ ${esc(qv)} не найден ни на одной площадке. Проверьте номер.`:`Закупки № ${esc(qv)} нет в радаре и в архиве завершённых. <button type="button" class="btn sm" id="findBtn">Найти на площадках</button>`}</div>`:"");
+  (isNum&&!a.some(t=>norm(t.number)===norm(qv))?`<div class="empty findbox">${findWait[norm(qv)]?`Робот ищет № ${esc(qv)} сразу на всех площадках (и среди завершённых) — обычно 5–20 секунд.`:findMiss.has(norm(qv))?`№ ${esc(qv)} не найден ни на одной площадке. Проверьте номер.`:`Закупки № ${esc(qv)} нет в радаре и в архиве завершённых. <button type="button" class="btn sm" id="findBtn">Найти на площадках</button>`}</div>`:"");
  const fb=$("findBtn");if(fb)fb.onclick=()=>findOnPlatforms(qv);
  $("more").hidden=a.length<=shown;
 }
@@ -916,10 +916,12 @@ function findT(id){return tenders.find(x=>x.id===id)||(archT||[]).find(x=>x.id==
 function extraT(){const ids=new Set(tenders.map(t=>t.id)),m=new Map();
  for(const t of [...foundT,...(archT||[])])if(!ids.has(t.id)&&!m.has(t.id)){const l=local[t.id];m.set(t.id,l?Object.assign(t,{status:l.status||t.status,note:l.note||t.note}):t)}
  return[...m.values()]}
-async function getEnc(name){const r=await fetch(name+"?t="+Date.now(),{cache:"no-store"});if(!r.ok)return null;return decObj(await r.json())}
-async function loadExtra(force){if(extraBusy||(!force&&archT&&Date.now()-extraAt<300000)||!aesKey)return;extraBusy=true;
- try{const [a,f]=await Promise.all([getEnc("archive.enc.json").catch(()=>null),getEnc("found.enc.json").catch(()=>null)]);
-  archT=((a&&a.tenders)||[]).map(t=>({...t,arch:1,status:t.status||"new"}));
+async function getEnc(name,api){let r;
+ if(api&&ghTok){r=await ghApi(name+"?ref=main",{headers:{Accept:"application/vnd.github.raw+json"},cache:"no-store"});if(r.status===404)return null} // сразу после записи роботом, без ожидания публикации сайта
+ if(!r||!r.ok)r=await fetch(name+"?t="+Date.now(),{cache:"no-store"});if(!r.ok)return null;return decObj(await r.json())}
+async function loadExtra(force,onlyFound){if(extraBusy||(!force&&archT&&Date.now()-extraAt<300000)||!aesKey)return;extraBusy=true;
+ try{const skipA=onlyFound&&archT;const [a,f]=await Promise.all([skipA?null:getEnc("archive.enc.json").catch(()=>null),getEnc("found.enc.json",Object.keys(findWait).length>0).catch(()=>null)]);
+  if(!skipA)archT=((a&&a.tenders)||[]).map(t=>({...t,arch:1,status:t.status||"new"}));
   foundT=((f&&f.tenders)||[]).map(t=>({...t,arch:1,status:t.status||"new"}));
   if(f){if(f.updated&&f.updated!==foundUpd){for(const n of f.notFound||[])if(findWait[norm(n)]){findMiss.add(norm(n));delete findWait[norm(n)]}
    for(const t of foundT)delete findWait[norm(t.number)];foundUpd=f.updated}}
@@ -934,7 +936,7 @@ async function findOnPlatforms(num){
   if(!r.ok)throw new Error(r.status);toast("Запрос отправлен роботу — ищу на площадках")}
  catch(e){delete findWait[k];renderList();toast("Не удалось отправить запрос роботу ("+(e.message||"нет связи")+")");return}
  clearInterval(findTimer);const t0=Date.now();
- findTimer=setInterval(()=>{if(!Object.keys(findWait).length||Date.now()-t0>600000){clearInterval(findTimer);for(const x in findWait)delete findWait[x];renderList();return}loadExtra(true)},20000)}
+ findTimer=setInterval(()=>{if(!Object.keys(findWait).length||Date.now()-t0>120000){clearInterval(findTimer);const late=Object.keys(findWait).length;for(const x in findWait)delete findWait[x];renderList();if(late)toast("Робот не ответил за 2 минуты — возможно, сервер перезапускается. Попробуйте ещё раз.");return}loadExtra(true,true)},3000)}
 
 /* логины площадок: шифрованное хранилище vault.enc.json (мастер-пароль, AES-256-GCM, PBKDF2 250 000) */
 let vKey=null,vSalt=null,vRows=[],vExists=null,vSha=null,vDirty=false,vPw="",vAccess=null;

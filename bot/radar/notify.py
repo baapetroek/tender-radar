@@ -31,9 +31,12 @@ def tg_ready():
     return bool(_repo() or os.environ.get('TELEGRAM_BOT_TOKEN'))
 
 
-def _gh(method, path, raw=False, **kw):
+_QETAG = [None]
+
+
+def _gh(method, path, raw=False, headers_extra=None, **kw):
     h = {'Authorization': 'Bearer ' + os.environ.get('GITHUB_TOKEN', ''), 'X-GitHub-Api-Version': '2022-11-28',
-         'Accept': 'application/vnd.github.raw+json' if raw else 'application/vnd.github+json'}
+         'Accept': 'application/vnd.github.raw+json' if raw else 'application/vnd.github+json', **(headers_extra or {})}
     return requests.request(method, f'{GH_API}/repos/{_repo()}/contents/{path}', headers=h, timeout=kw.pop('timeout', 60), **kw)
 
 
@@ -87,10 +90,15 @@ def tg_document(chat, name, data, caption=''):
 def tg_updates(after=0):
     """Сообщения боту после update_id=after в кратком виде: {id, chat{id,type,title}, from, date, text, file?}."""
     if _repo():
-        r = _gh('GET', 'in/queue.json', raw=True)
+        # условный запрос: пока очередь не менялась, GitHub отвечает 304 и не списывает лимит — можно спрашивать каждые 3 с
+        h = {'If-None-Match': _QETAG[0]} if _QETAG[0] else {}
+        r = _gh('GET', 'in/queue.json', raw=True, headers_extra=h, timeout=20)
+        if r.status_code == 304:
+            return []
         if r.status_code == 404:
             return []
         r.raise_for_status()
+        _QETAG[0] = r.headers.get('ETag')
         return [x for x in r.json() if x.get('id', 0) > after]
     tok = os.environ.get('TELEGRAM_BOT_TOKEN', '')
     j = requests.get(f'https://api.telegram.org/bot{tok}/getUpdates', params={'offset': after + 1 if after else 0, 'timeout': 5}, timeout=20).json()

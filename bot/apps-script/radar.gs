@@ -17,7 +17,7 @@
  * Этот файл НЕ вставляется в редактор: его загружает Code.gs (загрузчик) с GitHub, поэтому
  * обновления приходят сами в течение ~15 минут. Функции здесь — обычные; загрузчик вызывает setup/poll/sheetSync.
  */
-var VERSION = '5';
+var VERSION = '6';
 var P = PropertiesService.getScriptProperties();
 var KEEP = 300;            // сколько последних сообщений хранить в in/queue.json
 var HEARTBEAT_MIN = 60;    // как часто обновлять status.json без событий
@@ -25,6 +25,11 @@ var FILES_FOLDER = '1sftW9XUMe8TAqlAN3NzbxFEZcVecspEY'; // Tender-Radar/05_Фа�
 var SHEET_ID = '1ly1Ei-Bsdh6wEBAj61RkVxeYwPJkYfL6kADDNXIOqOc'; // «Контур.Закупки — 14 шаблонов за год»
 var SHEET_GID = 1721606601;     // вкладка-образец: её строка заголовков копируется
 var SHEET_TAB = 'Claude_Шаблоны';
+// Быстрый режим: после команды боту (номер, /find, пометка, /status) запуск не завершается, а 3 минуты держит
+// «длинный опрос» Telegram и сразу пересылает ответы сервера — ответ приходит за ~5–15 секунд, а не через минуту.
+// Google ограничивает работу скриптов по расписанию (90 минут в сутки для обычного аккаунта), поэтому быстрый
+// режим — не больше HOT_CAP_MIN минут в сутки; дальше бот отвечает в обычном режиме (раз в минуту).
+var HOT_SEC = 180, HOT_CAP_MIN = 30, RUN_MAX_MS = 270000;
 var ALLOWED = ['sendMessage', 'editMessageText', 'deleteMessage', 'setMyCommands', 'sendChatAction', 'answerCallbackQuery', 'pinChatMessage'];
 
 function token_() {
@@ -142,12 +147,12 @@ function short_(u) {
 }
 
 /** Новые сообщения из Telegram → in/queue.json. */
-function inbound_() {
+function inbound_(wait) {
   var offset = Number(P.getProperty('OFFSET') || 0);
-  var r = tg_('getUpdates', {offset: offset, timeout: 0,
+  var r = tg_('getUpdates', {offset: offset, timeout: wait || 0,
     allowed_updates: ['message', 'edited_message', 'channel_post', 'my_chat_member', 'callback_query']});
   if (!r.ok) throw new Error('Telegram getUpdates: ' + r.description);
-  if (!r.result.length) return;
+  if (!r.result.length) return [];
   var q = [], cur = gh_('get', 'in/queue.json', null, true);
   if (cur.getResponseCode() === 200) { try { q = JSON.parse(cur.getContentText()); } catch (e) { q = []; } }
   var fresh = r.result.map(short_);
@@ -165,6 +170,27 @@ function inbound_() {
     if (!m) return; // без номера в подписи файл не сохраняем
     try { saveFile_(x, m[0]); } catch (e) { status_(false, 'файл ' + x.file.name + ': ' + (e.message || e)); }
   });
+  return fresh;
+}
+
+/** Сообщение, на которое ответит сервер (а не сам скрипт): номер закупки, /find, /tag, /status, «найти …». */
+function isCmd_(x) {
+  var s = (x && !x.file && x.text) || '';
+  if (!s || /^\/(start|help)(@\w+)?\b/i.test(s)) return false;
+  return /^\s*\//.test(s) || /^\s*(найти|найди|поиск|статус|состояние)/i.test(s) || /\d{4,}/.test(s);
+}
+
+function today_() { return Utilities.formatDate(new Date(), 'Europe/Moscow', 'yyyy-MM-dd'); }
+function hotUsed_() { var u = (P.getProperty('HOT_USED') || '').split('|'); return u[0] === today_() ? Number(u[1] || 0) : 0; }
+function hotSpend_(ms) { P.setProperty('HOT_USED', today_() + '|' + (hotUsed_() + ms)); }
+function hotOn_() {
+  var sec = Number(P.getProperty('HOT_SEC') || HOT_SEC);
+  P.setProperty('HOT_UNTIL', String(Date.now() + sec * 1000));
+  P.setProperty('LAST_CMD', String(Date.now()));
+}
+function hotLeft_() {
+  var cap = Number(P.getProperty('HOT_CAP_MIN') || HOT_CAP_MIN) * 60000;
+  return Math.min(Number(P.getProperty('HOT_UNTIL') || 0) - Date.now(), cap - hotUsed_());
 }
 
 /** Файл из группы → Google Диск, папка FILES_FOLDER/<номер закупки>; ответ в группу со ссылкой. */
@@ -221,13 +247,23 @@ function outbound_() {
     });
 }
 
-/** Раз в минуту (триггер). */
+/** Раз в минуту (триггер). После команды — быстрый режим (см. HOT_SEC). */
 function poll() {
   var lock = LockService.getScriptLock();
-  if (!lock.tryLock(30000)) return;
+  if (!lock.tryLock(1000)) return; // идёт быстрый режим в предыдущем запуске — он всё и сделает
+  var t0 = Date.now();
   try {
-    try { inbound_(); } catch (e) { status_(false, e.message || e); }
+    try { if ((inbound_(0) || []).some(isCmd_)) hotOn_(); } catch (e) { status_(false, e.message || e); }
     try { outbound_(); } catch (e) { status_(false, e.message || e); }
+    while (hotLeft_() > 0 && Date.now() - t0 < RUN_MAX_MS) {
+      var t1 = Date.now();
+      var waiting = Date.now() - Number(P.getProperty('LAST_CMD') || 0) < 40000; // ждём ответ сервера — проверяем чаще
+      try { if ((inbound_(waiting ? 1 : 5) || []).some(isCmd_)) hotOn_(); }
+      catch (e) { status_(false, e.message || e); Utilities.sleep(2000); }
+      try { outbound_(); } catch (e) { status_(false, e.message || e); }
+      if (waiting) Utilities.sleep(1000);
+      hotSpend_(Date.now() - t1);
+    }
     status_(false);
   } finally { lock.releaseLock(); }
 }
