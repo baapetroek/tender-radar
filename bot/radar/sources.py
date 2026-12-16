@@ -233,7 +233,7 @@ def tektorg(s, kw, cu, inn):
                 res.append(dict(n=x.get('registryNumber'), t=x.get('title'), c=re.sub(r'^.*?«(.*)»$', r'\1', x.get('organizerName') or ''),
                                 inn=x.get('inn') or '', pr=num(x.get('sumPrice')), cur='RUB', d=(x.get('dates') or {}).get('dateEndRegistration') or '',
                                 u=f'https://www.tektorg.ru/{sec}/procedures/{x.get("id")}', law='44-ФЗ' if '44' in sec else '223-ФЗ / коммерческие',
-                                m='ТЭК-Торг · ' + (x.get('typeName') or ''),
+                                m='ТЭК-Торг · ' + (x.get('typeName') or ''), okpd=x.get('okpd2') or '',
                                 pub=first_date(x, 'datePublished', 'publishedAt', 'dates.datePublished', 'dates.datePublication', 'dates.dateCreate',
                                                'dates.dateStartRegistration', 'dates.dateStart', 'dateStart')))
             if page >= (j.get('totalPages') or 1):

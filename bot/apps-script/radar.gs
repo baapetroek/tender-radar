@@ -17,7 +17,7 @@
  * Этот файл НЕ вставляется в редактор: его загружает Code.gs (загрузчик) с GitHub, поэтому
  * обновления приходят сами в течение ~15 минут. Функции здесь — обычные; загрузчик вызывает setup/poll/sheetSync.
  */
-var VERSION = '8';
+var VERSION = '9';
 var P = PropertiesService.getScriptProperties();
 var KEEP = 300;            // сколько последних сообщений хранить в in/queue.json
 var HEARTBEAT_MIN = 60;    // как часто обновлять status.json без событий
@@ -199,7 +199,7 @@ function vouch_(x) {
 function isCmd_(x) {
   var s = (x && !x.file && x.text) || '';
   if (!s || /^\/(start|help)(@\w+)?\b/i.test(s)) return false;
-  return /^\s*\//.test(s) || /^\s*(найти|найди|поиск|статус|состояние)/i.test(s) || /\d{4,}/.test(s);
+  return /^tag:/.test(s) || /^\s*\//.test(s) || /^\s*(найти|найди|поиск|статус|состояние)/i.test(s) || /\d{4,}/.test(s);
 }
 
 function today_() { return Utilities.formatDate(new Date(), 'Europe/Moscow', 'yyyy-MM-dd'); }

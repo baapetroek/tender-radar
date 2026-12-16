@@ -63,6 +63,25 @@ NOT_EE = [norm(x) for x in ('охран', 'обув', 'одежд', 'сиз', '�
 GROUPS_TRAFO_FREE = ()  # группы, на которые низкое напряжение не влияет (все текущие группы остаются)
 
 
+OKPD_RE = re.compile(r'(?<![\d.])(\d{2}\.\d{1,2}(?:\.\d{1,2}){0,2})(?![\d])')
+OKPD_CTX = re.compile(r'окпд\s*2?|okpd\s*2?', re.I)
+
+
+def okpd_codes(it_okpd=None, text=None):
+    """Коды ОКПД2: из поля площадки (любой формат) или из текста рядом со словом «ОКПД2»."""
+    out = set()
+    if it_okpd:
+        out |= set(OKPD_RE.findall(it_okpd if isinstance(it_okpd, str) else json.dumps(it_okpd, ensure_ascii=False)))
+    if text:
+        for m in OKPD_CTX.finditer(text):
+            out |= set(OKPD_RE.findall(text[m.end():m.end() + 160]))
+    return out
+
+
+def okpd_hits(codes, prefixes):
+    return sorted(c for c in codes if any(c.startswith(p) for p in prefixes))
+
+
 def title_hits(text):
     """Группы оборудования, найденные в тексте (без учёта исключений)."""
     t = norm(text)
@@ -141,6 +160,8 @@ class Klod:
         self.deep_on = d.get('enabled', True)
         self.max = int(os.environ.get('RADAR_DEEP_MAX') or max_per_run or d.get('maxPerRun') or 40)
         self.pmin = tpl.get('priceMin') or 0
+        self.okpd = tpl.get('okpd') or []
+        self.prio_inn, self.prio_names = set(), []
         self.s = session
         self.path = os.path.join(base, 'deep-cache.json')
         try:
@@ -148,6 +169,17 @@ class Klod:
         except (OSError, ValueError):
             self.cache = {}
         self.stats = dict(title=0, deep_checked=0, deep_hit=0, cached=0, skipped_budget=0, errors=0)
+
+    def set_priority(self, matcher):
+        """Заказчики из других шаблонов — приоритетные: для них глубокая проверка идёт и при очень общем названии."""
+        for r in matcher.rules:
+            self.prio_inn |= set(r['inn'])
+            self.prio_names += list(r['cn'])
+        self.prio_names = sorted(set(self.prio_names))
+
+    def is_priority(self, it):
+        c = (it.get('c') or '').upper()
+        return bool((it.get('inn') and it['inn'] in self.prio_inn) or any(n in c for n in self.prio_names if len(n) >= 6))
 
     def save(self):
         cut = time.time() - 90 * 86400  # храним 90 дней
@@ -165,32 +197,38 @@ class Klod:
         cust = norm(it.get('c') or '')
         if weak_transformer(title):
             return True
-        return bool(GENERIC.search(t)) and (bool(ENERGY_CUST.search(cust)) or bool(re.search(norm(r'электро|подстанц|энерг|кру|ксо|ктп'), t)))
+        return bool(GENERIC.search(t)) and (bool(ENERGY_CUST.search(cust)) or self.is_priority(it) or
+                                            bool(re.search(norm(r'электро|подстанц|энерг|кру|ксо|ктп'), t)))
 
     def match(self, key, it):
-        """-> (подходит?, пояснение)"""
+        """-> (подходит?, пояснение, баллы). Баллы: название 4–6, документация 3, ОКПД2 2 (+1 приоритетный заказчик)."""
         title = it.get('t') or ''
         if SALE.search(title) or excluded(title, self.extra_ex):
-            return False, ''
+            return False, '', 0
         if self.pmin and it.get('pr') is not None and it['pr'] < self.pmin:
-            return False, ''
+            return False, '', 0
+        bonus = 1 if (self.prio_inn or self.prio_names) and self.is_priority(it) else 0
         hits = title_hits(title)
         if hits:
             if hits == ['модернизация ПС'] and any(w in norm(title) for w in CIVIL):
                 pass  # строительная часть: сначала проверим содержимое
             else:
                 self.stats['title'] += 1
-                return True, 'в названии: ' + ', '.join(hits)
+                return True, 'в названии: ' + ', '.join(hits), min(6, 3 + len(hits)) + bonus
+        okp = okpd_hits(okpd_codes(it.get('okpd')), self.okpd)
+        if okp and not any(w in norm(title) for w in NOT_EE):
+            self.stats['okpd'] = self.stats.get('okpd', 0) + 1
+            return True, 'ОКПД2 ' + ', '.join(okp[:3]), 2 + bonus
         if not self.deep_on or not it.get('u') or not self.is_candidate(it):
-            return False, ''
+            return False, '', 0
         c = self.cache.get(key)
         ttl = 86400 if c and c.get('err') else 14 * 86400
         if c and time.time() - c.get('at', 0) < ttl:
             self.stats['cached'] += 1
-            return (True, 'в документации: ' + ', '.join(c['hit'])) if c.get('hit') else (False, '')
+            return (True, 'в документации: ' + ', '.join(c['hit']), 3 + bonus) if c.get('hit') else (False, '', 0)
         if self.stats['deep_checked'] >= self.max:
             self.stats['skipped_budget'] += 1
-            return False, ''
+            return False, '', 0
         self.stats['deep_checked'] += 1
         try:
             hit = self.deep(it['u'])
@@ -199,11 +237,11 @@ class Klod:
             self.stats['errors'] += 1
             self.cache[key] = {'at': time.time(), 'hit': [], 'err': type(e).__name__}
             log.info('Глубокая проверка %s: %s', key, type(e).__name__)
-            return False, ''
+            return False, '', 0
         if hit:
             self.stats['deep_hit'] += 1
-            return True, 'в документации: ' + ', '.join(hit)
-        return False, ''
+            return True, 'в документации: ' + ', '.join(hit), 3 + bonus
+        return False, '', 0
 
     def deep(self, url):
         from bs4 import BeautifulSoup
@@ -220,6 +258,7 @@ class Klod:
             s.decompose()
         text = soup.get_text(' ', strip=True)[:300000]
         hit = set(title_hits(text))
+        hit |= {'ОКПД2 ' + c for c in okpd_hits(okpd_codes(text=text), self.okpd)[:3]}
         if not hit:
             for _, label, h in sorted(links)[:3]:
                 if not h.startswith('https://'):
@@ -232,7 +271,8 @@ class Klod:
                 if len(data) > 6_000_000:
                     continue
                 name = label if label.lower().endswith(DOC_EXT) else h.split('?')[0]
-                hit |= set(title_hits(extract(name, data)[:400000]))
+                doc = extract(name, data)[:400000]
+                hit |= set(title_hits(doc)) | {'ОКПД2 ' + c for c in okpd_hits(okpd_codes(text=doc), self.okpd)[:3]}
                 if hit:
                     break
         hit.discard('модернизация ПС') if len(hit) > 1 else None

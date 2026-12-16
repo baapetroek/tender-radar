@@ -44,3 +44,17 @@ assert k.match('a:8', it('Поставка канцтоваров', 'u1'))[0] is
 k.save(); assert os.path.exists(os.path.join(d, 'deep-cache.json'))
 assert klod.weak_transformer('Поставка трансформаторов тока') and not klod.weak_transformer('Трансформаторы тока 0,66 кВ')
 print('FAILED' if bad else 'OK', bad)
+
+# ОКПД2, приоритетные заказчики, баллы
+tpl2 = {'okpd': ['27.11.4', '27.12'], 'deep': {'enabled': True, 'maxPerRun': 5}}
+k2 = klod.Klod(tpl2, tempfile.mkdtemp(), S({'p1': '<html>Код ОКПД2: 27.12.40.000, 26.20.1</html>', 'p2': '<html>Мебель</html>'}))
+ok, why, sc = k2.match('b:1', {'t': 'Услуга', 'c': 'x', 'okpd': [{'code': '27.12.40.110'}]})
+assert ok and 'ОКПД2' in why and sc == 2, (ok, why, sc)
+ok, why, sc = k2.match('b:2', {'t': 'Вакуумные выключатели ВВ/TEL', 'c': 'x'})
+assert ok and sc >= 4
+ok, why, sc = k2.match('b:3', {'t': 'Поставка оборудования', 'c': 'ПАО Газпром', 'u': 'p1'})
+assert ok and 'ОКПД2 27.12.40' in why and sc == 3, (ok, why, sc)
+k2.prio_names = ['ТЕСТОВЫЙ ЗАКАЗЧИК']
+ok, why, sc = k2.match('b:4', {'t': 'Поставка продукции', 'c': 'ООО Тестовый заказчик', 'u': 'p1'})
+assert ok and sc == 4, (ok, why, sc)  # приоритетный заказчик: общее название проверяется, +1 балл
+print('OKPD/priority OK')

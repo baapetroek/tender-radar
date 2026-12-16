@@ -59,7 +59,7 @@ def loop(base, every=3, extra=None, to_tender=None):
         time.sleep(every)
 
 
-def say(text, reply_to=None):
+def say(text, reply_to=None, buttons=None):
     """Простое сообщение в рабочую группу. Ошибки только пишутся в журнал."""
     if not (notify.tg_ready() and chat_id()):
         return False
@@ -67,6 +67,8 @@ def say(text, reply_to=None):
     if reply_to:
         p['reply_to_message_id'] = reply_to
         p['allow_sending_without_reply'] = True
+    if buttons:
+        p['reply_markup'] = {'inline_keyboard': buttons}
     try:
         notify.tg_call('sendMessage', p)
         return True
@@ -230,6 +232,19 @@ def handle(msg, pw, ctx):
     """Одно сообщение из группы. ctx — ленивая загрузка данных: {'data':…, 'salt':…, 'labels':…}."""
     text = (msg.get('text') or '').strip()
     mid = msg.get('mid')
+    cb = msg.get('callback')
+    if cb:  # нажата кнопка под найденной закупкой: tag:<id пометки>:<номер>
+        m = re.match(r'^tag:([A-Za-z0-9_]+):(.+)$', text)
+        labels = _labels(pw, ctx)
+        label = next((l for l in labels if m and l['id'] == m[1]), None)
+        try:
+            notify.tg_call('answerCallbackQuery', {'callback_query_id': cb, 'text': ('Ставлю: ' + ('снять пометку' if label['id'] == 'new' else label['name'])) if label else 'Кнопка устарела'})
+        except Exception as e:
+            log.info('Telegram: ответ на кнопку не отправлен: %s', str(e)[:120])
+        if not label:
+            return
+        msg = {**msg, 'callback': None, 'text': '/tag ' + m[2] + ' ' + ('снять' if label['id'] == 'new' else label['name'])}
+        text = msg['text']
     if not text or msg.get('file'):
         return  # файлы обрабатывает скрипт Google (сохраняет на Диск)
     low = text.lower()
@@ -383,21 +398,27 @@ def _money(v, cur='RUB'):
 
 
 def card(t, where, items, labels):
-    lines = ['«' + (t.get('title') or '')[:200] + '»']
-    lines.append(' · '.join(x for x in [('№ ' + t['number']) if t.get('number') else '', t.get('platform') or '', t.get('customer') or ''] if x))
-    info = []
-    if t.get('price'):
-        info.append('НМЦ ' + _money(t['price'], t.get('currency')))
-    if t.get('deadline'):
-        info.append('подача до ' + fmt_dt(t['deadline']))
-    info.append(WHERE.get(where, ''))
+    """Карточка закупки в столбик: каждое поле на своей строке."""
     st = (items.get(t.get('id')) or {}).get('status')
+    mark = next((l['name'] for l in labels if l['id'] == st), st) if st and st != 'new' else ''
+    rows = [('№', t.get('number')), ('Наименование', (t.get('title') or '')[:250]), ('Заказчик', t.get('customer')),
+            ('НМЦ', _money(t['price'], t.get('currency')) if t.get('price') else ''),
+            ('Подача до', fmt_dt(t['deadline']) if t.get('deadline') else ''),
+            ('Найдена на', ', '.join(x for x in (t.get('platform'), WHERE.get(where, '')) if x)),
+            ('Пометка сейчас', mark), ('Ссылка', t.get('url'))]
+    return '\n'.join((f'{k} {v}' if k == '№' else f'{k}: {v}') for k, v in rows if v)
+
+
+def card_buttons(t, items, labels):
+    """Кнопки пометок: нажатие сразу ставит пометку (данные кнопки: tag:<id пометки>:<номер>)."""
+    num = str(t.get('number') or '')
+    if not num or len(('tag:xxxxxxxxxx:' + num).encode()) > 64:
+        return None
+    st = (items.get(t.get('id')) or {}).get('status')
+    btn = [{'text': l['name'], 'callback_data': f"tag:{l['id']}:{num}"} for l in labels if l['id'] != 'new']
     if st and st != 'new':
-        info.append('пометка «' + next((l['name'] for l in labels if l['id'] == st), st) + '»')
-    lines.append(' · '.join(x for x in info if x))
-    if t.get('url'):
-        lines.append(t['url'])
-    return '\n'.join(lines)
+        btn.append({'text': 'Снять пометку', 'callback_data': f'tag:new:{num}'})
+    return [btn[i:i + 2] for i in range(0, len(btn), 2)] or None
 
 
 def find(q, pw, ctx, mid=None):
@@ -418,10 +439,11 @@ def find(q, pw, ctx, mid=None):
     except Exception:
         st = {}
     items, labels = st.get('items') or {}, st.get('labels') or DEF_LABELS
-    head = 'Найдено' + (f' ({len(hits)})' if len(hits) > 1 else '') + ':'
-    tail = ('\nПоставить пометку: «<номер> <пометка>», например: ' + (hits[0][0].get('number') or '<номер>') + ' участвуем. '
-            'Пометки: ' + ', '.join(l['name'].lower() for l in labels) + '.')
-    say(head + '\n\n' + '\n\n'.join(card(t, w, items, labels) for t, w in hits[:5]) + '\n' + tail, mid)
+    shown = hits[:5]
+    if len(shown) > 1:
+        say(f'Найдено закупок: {len(hits)}' + (f' (показываю {len(shown)})' if len(hits) > len(shown) else '') + '. Под каждой — кнопки пометок.', mid)
+    for t, w in shown:  # по сообщению на закупку: у каждой свои кнопки
+        say(card(t, w, items, labels), mid if len(shown) == 1 else None, card_buttons(t, items, labels))
 
 
 def _data(pw, ctx):

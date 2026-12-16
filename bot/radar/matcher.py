@@ -1,5 +1,6 @@
 """Сопоставление закупок с шаблонами (ключевые слова, заказчики, исключения, цена, регион)."""
 import re
+from .textmatch import phrase_in, tokens, stem as _tstem, tok_match
 
 LEGAL = r'\b(ПАО|АО|ООО|ОАО|ЗАО|ФАУ|МП|ГУП|СПБ|ГБУ|УК)\b'
 SZ = ['санкт-петербург', 'ленинград', 'карел', 'коми', 'архангельск', 'ненец', 'вологод', 'калининград', 'мурман', 'новгород', 'псков']
@@ -56,6 +57,15 @@ def _stem(w):
 
 
 def _hasw(h, w, pre, exact):
+    if _hasw0(h, w, pre, exact):
+        return True
+    if exact or pre or ' ' in w or len(w) < 8 or not re.match('^[а-я]+$', w):
+        return False
+    s = _tstem(w)  # слово из 8+ букв: допускаем окончание и одну опечатку
+    return any(tok_match(s, t) for t in tokens(h))
+
+
+def _hasw0(h, w, pre, exact):
     if not exact and not pre and len(w) > 4:
         return w in h
     return re.search('(^|' + B + ')' + re.escape(w) + ('' if pre else '($|' + B + ')'), h) is not None
@@ -83,25 +93,33 @@ class Matcher:
             ))
 
     def match(self, it):
+        return list(self.match_scored(it))
+
+    def match_scored(self, it):
+        """{id шаблона: баллы}. 3 и больше — «Точно» (слово шаблона в названии), 1 — «Возможно» (только заказчик)."""
         title = (it.get('t') or '').lower()
         if SALE.search(title):
-            return []
+            return {}
         cust = (it.get('c') or '').upper().replace('"', '').replace('«', '').replace('»', '')
-        out = []
+        out = {}
         for r in self.rules:
+            sc = 0
             if r['inn'] or r['cn']:
                 ok = (it.get('inn') and it['inn'] in r['inn']) or any(
                     (re.search('(^|[^А-ЯЁA-Z0-9])' + re.escape(n) + '($|[^А-ЯЁA-Z0-9])', cust) if len(n) <= 5 else n in cust)
                     for n in r['cn'])
                 if not ok:
                     continue
+                sc = 1
             if r['kw']:
                 kws = r['kw']
                 if r['strong']:
                     kws = [(w, p) for w, p in kws if w not in GENERIC] or kws
-                if not any(_hasw(title, w, p, r['exact']) for w, p in kws):
+                hit = [w for w, p in kws if _hasw(title, w, p, r['exact'])]
+                if not hit:
                     continue
-            if any(_stem(w) in title for w in r['ex']):
+                sc += 3 + (1 if len(hit) > 1 else 0)
+            if any(phrase_in(w, title) for w in r['ex']):
                 continue
             if r['min'] and it.get('pr') is not None and it['pr'] < r['min']:
                 continue
@@ -114,7 +132,7 @@ class Matcher:
                 continue
             if any(w in title for w in EXTRA_DROP.get(r['id'], [])):
                 continue
-            out.append(r['id'])
+            out[r['id']] = max(sc, 1)
         return out
 
 

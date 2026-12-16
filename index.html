@@ -379,7 +379,8 @@ button.stat[data-q=all][aria-pressed=true]{box-shadow:none;border-color:var(--li
     <select id="fPlat" aria-label="Площадка"><option value="">Все площадки</option></select>
     <select id="fReg" aria-label="Регион"><option value="">Все регионы</option></select>
     <select id="fLaw" aria-label="Тип торгов"><option value="">Любой тип</option><option>44-ФЗ</option><option>223-ФЗ</option><option>Коммерческие</option><option>Другие</option></select>
-    <select id="sort" aria-label="Сортировка"><option value="dl">Срок подачи: сначала ближайшие</option><option value="dlDesc">Срок подачи: сначала дальние</option><option value="priceDesc">Цена: по убыванию</option><option value="priceAsc">Цена: по возрастанию</option><option value="found">Дата объявления: сначала новые</option><option value="upd">Недавно отмеченные</option></select>
+    <select id="fTier" aria-label="Точность совпадения"><option value="">Любая точность</option><option value="exact">Только «Точно»</option><option value="maybe">Только «Возможно»</option></select>
+    <select id="sort" aria-label="Сортировка"><option value="dl">Срок подачи: сначала ближайшие</option><option value="dlDesc">Срок подачи: сначала дальние</option><option value="priceDesc">Цена: по убыванию</option><option value="priceAsc">Цена: по возрастанию</option><option value="found">Дата объявления: сначала новые</option><option value="upd">Недавно отмеченные</option><option value="rel">По релевантности</option></select>
    </div>
    <div class="per">
     <span class="perl">Дата объявления</span>
@@ -421,6 +422,7 @@ button.stat[data-q=all][aria-pressed=true]{box-shadow:none;border-color:var(--li
    <label class="w">Название<input type="text" id="fName" required placeholder="Например: Клининг Москва"></label>
    <label class="w">Ключевые слова — по одному на строку (ищем любое из них)<textarea id="fKw" placeholder="клининг&#10;уборка помещений&#10;81.21.10"></textarea></label>
    <label class="w">Исключать слова — по одному на строку<textarea id="fEx" placeholder="расходные материалы&#10;химия"></textarea></label>
+   <div class="w"><button type="button" class="btn" id="exSugBtn">Подсказать исключения по пометкам «Не подходит»</button><div class="chips" id="exSug"></div></div>
    <div class="w"><label>Тип торгов</label><div class="ck" id="ckLaw"></div></div>
    <div class="w"><label>Этап</label><div class="ck" id="ckStage"></div></div>
    <label class="w">Регионы поставки — через запятую, пусто = все<input type="text" id="fReg" placeholder="Москва, Московская область"></label>
@@ -520,7 +522,14 @@ function fmtDl(iso){const t=new Date(iso);if(isNaN(t))return"";return t.toLocale
 function lawGroup(l){l=String(l||"");if(l.includes("44"))return"44-ФЗ";if(l.includes("223"))return"223-ФЗ";if(/коммер/i.test(l))return"Коммерческие";return"Другие"}
 function tplById(id){return tpls.find(t=>t.id===id)}
 function eff(t){if(!t||!t.inheritFrom)return t;const b=tplById(t.inheritFrom);if(!b||b.inheritFrom)return t;const r={...b,...t,id:t.id};if(t.custDropInn)r.customers=(r.customers||[]).filter(c=>!t.custDropInn.includes(c.inn));return r}
-function excluded(t){const words=(t.templateIds||[]).flatMap(id=>eff(tplById(id))?.exclude||[]).map(w=>w.replace(/\*/g,"").trim().toLowerCase()).filter(w=>w.length>1);if(!words.length)return false;const hay=(t.title+" "+(t.customer||"")).toLowerCase();return words.some(w=>hay.includes(w))}
+/* поиск по основе слова и с опечаткой в одну букву (тот же алгоритм, что у робота: bot/radar/textmatch.py) */
+const TK=s=>String(s||"").toLowerCase().replace(/ё/g,"е").match(/[0-9a-zа-я]+/g)||[];
+const STM=w=>w.length<=5||!/^[а-я]+$/.test(w)?w:(w.length>7?w.slice(0,Math.max(5,w.length-2)):w.slice(0,w.length-1));
+const NEAR=(a,b)=>{if(a===b)return true;if(Math.abs(a.length-b.length)>1)return false;if(a.length===b.length){const d=[];for(let i=0;i<a.length;i++)if(a[i]!==b[i]){d.push(i);if(d.length>2)return false}return d.length===1||(d.length===2&&d[1]===d[0]+1&&a[d[0]]===b[d[1]]&&a[d[1]]===b[d[0]])}if(a.length>b.length)[a,b]=[b,a];let i=0;while(i<a.length&&a[i]===b[i])i++;return a.slice(i)===b.slice(i+1)};
+const TOKM=(ws,t)=>t.startsWith(ws)||(ws.length>=5&&/^[а-я]+$/.test(ws)&&[ws.length-1,ws.length,ws.length+1].some(n=>NEAR(ws,t.slice(0,n))));
+function phraseIn(ph,text){const ws=TK(ph).map(STM);if(!ws.length)return false;const tk=TK(text);if(ws.length===1)return tk.some(t=>TOKM(ws[0],t));const span=ws.length+2;
+ for(let i=0;i<tk.length;i++){if(!TOKM(ws[0],tk[i]))continue;const win=tk.slice(i,i+span);let pos=0,ok=true;for(const w of ws.slice(1)){let j=-1;for(let k=pos+1;k<win.length;k++)if(TOKM(w,win[k])){j=k;break}if(j<0){ok=false;break}pos=j}if(ok)return true}return false}
+function excluded(t){const words=(t.templateIds||[]).flatMap(id=>eff(tplById(id))?.exclude||[]).map(w=>w.replace(/\*/g,"").trim()).filter(w=>w.length>1);if(!words.length)return false;const hay=(t.title+" "+(t.customer||""));return words.some(w=>phraseIn(w,hay))}
 
 function eisLinks(t){
  const out=[];const d=new Date();
@@ -572,7 +581,7 @@ function renderTpls(){
 let hotOnly=false;
 function perRange(){const f=$("fFrom").value,to=$("fTo").value;return{from:f?new Date(f+"T00:00:00").getTime():null,to:to?new Date(to+"T23:59:59.999").getTime():null}}
 function filtered(o={}){
- const q=$("q").value.trim().toLowerCase(),fp=$("fPlat").value,fr=$("fReg").value,ft=$("fTpl").value,fl=$("fLaw").value,ex=$("excl").checked,uo=!o.noQuick&&$("unseen").checked,ho=!o.noQuick&&hotOnly;
+ const q=$("q").value.trim().toLowerCase(),fp=$("fPlat").value,fr=$("fReg").value,ft=$("fTpl").value,fl=$("fLaw").value,fti=$("fTier").value,ex=$("excl").checked,uo=!o.noQuick&&$("unseen").checked,ho=!o.noQuick&&hotOnly;
  const pr=o.noPeriod?{from:null,to:null}:perRange(),past=$("past").checked;
  const xq=q.length>=3?extraT():[];
  let a=(xq.length?tenders.concat(xq):tenders).filter(t=>{
@@ -589,6 +598,7 @@ function filtered(o={}){
   if(fp&&t.platform!==fp)return false;
   if(fr&&(fr==="none"?!!t.geo:(!t.geo||t.geo.rg!==fr)))return false;
   if(fl&&lawGroup(t.law)!==fl)return false;
+  if(fti&&(t.tier||(t.score==null||t.score>=3?"exact":"maybe"))!==fti)return false;
   if(q&&!(t.title+" "+(t.customer||"")+" "+(t.number||"")+" "+(t.region||"")+" "+(t.geo?t.geo.region+" "+t.geo.city:"")).toLowerCase().includes(q))return false;
   if(!o.noAi&&aiOnly&&!aiRank.has(t.id))return false;
   return true});
@@ -596,6 +606,7 @@ function filtered(o={}){
  const s=$("sort").value;
  const P=t=>{const v=Number(t.priceRub??t.price);return isFinite(v)&&v>0?v:null},D=t=>Date.parse(t.deadline)||null;
  const nl=(a,b,f)=>a==null&&b==null?0:a==null?1:b==null?-1:f(a,b);
+ if(s==="rel"){a.sort((x,y)=>(y.score==null?9:y.score)-(x.score==null?9:x.score)||nl(D(x),D(y),(a,b)=>a-b));return a}
  a.sort((x,y)=>s==="priceDesc"?nl(P(x),P(y),(a,b)=>b-a):s==="priceAsc"?nl(P(x),P(y),(a,b)=>a-b):s==="found"?String(y.published||y.foundAt||"").localeCompare(String(x.published||x.foundAt||"")):s==="upd"?String(y.updatedAt||"").localeCompare(String(x.updatedAt||"")):s==="dlDesc"?nl(D(x),D(y),(a,b)=>b-a):nl(D(x),D(y),(a,b)=>a-b));
  return a;
 }
@@ -646,7 +657,7 @@ function row(t){
   ${dlCell(dl)}
   <div class="mid"><h3>${kont?`<a href="${esc(kont)}" target="_blank" rel="noopener">${esc(t.title)}</a>`:esc(t.title)}</h3>
   <div class="cust">${esc(t.customer||"Заказчик не указан")}</div>
-  <div class="info">${t.law?`<span class="law">${esc(t.law)}</span>`:""}${t.platform?`<span>${esc(t.platform)}</span>`:""}${t.method?`<span>${esc(t.method)}</span>`:""}${num?`<span>№ ${esc(num)}</span>`:""}${Date.parse(t.published)?`<span title="Дата объявления закупки">объявлена ${esc(new Date(t.published).toLocaleDateString("ru-RU",{timeZone:"Europe/Moscow"}))}</span>`:""}${placeOf(t)?`<span title="${esc(t.geo?t.geo.region:t.region)}">${esc(placeOf(t))}</span>`:""}${excluded(t)?`<span class="flag ex">слово-исключение</span>`:""}${t.why?`<span title="Почему робот нашёл эту закупку">${esc(t.why)}</span>`:""}${tags}</div></div>
+  <div class="info">${t.law?`<span class="law">${esc(t.law)}</span>`:""}${t.platform?`<span>${esc(t.platform)}</span>`:""}${t.method?`<span>${esc(t.method)}</span>`:""}${num?`<span>№ ${esc(num)}</span>`:""}${Date.parse(t.published)?`<span title="Дата объявления закупки">объявлена ${esc(new Date(t.published).toLocaleDateString("ru-RU",{timeZone:"Europe/Moscow"}))}</span>`:""}${placeOf(t)?`<span title="${esc(t.geo?t.geo.region:t.region)}">${esc(placeOf(t))}</span>`:""}${excluded(t)?`<span class="flag ex">слово-исключение</span>`:""}${t.why?`<span title="Почему робот нашёл эту закупку">${esc(t.why)}</span>`:""}${t.tier==="maybe"?`<span title="Совпадение слабое: только заказчик или косвенный признак">возможно</span>`:""}${tags}</div></div>
   <div class="right"><div class="price${hasPrice?"":" na"}">${hasPrice?money(t.price,t.currency):"цена не указана"}</div>${t.priceRub&&t.currency&&t.currency!=="RUB"?`<div class="note">≈ ${money(t.priceRub)}</div>`:""}${t.advance?`<div class="note">Аванс ${esc(t.advance)}</div>`:""}
   ${t.deadline?`<div class="dl">до ${esc(fmtDl(t.deadline))}</div>`:""}</div>
   ${resultBox(t,L)}<div class="ctl"><select data-st aria-label="Пометка">${labels.map(l=>`<option value="${esc(l.id)}"${l.id===st?" selected":""}>${esc(l.name)}</option>`).join("")}${labels.some(l=>l.id===st)?"":`<option value="${esc(st)}" selected>${esc(st)}</option>`}</select>
@@ -735,7 +746,7 @@ $("dEis").onclick=()=>{const t=editing;if(!t)return;$("links").innerHTML=eisLink
 $("dDup").onclick=async()=>{const t=editing;if(!t||!canEdit())return;const c={...t,id:"t"+Date.now().toString(36),name:t.name+" (копия)",lastRunAt:null,createdAt:new Date().toISOString()};delete c.inheritFrom;delete c.custDropInn;$("ov").hidden=true;await saveTpl(c);openEd(c)};
 
 /* фильтры и статусы */
-for(const id of["q","fTpl","fPlat","fReg","fLaw","sort","past","excl","unseen","fFrom","fTo"])$(id).addEventListener("input",()=>{shown=40;renderList()});
+for(const id of["q","fTpl","fPlat","fReg","fLaw","fTier","sort","past","excl","unseen","fFrom","fTo"])$(id).addEventListener("input",()=>{shown=40;renderList()});
 document.querySelector(".stats").addEventListener("click",e=>{const b=e.target.closest("[data-q]");if(!b)return;const q=b.dataset.q;
  if(q==="all"){$("unseen").checked=false;hotOnly=false}else if(q==="new")$("unseen").checked=!$("unseen").checked;else hotOnly=!hotOnly;
  shown=40;renderList()});
@@ -1222,6 +1233,18 @@ $("refresh").onclick=async()=>{if(!aesKey)return;rfrState(true,"Обновляю
 (()=>{const s=$("themeSel");s.value=document.documentElement.dataset.theme||"";
  s.onchange=()=>{const v=s.value;if(v)document.documentElement.dataset.theme=v;else delete document.documentElement.dataset.theme;
   try{v?localStorage.setItem("radar-theme-v1",v):localStorage.removeItem("radar-theme-v1")}catch{};if(mapObj)restyleBase()}})();
+/* подсказки исключений: слова, часто встречающиеся в закупках с пометкой «Не подходит» и ни разу — в нужных */
+(()=>{const STOP=new Set("поставка поставки поставку закупка оказание услуги услуг выполнение работ работы оборудования оборудование товаров товар материалов материалы нужд года обеспечение договор лота объекта объектов системы нужды организации комплекс комплекса".split(" ").map(STM));
+ $("exSugBtn").onclick=()=>{const box=$("exSug");box.innerHTML="";
+  const skip=tenders.filter(t=>lab(t.status).hide),keep=tenders.filter(t=>t.status&&t.status!=="new"&&!lab(t.status).hide);
+  if(skip.length<5){box.innerHTML=`<span class="chip">Мало пометок «Не подходит» (${skip.length}). Пометьте хотя бы 5 ненужных закупок.</span>`;return}
+  const words=t=>[...new Set(TK(t.title).filter(w=>w.length>=5&&/^[а-я]+$/.test(w)).map(STM).filter(w=>!STOP.has(w)))];
+  const df=new Map(),kp=new Set();for(const t of skip)for(const w of words(t))df.set(w,(df.get(w)||0)+1);for(const t of keep)for(const w of words(t))kp.add(w);
+  const have=$("fEx").value,kws=$("fKw").value;
+  const list=[...df].filter(([w,n])=>n>=3&&!kp.has(w)&&!phraseIn(w,have)&&!phraseIn(w,kws)).sort((a,b)=>b[1]-a[1]).slice(0,14);
+  if(!list.length){box.innerHTML='<span class="chip">Подходящих слов не нашлось: они встречаются и в нужных закупках, либо реже трёх раз.</span>';return}
+  for(const[w,n]of list){const b=document.createElement("button");b.type="button";b.className="chip";b.title="Добавить в исключения";b.textContent=w+" · "+n;
+   b.onclick=()=>{const e=$("fEx");e.value=(e.value.trim()?e.value.trim()+"\n":"")+w;b.remove()};box.appendChild(b)}}})();
 $("logout").onclick=()=>{try{localStorage.removeItem(KK);sessionStorage.removeItem(KK)}catch{};location.reload()};
 $("addTpl").hidden=true;
 renderAll();

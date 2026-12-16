@@ -173,6 +173,7 @@ def to_tender(platform, it, tids, found):
         'region': it.get('reg') or '', 'url': it.get('u') or '', 'templateIds': tids, 'status': 'new', 'foundAt': found,
         'published': it.get('pub') or '',
         **({'why': it['why']} if it.get('why') else {}),
+        'score': it.get('score') or 0, 'tier': 'exact' if (it.get('score') or 0) >= 3 else 'maybe',
     }
 
 
@@ -385,6 +386,8 @@ def run(a, slug, logfile=None):
     matcher = Matcher(templates)
     ktpl = next((t for t in templates if t.get('engine') == 'klod' and t.get('on') is not False), None)
     klod = Klod(ktpl, os.environ.get('RADAR_BASE', '/opt/tender-radar'), S.session()) if ktpl else None
+    if klod:
+        klod.set_priority(matcher)
     try:
         vc = vault_check()
         log.info('Логины площадок: %s', vc[3:] if vc.startswith('OK:') else 'нет доступа (' + vc[4:] + ')')
@@ -418,14 +421,18 @@ def run(a, slug, logfile=None):
             if foreign_reason(it):
                 foreign += 1
                 continue
-            tids = matcher.match(it)
+            sc = matcher.match_scored(it)
+            why = ''
             if klod:
-                okk, why = klod.match(name + ':' + str(it.get('n')), it)
+                okk, why, ks = klod.match(name + ':' + str(it.get('n')), it)
                 if okk:
-                    tids = tids + [ktpl['id']]
-                    it = {**it, 'why': why}
-            if not tids:
+                    sc[ktpl['id']] = ks
+                else:
+                    why = ''
+            if not sc:
                 continue
+            tids = list(sc)
+            it = {**it, 'why': why, 'score': min(9, max(sc.values()) + (1 if len(sc) > 1 else 0))}
             t = to_tender(name, it, tids, stamp)
             prev = old_by_id.get(t['id']) or fresh.get(t['id'])
             if prev:
