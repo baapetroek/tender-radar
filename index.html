@@ -780,9 +780,9 @@ function renderAi(){
  const box=$("aiBox"),c=aiCfg();
  if(!c.key){box.innerHTML=`<h4>Поиск по описанию (ИИ)</h4>
   <p class="hint">Опишите, что ищете, своими словами — например, «трансформаторы 10 кВ в Сибири до 5 млн, подача на этой неделе». Ищет ИИ Gemini (Google) среди закупок текущего списка.</p>
-  <p class="hint">Нужен бесплатный ключ: откройте <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a> → «Create API key» → скопируйте и вставьте сюда. Ключ хранится только в этом браузере. Из России Gemini не работает.</p>
-  <div class="arow"><input type="password" id="aiKey" placeholder="Ключ Gemini (AIza…)" autocomplete="off" aria-label="Ключ Gemini"><button type="button" class="btn sm" id="aiKeySave">Сохранить</button></div>${aiErr?`<div class="aierr">${esc(aiErr)}</div>`:""}`;
-  $("aiKeySave").onclick=()=>{const v=$("aiKey").value.trim();const m=v.match(/AIza[0-9A-Za-z_\-]{30,}/);if(!m){aiErr="Это не похоже на ключ Gemini (он начинается с AIza…)";renderAi();return}aiErr="";aiSave({key:m[0]});renderAi();toast("Ключ сохранён в этом браузере")};
+  <p class="hint">Нужен бесплатный ключ: откройте <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a> → «Create API key» → скопируйте ключ (начинается с AQ.) и вставьте сюда. Ключ хранится только в этом браузере. Из России Gemini не работает.</p>
+  <div class="arow"><input type="password" id="aiKey" placeholder="Ключ Gemini (AQ.… или AIza…)" autocomplete="off" aria-label="Ключ Gemini"><button type="button" class="btn sm" id="aiKeySave">Сохранить</button></div>${aiErr?`<div class="aierr">${esc(aiErr)}</div>`:""}`;
+  $("aiKeySave").onclick=()=>{const v=$("aiKey").value.trim();const m=v.match(/AQ\.[0-9A-Za-z_\-.]{20,}|AIza[0-9A-Za-z_\-]{30,}/);if(!m){aiErr="Это не похоже на ключ Gemini (он начинается с AQ. или AIza)";renderAi();return}aiErr="";aiSave({key:m[0]});renderAi();toast("Ключ сохранён в этом браузере")};
   return}
  const r=aiRes;
  box.innerHTML=`<h4>Поиск по описанию (ИИ)</h4>
@@ -801,7 +801,7 @@ function renderAi(){
 const GEM="https://generativelanguage.googleapis.com/v1beta/";
 async function aiModel(c,force){
  if(c.model&&!force)return c.model;
- const r=await fetch(GEM+"models?pageSize=200&key="+encodeURIComponent(c.key));const j=await r.json().catch(()=>({}));
+ const r=await fetch(GEM+"models?pageSize=200",{headers:{"x-goog-api-key":c.key}});const j=await r.json().catch(()=>({}));
  if(!r.ok)throw aiError(r.status,j);
  const ok=(j.models||[]).filter(m=>(m.supportedGenerationMethods||[]).includes("generateContent")&&/^models\/gemini-[\d.]+-flash(-lite)?(-\d+)?$/.test(m.name));
  const ver=n=>parseFloat((n.match(/gemini-([\d.]+)/)||[])[1]||0);
@@ -811,7 +811,7 @@ async function aiModel(c,force){
  c.model=pick.name;aiSave(c);return c.model}
 function aiError(status,j){const m=(j&&j.error&&j.error.message)||"";
  if(/location is not supported|not available in your country/i.test(m))return new Error("Gemini недоступен из вашей страны (например, из России). Нужен доступ из другой страны.");
- if(status===400&&/API key|API_KEY/i.test(m)||status===403&&/key/i.test(m))return new Error("Google не принял ключ — проверьте его (кнопка «Ключ ⚙» → удалить и ввести заново).");
+ if(status===401||status===400&&/API key|API_KEY/i.test(m)||status===403&&/key/i.test(m))return new Error("Google не принял ключ — проверьте его (кнопка «Ключ ⚙» → удалить и ввести заново).");
  if(status===429)return new Error("Исчерпан бесплатный лимит запросов Gemini — подождите минуту и повторите.");
  return new Error("Ошибка Gemini"+(status?" ("+status+")":"")+(m?": "+m.slice(0,200):""))}
 async function aiSearch(q){
@@ -832,7 +832,7 @@ ${lines.join("\n")}`;
   let model=await aiModel(c);
   const body=JSON.stringify({contents:[{role:"user",parts:[{text:prompt}]}],generationConfig:{temperature:0.2,responseMimeType:"application/json",
    responseSchema:{type:"OBJECT",properties:{items:{type:"ARRAY",items:{type:"OBJECT",properties:{n:{type:"INTEGER"},why:{type:"STRING"}},required:["n","why"]}},note:{type:"STRING"}},required:["items"]}}});
-  const call=m=>fetch(GEM+m+":generateContent?key="+encodeURIComponent(c.key),{method:"POST",headers:{"Content-Type":"application/json"},body});
+  const call=m=>fetch(GEM+m+":generateContent",{method:"POST",headers:{"Content-Type":"application/json","x-goog-api-key":c.key},body});
   let r=await call(model),j=await r.json().catch(()=>({}));
   if(r.status===404||(r.status===400&&/model/i.test(j.error?.message||""))){model=await aiModel(c,true);r=await call(model);j=await r.json().catch(()=>({}))}
   if(!r.ok)throw aiError(r.status,j);
