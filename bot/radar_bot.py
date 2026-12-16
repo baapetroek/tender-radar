@@ -105,10 +105,25 @@ def push(repo, files, msg):
 def vault_load():
     """Логины площадок из vault.enc.json (мастер-пароль VAULT_PASSWORD): список {platform, url, login, password, note}."""
     pw = os.environ.get('VAULT_PASSWORD')
-    path = os.path.join(os.environ.get('RADAR_DIR', '/opt/tender-radar/repo'), 'vault.enc.json')
-    if not pw or not os.path.exists(path):
+    if not pw:
         return None
-    return decrypt_file(path, pw).get('rows', [])
+    E = None
+    tok, slug = os.environ.get('GITHUB_TOKEN'), os.environ.get('RADAR_REPO', 'baapetroek/tender-radar')
+    if tok:  # свежая версия прямо с GitHub (сохранили на сайте минуту назад — локальная копия может отставать)
+        try:
+            r = requests.get(f'https://api.github.com/repos/{slug}/contents/vault.enc.json', params={'ref': 'main'}, timeout=30,
+                             headers={'Authorization': 'Bearer ' + tok, 'Accept': 'application/vnd.github.raw+json'})
+            if r.status_code == 200:
+                E = r.json()
+        except (requests.RequestException, ValueError):
+            pass
+    if E is None:
+        path = os.path.join(os.environ.get('RADAR_DIR', '/opt/tender-radar/repo'), 'vault.enc.json')
+        if not os.path.exists(path):
+            return None
+        E = json.load(open(path))
+    from radar.crypto import decrypt_obj
+    return decrypt_obj(E, pw).get('rows', [])
 
 
 def vault_check():

@@ -74,11 +74,10 @@ fi
 if [ "${VAULT_SETUP:-0}" = 1 ]; then
   echo
   echo "Логины площадок: введите мастер-пароль хранилища (тот, что задавали на сайте в «Логины площадок»)."
-  sudo -u radar git -C "$BASE/repo" pull -q --ff-only 2>/dev/null || true
   OKV=""
   for TRY in 1 2 3; do
     read -rsp "Мастер-пароль (символы не отображаются): " VP </dev/tty; echo
-    CHK=$(sudo -u radar env VAULT_PASSWORD="$VP" RADAR_DIR="$BASE/repo" "$BASE/venv/bin/python" "$BASE/repo/bot/radar_bot.py" --vault-check || true)
+    CHK=$( set -a; . "$ENVF"; set +a; VAULT_PASSWORD="$VP" RADAR_DIR="$BASE/repo" "$BASE/venv/bin/python" "$BASE/repo/bot/radar_bot.py" --vault-check || true)
     case "$CHK" in
       OK:*) echo "   Хранилище открыто: ${CHK#OK:}"
             grep -v '^VAULT_PASSWORD=' "$ENVF" > "$ENVF.tmp"; printf 'VAULT_PASSWORD=%s\n' "$VP" >> "$ENVF.tmp"; mv "$ENVF.tmp" "$ENVF"; chmod 600 "$ENVF"; OKV=1; break ;;
