@@ -92,6 +92,25 @@ def configured():
     return bool((os.environ.get('TELEGRAM_BOT_TOKEN') and os.environ.get('TELEGRAM_CHAT_ID')) or (os.environ.get('SMTP_HOST') and os.environ.get('MAIL_TO')))
 
 
+def tg_check():
+    """Проверяет токен бота: печатает @имя бота или 'ERR:<причина>' (для установщика)."""
+    tok = os.environ.get('TELEGRAM_BOT_TOKEN') or ''
+    try:
+        r = requests.get(f'https://api.telegram.org/bot{tok}/getMe', timeout=20)
+    except requests.RequestException as e:
+        print('ERR:нет связи с api.telegram.org (' + type(e).__name__ + ')')
+        return
+    if r.status_code in (401, 404):
+        print('ERR:Telegram не принял токен — скопируйте его из @BotFather ещё раз')
+        return
+    try:
+        u = r.json().get('result') or {}
+        requests.get(f'https://api.telegram.org/bot{tok}/deleteWebhook', timeout=20)
+        print('@' + (u.get('username') or '?') + ('' if u.get('can_read_all_group_messages') else ' PRIVACY'))
+    except Exception as e:
+        print('ERR:' + type(e).__name__)
+
+
 def tg_link():
     """Ждёт сообщение боту и печатает chat_id (для установщика)."""
     import time
@@ -101,7 +120,7 @@ def tg_link():
         return
     api = f'https://api.telegram.org/bot{tok}/'
     private = None
-    for _ in range(60):
+    for _ in range(100):
         try:
             u = requests.get(api + 'getUpdates', params={'timeout': 5}, timeout=15).json()
             for x in reversed(u.get('result', [])):
@@ -111,6 +130,8 @@ def tg_link():
                 if not cid:
                     continue
                 if chat.get('type') in ('group', 'supergroup', 'channel'):
+                    import sys
+                    print('   Нашёл группу: ' + (chat.get('title') or str(cid)), file=sys.stderr)
                     print(cid)  # группа важнее лички
                     return
                 private = private or cid

@@ -139,6 +139,7 @@ def main():
     ap.add_argument('--sources', default=os.environ.get('RADAR_SOURCES', ''), help='площадки через запятую')
     ap.add_argument('--no-sync', action='store_true', help='не обновлять рабочую копию репозитория')
     ap.add_argument('--tg-link', action='store_true', help='узнать chat_id Telegram (для установщика)')
+    ap.add_argument('--tg-check', action='store_true', help='проверить токен Telegram-бота (для установщика)')
     ap.add_argument('--test-notify', action='store_true', help='отправить пробное сообщение')
     ap.add_argument('--if-requested', action='store_true', help='запустить прогон, только если на сайте нажали «Обновить»')
     a = ap.parse_args()
@@ -157,6 +158,9 @@ def main():
     for h in logging.getLogger().handlers:
         h.addFilter(diag.Redact())
 
+    if a.tg_check:
+        notify.tg_check()
+        return
     if a.tg_link:
         notify.tg_link()
         return

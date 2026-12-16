@@ -45,10 +45,23 @@ if ! grep -q '^TELEGRAM_CHAT_ID=.' "$ENVF" 2>/dev/null || [ "${TG_SETUP:-0}" = 1
   if [[ "$ANS" =~ ^[YyДд] ]]; then
     echo "1) В Telegram откройте @BotFather, отправьте /newbot и придумайте имя — он пришлёт токен бота."
     echo "   Затем в @BotFather: /setprivacy → выберите бота → Disable (чтобы бот видел сообщения группы)."
-    echo "Вставьте токен бота (символы не отображаются):"
-    read -rs TT </dev/tty; echo
+    TT=""
+    for TRY in 1 2 3; do
+      echo "Вставьте токен бота (символы не отображаются; можно вставить всё сообщение BotFather целиком):"
+      read -rs RAW </dev/tty; echo
+      TT=$(printf '%s' "$RAW" | grep -oE '[0-9]{6,12}:[A-Za-z0-9_-]{30,}' | head -1 || true); unset RAW
+      if [ -z "$TT" ]; then echo "   Это не похоже на токен (вид: 1234567890:AAH...). Попробуйте ещё раз."; continue; fi
+      CHK=$(TELEGRAM_BOT_TOKEN="$TT" "$BASE/venv/bin/python" "$BASE/repo/bot/radar_bot.py" --tg-check || true)
+      case "$CHK" in
+        @*) echo "   Токен принят, бот ${CHK% PRIVACY}."
+            [[ "$CHK" == *PRIVACY ]] && echo "   Внимание: у бота включён privacy mode. В @BotFather: /setprivacy → ${CHK% PRIVACY} → Disable, потом удалите бота из группы и добавьте снова."
+            break ;;
+        *) echo "   ${CHK#ERR:}"; TT="" ;;
+      esac
+    done
+    if [ -z "$TT" ]; then echo "Telegram не настроен. Повторите: curl -fsSL https://raw.githubusercontent.com/$REPO_SLUG/main/bot/install.sh | sudo TG_SETUP=1 bash"; else
     sed -i '/^TELEGRAM_/d' "$ENVF"; echo "TELEGRAM_BOT_TOKEN=$TT" >> "$ENVF"
-    echo "2) Добавьте бота в рабочую группу и напишите там любое сообщение, например /start (жду до 3 минут)."
+    echo "2) Теперь напишите в рабочей группе (где есть бот) любое сообщение, например /start. Жду до 5 минут…"
     echo "   Если протоколы нужны только вам — напишите боту в личку."
     CID=$(TELEGRAM_BOT_TOKEN="$TT" "$BASE/venv/bin/python" "$BASE/repo/bot/radar_bot.py" --tg-link || true)
     unset TT
@@ -59,6 +72,7 @@ if ! grep -q '^TELEGRAM_CHAT_ID=.' "$ENVF" 2>/dev/null || [ "${TG_SETUP:-0}" = 1
       echo "Проверьте Telegram — должно прийти пробное сообщение."
     else
       echo "Сообщение боту не получено. Повторите позже: curl -fsSL https://raw.githubusercontent.com/$REPO_SLUG/main/bot/install.sh | sudo TG_SETUP=1 bash"
+    fi
     fi
   fi
 fi
