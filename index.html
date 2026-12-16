@@ -784,7 +784,7 @@ function renderMap(a){
   if(!p){p={k,lat:+g.lat,lon:+g.lon,name:g.city||g.region,city:g.city,region:g.region,rg:g.rg,items:[]};pts.set(k,p)}p.items.push(t)}
  const mn=$("mapNone");mn.hidden=!none;mn.innerHTML=none?`Без региона: ${none} ${plural(none,["закупка","закупки","закупок"])} — <button type="button" class="lnk" data-reg="none">показать списком</button>`:"";
  loadLeaflet().then(()=>{
-  if(!mapObj){mapObj=L.map("map",{worldCopyJump:true}).setView([60,80],3);mapObj.attributionControl.setPrefix('<a href="https://leafletjs.com" target="_blank" rel="noopener">Leaflet</a>');
+  if(!mapObj){mapObj=L.map("map",{worldCopyJump:true,minZoom:2,maxZoom:18}).setView([60,80],3);mapObj.attributionControl.setPrefix('<a href="https://leafletjs.com" target="_blank" rel="noopener">Leaflet</a>');
    addBase()}
   if(mapLayer)mapLayer.remove();
   mapLayer=L.markerClusterGroup({showCoverageOnHover:false,maxClusterRadius:40,spiderfyOnMaxZoom:true,
