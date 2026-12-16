@@ -733,7 +733,7 @@ $("list").addEventListener("change",async e=>{
 });
 
 /* правая панель: карточка закупки и ИИ-поиск (Gemini) */
-let selTid="",aiOnly=false,aiRank=new Map(),aiRes=null,aiBusy=false,aiErr="";
+let selTid="",aiOnly=false,aiRank=new Map(),aiRes=null,aiBusy=false,aiErr="",aiProg="";
 const AIK="radar-ai-v1";
 function aiCfg(){try{return JSON.parse(localStorage.getItem(AIK)||"{}")}catch{return{}}}
 function aiSave(c){try{c?localStorage.setItem(AIK,JSON.stringify(c)):localStorage.removeItem(AIK)}catch{}}
@@ -788,8 +788,8 @@ function renderAi(){
  box.innerHTML=`<h4>Поиск по описанию (ИИ)</h4>
  <textarea id="aiQ" placeholder="Например: реклоузеры или КРУ для Россетей в Сибири, подача не раньше чем через 3 дня" aria-label="Описание закупки">${esc(r?r.q:"")}</textarea>
  <div class="arow"><button type="button" class="btn" id="aiGo"${aiBusy?" disabled":""}>${aiBusy?"Ищу…":"Найти"}</button>${r&&r.ids.length?`<button type="button" class="btn ghost sm" id="aiShow">${aiOnly?"Показаны в списке":"Показать в списке"}</button>`:""}<button type="button" class="btn ghost sm" id="aiKeyDel" title="Удалить ключ Gemini из этого браузера">Ключ ⚙</button></div>
- <p class="hint">Ищет среди закупок текущего списка (с учётом вкладки и фильтров)${c.model?", модель "+esc(c.model.replace("models/","")):""}. Ctrl+Enter — найти.</p>
- ${aiErr?`<div class="aierr">${esc(aiErr)}</div>`:""}
+ <p class="hint">Ищет среди закупок текущего списка (с учётом вкладки и фильтров)${c.last?", модель "+esc(c.last.replace("models/","")):""}. Ctrl+Enter — найти.</p>
+ ${aiBusy&&aiProg?`<p class="hint">${esc(aiProg)}</p>`:""}${aiErr?`<div class="aierr">${esc(aiErr)}</div>`:""}
  ${r?`${r.note?`<p class="hint">${esc(r.note)}</p>`:""}${r.ids.length?`<ul class="ailist">${r.ids.map(id=>{const t=tenders.find(x=>x.id===id);if(!t)return"";const hp=t.price!=null&&t.price!==""&&isFinite(Number(t.price));
    return `<li data-id="${esc(id)}" class="${id===selTid?"on":""}">${esc(t.title.slice(0,140))}<span class="w">${esc(r.why[id]||"")}</span><span class="m">${esc([t.customer&&t.customer.slice(0,60),hp?money(t.price,t.currency):"",t.deadline?"до "+fmtDl(t.deadline):""].filter(Boolean).join(" · "))}</span></li>`}).join("")}</ul>`:`<p class="hint">Ничего подходящего не нашлось. Попробуйте описать иначе или снять фильтры.</p>`}`:""}`;
  const q=$("aiQ");q.onkeydown=e=>{if(e.key==="Enter"&&(e.ctrlKey||e.metaKey))aiSearch(q.value)};
@@ -799,16 +799,20 @@ function renderAi(){
  for(const li of box.querySelectorAll(".ailist li"))li.onclick=()=>selectTender(li.dataset.id);
 }
 const GEM="https://generativelanguage.googleapis.com/v1beta/";
-async function aiModel(c,force){
- if(c.model&&!force)return c.model;
+async function aiModels(c,force){
+ // все подходящие модели по убыванию предпочтения: новые Flash, затем Flash-Lite; кэш на сутки
+ if(!force&&c.models&&c.models.length&&Date.now()-(c.modelsAt||0)<864e5)return c.models;
  const r=await fetch(GEM+"models?pageSize=200",{headers:{"x-goog-api-key":c.key}});const j=await r.json().catch(()=>({}));
  if(!r.ok)throw aiError(r.status,j);
- const ok=(j.models||[]).filter(m=>(m.supportedGenerationMethods||[]).includes("generateContent")&&/^models\/gemini-[\d.]+-flash(-lite)?(-\d+)?$/.test(m.name));
+ const gen=m=>(m.supportedGenerationMethods||[]).includes("generateContent");
  const ver=n=>parseFloat((n.match(/gemini-([\d.]+)/)||[])[1]||0);
- ok.sort((a,b)=>ver(b.name)-ver(a.name)||(/lite/.test(a.name)-/lite/.test(b.name)));
- const pick=ok[0]||(j.models||[]).find(m=>/flash/.test(m.name)&&(m.supportedGenerationMethods||[]).includes("generateContent")&&!/image|tts|audio|live|embed/.test(m.name));
- if(!pick)throw new Error("Не нашёл подходящую модель Gemini для этого ключа");
- c.model=pick.name;aiSave(c);return c.model}
+ let ok=(j.models||[]).filter(m=>gen(m)&&/^models\/gemini-[\d.]+-flash(-lite)?(-\d+)?$/.test(m.name));
+ if(!ok.length)ok=(j.models||[]).filter(m=>gen(m)&&/flash/.test(m.name)&&!/image|tts|audio|live|embed|thinking/.test(m.name));
+ ok.sort((a,b)=>(/lite/.test(a.name)-/lite/.test(b.name))||ver(b.name)-ver(a.name));
+ const flash=ok.filter(m=>!/lite/.test(m.name)).slice(0,2),lite=ok.filter(m=>/lite/.test(m.name)).slice(0,2);
+ const list=[...flash,...lite].map(m=>m.name);
+ if(!list.length)throw new Error("Не нашёл подходящую модель Gemini для этого ключа");
+ c.models=list;c.modelsAt=Date.now();delete c.model;aiSave(c);return list}
 function aiError(status,j){const m=(j&&j.error&&j.error.message)||"";
  if(/location is not supported|not available in your country/i.test(m))return new Error("Gemini недоступен из вашей страны (например, из России). Нужен доступ из другой страны.");
  if(status===401||status===400&&/API key|API_KEY/i.test(m)||status===403&&/key/i.test(m))return new Error("Google не принял ключ — проверьте его (кнопка «Ключ ⚙» → удалить и ввести заново).");
@@ -829,19 +833,31 @@ async function aiSearch(q){
 
 ${lines.join("\n")}`;
  try{
-  let model=await aiModel(c);
+  let models=await aiModels(c);
   const body=JSON.stringify({contents:[{role:"user",parts:[{text:prompt}]}],generationConfig:{temperature:0.2,responseMimeType:"application/json",
    responseSchema:{type:"OBJECT",properties:{items:{type:"ARRAY",items:{type:"OBJECT",properties:{n:{type:"INTEGER"},why:{type:"STRING"}},required:["n","why"]}},note:{type:"STRING"}},required:["items"]}}});
   const call=m=>fetch(GEM+m+":generateContent",{method:"POST",headers:{"Content-Type":"application/json","x-goog-api-key":c.key},body});
-  let r=await call(model),j=await r.json().catch(()=>({}));
-  if(r.status===404||(r.status===400&&/model/i.test(j.error?.message||""))){model=await aiModel(c,true);r=await call(model);j=await r.json().catch(()=>({}))}
-  if(!r.ok)throw aiError(r.status,j);
+  const sleep=ms=>new Promise(ok=>setTimeout(ok,ms));
+  let r,j,used="",tried=0;
+  for(let pass=0;pass<2&&!used;pass++){
+   if(pass)models=await aiModels(c,true); // модель могли убрать — обновим список
+   for(const m of models){
+    for(let a=0;a<2;a++){ // перегрузка (503/500) — подождать и повторить, потом следующая модель
+     tried++;if(tried>1){aiProg=`Gemini перегружен — пробую ${m.replace("models/","")}…`;renderAi()}
+     r=await call(m);j=await r.json().catch(()=>({}));
+     if(r.ok){used=m;break}
+     if(r.status===503||r.status===500){await sleep(1500*(a+1));continue}
+     break}
+    if(used||!(r.status===503||r.status===500||r.status===429||r.status===404))break}
+   if(used||!(r.status===404||(r.status===400&&/model/i.test(j.error?.message||""))))break}
+  if(!used)throw r.status===503||r.status===500?new Error("Все модели Gemini сейчас перегружены у Google — попробуйте через пару минут."):aiError(r.status,j);
+  c.last=used;aiSave(c);aiErr="";
   const txt=(j.candidates?.[0]?.content?.parts||[]).map(p=>p.text||"").join("");
   let out;try{out=JSON.parse(txt)}catch{throw new Error("ИИ вернул ответ в неожиданном виде — повторите запрос.")}
   const ids=[],why={};for(const it of out.items||[]){const t=list[it.n];if(t&&!why[t.id]){ids.push(t.id);why[t.id]=it.why||""}}
   aiRes={q,ids,why,note:out.note||""};aiRank=new Map(ids.map((id,i)=>[id,i]));aiOnly=ids.length>0;
  }catch(e){aiErr=e.message||"Нет связи с Google — проверьте интернет."}
- finally{aiBusy=false;renderAll()}}
+ finally{aiBusy=false;aiProg="";renderAll()}}
 
 /* данные */
 let base=[],legacy=[],state={},enc=null,snap=null;
