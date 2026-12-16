@@ -12,9 +12,42 @@ UA = ('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like
 MSK = datetime.timezone(datetime.timedelta(hours=3))
 
 
+RU_CA = ['https://gu-st.ru/content/lending/russian_trusted_root_ca_pem.crt',
+         'https://gu-st.ru/content/lending/russian_trusted_sub_ca_pem.crt']
+_bundle = None
+
+
+def ca_bundle():
+    """Сертификаты обычные + российского НУЦ Минцифры (ими подписаны ЕИС и ряд госсайтов)."""
+    global _bundle
+    if _bundle is not None:
+        return _bundle
+    import certifi, os
+    path = os.path.join(os.environ.get('RADAR_BASE', '/opt/tender-radar'), 'ca-bundle.pem')
+    try:
+        if not os.path.exists(path) or os.path.getsize(path) < 1000:
+            extra = b''
+            for u in RU_CA:
+                r = requests.get(u, timeout=30)
+                r.raise_for_status()
+                if b'BEGIN CERTIFICATE' not in r.content:
+                    raise ValueError('не сертификат: ' + u)
+                extra += b'\n' + r.content
+            with open(certifi.where(), 'rb') as f:
+                base = f.read()
+            with open(path, 'wb') as f:
+                f.write(base + extra)
+        _bundle = path
+    except Exception as e:
+        log.warning('Российские корневые сертификаты не загружены (%s) — ЕИС может быть недоступна', e)
+        _bundle = True
+    return _bundle
+
+
 def session():
     s = requests.Session()
     s.headers.update({'User-Agent': UA, 'Accept-Language': 'ru-RU,ru;q=0.9,en;q=0.5'})
+    s.verify = ca_bundle()
     return s
 
 

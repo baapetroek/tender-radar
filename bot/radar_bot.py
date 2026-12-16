@@ -14,7 +14,7 @@
 import argparse, datetime, json, logging, os, re, subprocess, sys, time, traceback
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from radar.crypto import decrypt_file, encrypt_obj, file_salt
-from radar import notify
+from radar import notify, diag
 from radar.matcher import Matcher, derive_queries
 from radar import sources as S
 
@@ -92,18 +92,26 @@ def still_relevant(t):
         return True
 
 
-def probe(outdir):
-    """Проверка доступности площадок с этого сервера + сохранение страниц для разработки парсеров."""
-    os.makedirs(outdir, exist_ok=True)
+def probe(outdir=None):
+    """Проверка доступности площадок с этого сервера; возвращает {файл: содержимое} для ветки diag."""
+    files, lines = {}, []
     s = S.session()
     for name, url in S.PROBE.items():
+        fn = 'probe/' + name.replace(' ', '_') + '.html'
         try:
             r = s.get(url, timeout=30)
-            fn = os.path.join(outdir, name.replace(' ', '_') + '.html')
-            open(fn, 'w', encoding='utf-8').write(r.text)
-            print(f'{name:14} HTTP {r.status_code}  {len(r.text):>8} байт  → {fn}')
+            files[fn] = r.content
+            lines.append(f'{name:14} HTTP {r.status_code}  {len(r.content):>8} байт')
         except Exception as e:
-            print(f'{name:14} НЕДОСТУПНО: {type(e).__name__}: {str(e)[:120]}')
+            lines.append(f'{name:14} НЕДОСТУПНО: {type(e).__name__}: {str(e)[:400]}')
+    text = '\n'.join(lines)
+    print(text)
+    files['probe/summary.txt'] = text.encode()
+    if outdir:
+        os.makedirs(os.path.join(outdir, 'probe'), exist_ok=True)
+        for k, v in files.items():
+            open(os.path.join(outdir, k), 'wb').write(v)
+    return files
 
 
 def main():
@@ -116,6 +124,17 @@ def main():
     ap.add_argument('--test-notify', action='store_true', help='отправить пробное сообщение')
     a = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)s %(message)s')
+    base = os.environ.get('RADAR_BASE', '/opt/tender-radar')
+    logfile = os.path.join(base, 'last-run.log')
+    try:
+        fh = logging.FileHandler(logfile, mode='w', encoding='utf-8')
+        fh.setFormatter(logging.Formatter('%(asctime)s %(levelname)s %(message)s'))
+        logging.getLogger().addHandler(fh)
+    except OSError:
+        logfile = None
+    for h in logging.getLogger().handlers:
+        h.addFilter(diag.Redact())
+    slug = os.environ.get('RADAR_REPO', 'baapetroek/tender-radar')
 
     if a.tg_link:
         notify.tg_link()
@@ -125,14 +144,31 @@ def main():
         print('Отправлено' if ok else 'Не отправлено: проверьте TELEGRAM_* / SMTP_* в /etc/tender-radar.env')
         return
     if a.probe:
-        probe(os.path.join(os.environ.get('RADAR_DIR', '/opt/tender-radar/repo'), '..', 'probe'))
+        files = probe(base)
+        try:
+            if diag.upload(files, slug, 'Проверка площадок'):
+                print('Образцы страниц отправлены в ветку diag на GitHub')
+        except Exception as e:
+            print('Не удалось отправить образцы:', diag.redact(str(e)))
         return
+    try:
+        run(a, slug)
+    finally:
+        if logfile and not a.dry_run and os.environ.get('GITHUB_TOKEN'):
+            try:
+                files = probe() if os.environ.get('RADAR_PROBE', '1') == '1' else {}
+                files['last-run.log'] = diag.redact(open(logfile, encoding='utf-8').read()).encode()
+                diag.upload(files, slug)
+            except Exception as e:
+                log.warning('Диагностика не отправлена: %s', diag.redact(str(e)))
+
+
+def run(a, slug):
 
     pw = os.environ.get('RADAR_PASSWORD')
     if not pw:
         sys.exit('Нет RADAR_PASSWORD (см. /etc/tender-radar.env)')
     repo = os.environ.get('RADAR_DIR', '/opt/tender-radar/repo')
-    slug = os.environ.get('RADAR_REPO', 'baapetroek/tender-radar')
     if not a.no_sync:
         sync_repo(repo, slug, os.environ.get('GITHUB_TOKEN', ''))
 
@@ -170,7 +206,7 @@ def main():
             raw = fn(S.session(), kw, cu, inn)
         except Exception as e:
             log.error('%s: ошибка %s', name, e)
-            log.debug(traceback.format_exc())
+            log.info(traceback.format_exc(limit=4))
             failed.append(name)
             continue
         n = 0
