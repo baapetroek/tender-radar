@@ -1,9 +1,9 @@
-2026-12-16 21:02:18,703 INFO Пометки: отслеживается 1 закупок
-2026-12-16 21:02:18,710 INFO Шаблонов: 16, запросов: ключевые слова 56, заказчики 63, ИНН 67
-2026-12-16 21:02:20,755 INFO zakupki.gov.ru: проверка браузера сайт не принял ответ (HTTP 502, fast, сложность 5)
-2026-12-16 21:02:29,786 ERROR ЕИС: ошибка HTTP 502
-2026-12-16 21:02:29,790 INFO Traceback (most recent call last):
-  File "/opt/tender-radar/repo/bot/radar_bot.py", line 338, in run
+2026-12-16 22:01:07,716 INFO Пометки: отслеживается 1 закупок
+2026-12-16 22:01:09,484 INFO Логины площадок: 22 записей: Фабрикант 2, Росэлторг 2, Газпром нефть 1, ТМК 1, ТЭК-Торг 1, Комита 1, МЦУ (tender.mcy-1.ru) 1, Tender.Pro 1, АО Теласи 1, Теласи закупки 1, B2B-Center 1, МТС закупки 1, ЭТП torgi82 1, ЭТП РФ (safe223) 1, ФосАгро 1, Березка (agregatoreat.ru) 1, Bicotender 1, onlinecontract.ru 1, ЭЛТОРГ-ЗАКУПКИ 1, Bidzaar 1
+2026-12-16 22:01:09,491 INFO Шаблонов: 16, запросов: ключевые слова 56, заказчики 63, ИНН 67
+2026-12-16 22:01:33,657 ERROR ЕИС: ошибка HTTP 502
+2026-12-16 22:01:33,661 INFO Traceback (most recent call last):
+  File "/opt/tender-radar/repo/bot/radar_bot.py", line 385, in run
     raw = fn(S.session(), kw, cu, inn)
           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
   File "/opt/tender-radar/repo/bot/radar/sources.py", line 210, in eis
@@ -16,13 +16,13 @@
     raise requests.HTTPError(f'HTTP {r.status_code}')
 requests.exceptions.HTTPError: HTTP 502
 
-2026-12-16 21:07:05,465 INFO ТЭК-Торг: получено 5177, подходит 479 (276 с)
-2026-12-16 21:08:02,146 INFO РАД: получено 482, подходит 147 (57 с)
-2026-12-16 21:09:19,437 INFO B2B-Center: получено 326, подходит 67 (77 с)
-2026-12-16 21:09:34,123 INFO Bidzaar: получено 2603, подходит 6 (15 с)
-2026-12-16 21:09:43,288 ERROR Tender.Pro: ошибка HTTP 503
-2026-12-16 21:09:43,291 INFO Traceback (most recent call last):
-  File "/opt/tender-radar/repo/bot/radar_bot.py", line 338, in run
+2026-12-16 22:10:15,530 INFO ТЭК-Торг: получено 5175, подходит 479 (522 с)
+2026-12-16 22:11:11,604 INFO РАД: получено 482, подходит 147 (56 с)
+2026-12-16 22:12:19,669 INFO B2B-Center: получено 323, подходит 67 (68 с)
+2026-12-16 22:12:36,388 INFO Bidzaar: получено 2603, подходит 6 (17 с)
+2026-12-16 22:13:00,560 ERROR Tender.Pro: ошибка HTTP 503
+2026-12-16 22:13:00,564 INFO Traceback (most recent call last):
+  File "/opt/tender-radar/repo/bot/radar_bot.py", line 385, in run
     raw = fn(S.session(), kw, cu, inn)
           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
   File "/opt/tender-radar/repo/bot/radar/sources.py", line 335, in tenderpro
@@ -32,16 +32,14 @@ requests.exceptions.HTTPError: HTTP 502
     raise requests.HTTPError(f'HTTP {r.status_code}')
 requests.exceptions.HTTPError: HTTP 503
 
-2026-12-16 21:12:14,161 INFO Фабрикант: получено 229, подходит 0 (151 с)
-2026-12-16 21:22:21,839 INFO Росэлторг: получено 2244, подходит 422 (608 с)
-2026-12-16 21:24:37,404 INFO ЭТП ГПБ: получено 1887, подходит 108 (136 с)
-2026-12-16 21:24:37,408 INFO Поля ТЭК-Торг: dates{dateBeginRegistration,dateEndFirstPartsReview,dateEndRegistration,datePublished}, etp, geoPoints, id, inn, kpp, okpd2, okved2, organizerName, registryNumber, remoteId, sectionAlias, securityDepositEnabled, smallBiz, statusLots, statusName, subsectionAlias, sumPrice, timeToEndRegistration, title, typeCustomName, typeName
-2026-12-16 21:24:37,409 INFO Поля РАД: currencyCode, customerOkato, customerOkatoCode, demandEndDate{date,time,timezone}, eisNumber, etpNumber, isCloseOffer, isDeposit, isElectronicOffer, isJointOffer, isOnlyForAuthorizedUser, isOnlyForInvitedUser, isOnlyRadMarket, isPurchaseInESSMSP, isQuantityUndefinable, isSmsp, isSubcontractor, lotNumber, offerType, offerUuid, organizationOkatoCode, organizationShortTitle, organizationTitle, price, priceInfo, publicationDate{date,time,timezone}, purchaseCategory, purchaseCategoryCode, purchaseMethod, regionOkato, regionOkatoCode, sectionCode, status, statusGroup, title, titleOffer, uuid
-2026-12-16 21:24:37,409 INFO Поля B2B-Center: additional_stage, date_actual, date_published, description, is_favorite, is_participant, is_recommended, is_simple_purchase, org_name_short, org_name_url, price, region, regions_count, snippet, sphinx_id, tags, tags_list, time_rest, trade_id, url, volume{count,type,units}
-2026-12-16 21:24:37,410 INFO Поля Bidzaar: acceptanceEndDate, companyId, companyName, deliveryAddresses, favorite, finishDate, id, name, number, openType, participantBusinessStatus, procedureType, publishDate, status, tradingType
-2026-12-16 21:24:38,402 INFO zakupki.gov.ru: проверка браузера пройдена за 0.5 с (fast, сложность 5)
-2026-12-16 21:24:47,450 WARNING Итоги tek-32616650809: HTTP 502
-2026-12-16 21:24:48,453 INFO Итоги: проверено 1, отправлено протоколов 0
-2026-12-16 21:26:17,100 INFO Регион определён у 695 из 788 закупок; по адресу из названия — 13 (геокодер: новых запросов 80, из кэша 1)
-2026-12-16 21:26:17,608 INFO Архив завершённых: 17 (новых 17)
-2026-12-16 21:26:17,609 INFO Итого 788 закупок (новых 1, сохранено со старых площадок 183, отброшено не из России 121). Не ответили: ЕИС, Tender.Pro
+2026-12-16 22:15:06,768 INFO Фабрикант: получено 229, подходит 0 (126 с)
+2026-12-16 22:24:58,315 INFO Росэлторг: получено 2243, подходит 422 (592 с)
+2026-12-16 22:27:13,533 INFO ЭТП ГПБ: получено 2034, подходит 109 (135 с)
+2026-12-16 22:27:13,536 INFO Поля ТЭК-Торг: dates{dateBeginRegistration,dateEndFirstPartsReview,dateEndRegistration,datePublished}, etp, geoPoints, id, inn, kpp, okpd2, okved2, organizerName, registryNumber, remoteId, sectionAlias, securityDepositEnabled, smallBiz, statusLots, statusName, subsectionAlias, sumPrice, timeToEndRegistration, title, typeCustomName, typeName
+2026-12-16 22:27:13,537 INFO Поля РАД: currencyCode, customerOkato, customerOkatoCode, demandEndDate{date,time,timezone}, eisNumber, etpNumber, isCloseOffer, isDeposit, isElectronicOffer, isJointOffer, isOnlyForAuthorizedUser, isOnlyForInvitedUser, isOnlyRadMarket, isPurchaseInESSMSP, isQuantityUndefinable, isSmsp, isSubcontractor, lotNumber, offerType, offerUuid, organizationOkatoCode, organizationShortTitle, organizationTitle, price, priceInfo, publicationDate{date,time,timezone}, purchaseCategory, purchaseCategoryCode, purchaseMethod, regionOkato, regionOkatoCode, sectionCode, status, statusGroup, title, titleOffer, uuid
+2026-12-16 22:27:13,538 INFO Поля B2B-Center: additional_stage, date_actual, date_published, description, is_favorite, is_participant, is_recommended, is_simple_purchase, org_name_short, org_name_url, price, region, regions_count, snippet, sphinx_id, tags, tags_list, time_rest, trade_id, url, volume{count,type,units}
+2026-12-16 22:27:13,539 INFO Поля Bidzaar: acceptanceEndDate, companyId, companyName, deliveryAddresses, favorite, finishDate, id, name, number, openType, participantBusinessStatus, procedureType, publishDate, status, tradingType
+2026-12-16 22:27:13,567 INFO Итоги: проверено 0, отправлено протоколов 0
+2026-12-16 22:27:22,747 INFO Регион определён у 695 из 788 закупок; по адресу из названия — 18 (геокодер: новых запросов 8, из кэша 55)
+2026-12-16 22:27:24,208 INFO Архив завершённых: 17 (новых 0)
+2026-12-16 22:27:24,210 INFO Итого 788 закупок (новых 0, сохранено со старых площадок 183, отброшено не из России 119). Не ответили: ЕИС, Tender.Pro
