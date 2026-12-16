@@ -107,6 +107,7 @@ a{color:var(--blueink)}
 .ailist .w{display:block;color:var(--mute);font-size:12.5px;margin-top:3px}
 .ailist .m{display:block;color:var(--faint);font-size:12px;margin-top:2px}
 .aierr{color:var(--red);font-size:13px;margin-top:8px}
+.findbox{border-top:1px dashed var(--line)}
 .ainote{margin:0;padding:10px 18px;background:var(--zone);border-bottom:1px solid var(--line);font-size:13.5px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 .card{border-top:1px solid var(--line);padding-top:16px}
 .card h3{font:600 16px/1.35 "Golos Text",sans-serif;margin:0 0 4px}
@@ -553,9 +554,10 @@ function perRange(){const f=$("fFrom").value,to=$("fTo").value;return{from:f?new
 function filtered(o={}){
  const q=$("q").value.trim().toLowerCase(),fp=$("fPlat").value,fr=$("fReg").value,ft=$("fTpl").value,fl=$("fLaw").value,ex=$("excl").checked,uo=!o.noQuick&&$("unseen").checked,ho=!o.noQuick&&hotOnly;
  const pr=o.noPeriod?{from:null,to:null}:perRange(),past=$("past").checked;
- let a=tenders.filter(t=>{
+ const xq=q.length>=3?extraT():[];
+ let a=(xq.length?tenders.concat(xq):tenders).filter(t=>{
   const dl=daysLeft(t.deadline);
-  if(!past&&dl!=null&&dl<0&&!isTracked(t)&&tab!=="results")return false;
+  if(!past&&dl!=null&&dl<0&&!isTracked(t)&&tab!=="results"&&!t.arch)return false;
   if(!ex&&excluded(t))return false;
   if(uo&&seen.has(t.id))return false;
   if(ho&&!(dl!=null&&dl>=0&&dl<=2))return false;
@@ -645,7 +647,11 @@ function renderList(){
  for(const b of document.querySelectorAll(".seg [data-v]"))b.setAttribute("aria-pressed",String(b.dataset.v===view));
  if(isMap&&tenders.length){$("more").hidden=true;renderMap(a);return}
  if(!tenders.length){$("list").innerHTML=`<div class="empty">Закупок пока нет. Напишите Claude в чате «обнови тендеры» — он прогонит активные шаблоны и добавит найденное сюда.</div>`;$("more").hidden=true;return}
- $("list").innerHTML=a.length?a.slice(0,shown).map(row).join(""):`<div class="empty">Ничего не подходит под фильтры.</div>`;
+ const qv=$("q").value.trim(),isNum=/^[\dA-Za-zА-Яа-я\-\/.]*\d{6,}[\dA-Za-zА-Яа-я\-\/.]*$/.test(qv);
+ if(qv.length>=3)loadExtra();
+ $("list").innerHTML=(a.length?a.slice(0,shown).map(row).join(""):`<div class="empty">Ничего не подходит под фильтры.${extraBusy?" Ищу в архиве завершённых…":""}</div>`)+
+  (isNum&&!a.some(t=>norm(t.number)===norm(qv))?`<div class="empty findbox">${findWait[norm(qv)]?`Робот ищет № ${esc(qv)} на площадках (ЕИС, затем остальные) — результат появится здесь через 2–5 минут.`:findMiss.has(norm(qv))?`№ ${esc(qv)} не найден ни на одной площадке. Проверьте номер.`:`Закупки № ${esc(qv)} нет в радаре и в архиве завершённых. <button type="button" class="btn sm" id="findBtn">Найти на площадках</button>`}</div>`:"");
+ const fb=$("findBtn");if(fb)fb.onclick=()=>findOnPlatforms(qv);
  $("more").hidden=a.length<=shown;
 }
 function renderAll(){renderTpls();renderList();renderSide();if(meta.lastRun)$("lastRun").textContent="Обновлено "+new Date(meta.lastRun).toLocaleString("ru-RU",{day:"numeric",month:"long",hour:"2-digit",minute:"2-digit"})+(meta.source?", площадок: "+meta.source.split(",").length:"");$("lastRun").title=meta.source?"Источники: "+meta.source:""}
@@ -717,7 +723,7 @@ $("pres").addEventListener("click",e=>{const b=e.target.closest("[data-per]");if
 $("tabs").addEventListener("click",e=>{const b=e.target.closest("[data-tab]");if(b){tab=b.dataset.tab;shown=40;renderList()}});
 $("more").onclick=()=>{shown+=40;renderList()};
 async function patch(id,data){
- const t=tenders.find(x=>x.id===id);if(!t)return;data={...data,updatedAt:new Date().toISOString()};Object.assign(t,data);
+ const t=findT(id);if(!t)return;data={...data,updatedAt:new Date().toISOString()};Object.assign(t,data);
  local[id]={...(local[id]||{}),...data};saveLocal();ghQueue();
  if(!live)return;
  const st={...(state[id]||{}),...data};state[id]=st;
@@ -756,7 +762,7 @@ function renderSide(){renderAi();renderCard();
   $("aiReset").onclick=()=>{aiOnly=false;renderAll()}}else n.hidden=true;
  if(selTid){const r=document.querySelector(`.row[data-id="${CSS.escape(selTid)}"]`);if(r)r.classList.add("selrow")}}
 function renderCard(){
- const t=tenders.find(x=>x.id===selTid),box=$("card");
+ const t=findT(selTid),box=$("card");
  if(!t){box.innerHTML=`<h4>Карточка закупки</h4><p class="hint">Нажмите на закупку в списке (не на ссылку) — здесь появятся все данные, пометка, заметка и протоколы.</p>`;return}
  const st=t.status||"new",L=lab(st),dl=daysLeft(t.deadline),num=String(t.number||""),isGov=/^\d{11,19}$/.test(num);
  const hasPrice=t.price!=null&&t.price!==""&&isFinite(Number(t.price));
@@ -882,6 +888,33 @@ note — одна фраза по-русски: как понят запрос.`
   aiRes={q,ids:ids.slice(0,300),why,note:(f.note||"")+` Найдено ${ids.length} из ${list.length}.`};aiRank=new Map(aiRes.ids.map((id,i)=>[id,i]));aiOnly=ids.length>0;aiErr="";
  }catch(e){aiErr=e.message||"Нет связи с Google — проверьте интернет."}
  finally{clearInterval(tick);aiBusy=false;aiProg="";renderAll()}}
+
+/* архив завершённых закупок и поиск по номеру на площадках */
+let archT=null,foundT=[],extraBusy=false,extraAt=0,findWait={},findMiss=new Set(),findTimer=null,foundUpd="";
+const norm=s=>String(s||"").toLowerCase().replace(/[^0-9a-zа-я]/g,"");
+function findT(id){return tenders.find(x=>x.id===id)||(archT||[]).find(x=>x.id===id)||foundT.find(x=>x.id===id)}
+function extraT(){const ids=new Set(tenders.map(t=>t.id)),m=new Map();
+ for(const t of [...foundT,...(archT||[])])if(!ids.has(t.id)&&!m.has(t.id)){const l=local[t.id];m.set(t.id,l?Object.assign(t,{status:l.status||t.status,note:l.note||t.note}):t)}
+ return[...m.values()]}
+async function getEnc(name){const r=await fetch(name+"?t="+Date.now(),{cache:"no-store"});if(!r.ok)return null;return decObj(await r.json())}
+async function loadExtra(force){if(extraBusy||(!force&&archT&&Date.now()-extraAt<300000)||!aesKey)return;extraBusy=true;
+ try{const [a,f]=await Promise.all([getEnc("archive.enc.json").catch(()=>null),getEnc("found.enc.json").catch(()=>null)]);
+  archT=((a&&a.tenders)||[]).map(t=>({...t,arch:1,status:t.status||"new"}));
+  foundT=((f&&f.tenders)||[]).map(t=>({...t,arch:1,status:t.status||"new"}));
+  if(f){if(f.updated&&f.updated!==foundUpd){for(const n of f.notFound||[])if(findWait[norm(n)]){findMiss.add(norm(n));delete findWait[norm(n)]}
+   for(const t of foundT)delete findWait[norm(t.number)];foundUpd=f.updated}}
+  }catch{}finally{if(!archT)archT=[];extraAt=Date.now();extraBusy=false;if($("q").value.trim().length>=3)renderList()}}
+async function findOnPlatforms(num){
+ if(!ghTok){toast("Нужна синхронизация пометок (токен GitHub в «Пометки ⚙») — через неё сайт передаёт запрос роботу");return}
+ const k=norm(num);findWait[k]=Date.now();findMiss.delete(k);renderList();
+ try{let sha=null,nums=[];const g=await ghApi("requests/find.json?ref=main");
+  if(g.ok){const j=await g.json();sha=j.sha;try{nums=JSON.parse(atob(j.content.replace(/\n/g,""))).numbers||[]}catch{}}
+  if(!nums.includes(num))nums.push(num);
+  const r=await ghApi("requests/find.json",{method:"PUT",body:JSON.stringify({message:"Поиск по номеру с сайта",content:btoa(JSON.stringify({numbers:nums,at:new Date().toISOString()})),branch:"main",...(sha?{sha}:{})})});
+  if(!r.ok)throw new Error(r.status);toast("Запрос отправлен роботу — ищу на площадках")}
+ catch(e){delete findWait[k];renderList();toast("Не удалось отправить запрос роботу ("+(e.message||"нет связи")+")");return}
+ clearInterval(findTimer);const t0=Date.now();
+ findTimer=setInterval(()=>{if(!Object.keys(findWait).length||Date.now()-t0>600000){clearInterval(findTimer);for(const x in findWait)delete findWait[x];renderList();return}loadExtra(true)},20000)}
 
 /* данные */
 let base=[],legacy=[],state={},enc=null,snap=null;

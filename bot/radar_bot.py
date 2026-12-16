@@ -15,7 +15,7 @@ import argparse, datetime, fcntl, json, logging, os, re, subprocess, sys, time, 
 import requests
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from radar.crypto import decrypt_file, encrypt_obj, file_salt
-from radar import notify, diag, tgbot, sheet
+from radar import notify, diag, tgbot, sheet, archive
 from radar.matcher import Matcher, derive_queries
 from radar import sources as S
 from radar.geo import foreign_reason, locate
@@ -183,6 +183,19 @@ def main():
             tgbot.process_inbox(base)  # команды из Telegram-группы — раз в 2 минуты, даже во время прогона
         except Exception as e:
             log.warning('Telegram: команды не обработаны: %s', diag.redact(str(e))[:300])
+        pf = archive.pending(slug) if os.environ.get('RADAR_PASSWORD') else None
+        if pf:  # «Найти на площадках» с сайта: поиск закупки по номеру, в том числе завершённой
+            nums, sha = pf
+            try:
+                n, miss = archive.lookup(slug, os.environ['RADAR_PASSWORD'], nums, S, to_tender, S.eis_any_stage)
+                log.info('Поиск по номеру %s: найдено %d, не найдено %s', ', '.join(nums), n, ', '.join(miss) or '—')
+            except Exception as e:
+                log.warning('Поиск по номеру не удался: %s', diag.redact(str(e))[:300])
+            try:
+                requests.delete(archive._api(slug, archive.FIND), headers=archive._hdr(),
+                                json={'message': 'Поиск по номеру выполнен', 'sha': sha, 'branch': 'main'}, timeout=30)
+            except requests.RequestException:
+                pass
         if not requested(slug):
             return  # тихо выходим: журнал прошлого прогона не трогаем
     logfile = None
@@ -432,12 +445,21 @@ def run(a, slug, logfile=None):
         sys.exit('Ни одна площадка не ответила — данные не трогаю')
     out = os.path.join(repo, 'data.enc.json')
     json.dump(encrypt_obj(data, pw, file_salt(out)), open(out, 'w'))
+    # архив завершённых закупок — для поиска по номеру и словам на сайте
+    arc_path = os.path.join(repo, 'archive.enc.json')
+    try:
+        old_arc = decrypt_file(arc_path, pw).get('tenders', []) if os.path.exists(arc_path) else []
+    except Exception:
+        old_arc = []
+    arc, arc_new = archive.update(old_arc, [t for t in old.get('tenders', []) if not foreign_reason(t)], tenders, stamp)
+    json.dump(encrypt_obj({'tenders': arc}, pw, file_salt(out)), open(arc_path, 'w'))
+    log.info('Архив завершённых: %d (новых %d)', len(arc), arc_new)
     log.info('Итого %d закупок (новых %d, сохранено со старых площадок %d, отброшено не из России %d). Не ответили: %s',
              len(tenders), new_count, kept, foreign, ', '.join(failed) or '—')
     if a.dry_run:
         log.info('dry-run: на GitHub не отправляю')
         return
-    files = ['data.enc.json', REQ]
+    files = ['data.enc.json', 'archive.enc.json', REQ]
     if os.path.exists(os.path.join(repo, REQ)):
         os.remove(os.path.join(repo, REQ))  # запрос с сайта выполнен
     # журнал прогона — в папку diag/ основной ветки (запасной путь, если ветка diag не создаётся)

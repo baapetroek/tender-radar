@@ -164,10 +164,12 @@ def is_open(d):
 EIS = 'https://zakupki.gov.ru'
 
 
-def _eis_page(s, q, page):
+def _eis_page(s, q, page, any_stage=False):
     p = {'searchString': q, 'morphology': 'on', 'search-filter': 'Дате размещения', 'pageNumber': page,
          'sortDirection': 'false', 'recordsPerPage': '_50', 'showLotsInfoHidden': 'false', 'sortBy': 'UPDATE_DATE',
          'fz44': 'on', 'fz223': 'on', 'ppRf615': 'on', 'af': 'on', 'currencyIdGeneral': '-1'}
+    if any_stage:  # поиск по номеру: и завершённые, и отменённые
+        p.update({'ca': 'on', 'pc': 'on', 'pa': 'on'})
     r = get(s, EIS + '/epz/order/extendedsearch/results.html?' + urlencode(p))
     soup = BeautifulSoup(r.text, 'html.parser')
     out = []
@@ -467,6 +469,12 @@ def etpgpb(s, kw, cu, inn):
                 break
             time.sleep(0.8)
     return res
+
+
+
+def eis_any_stage(s, number):
+    """Закупка ЕИС по номеру на любом этапе (для поиска завершённых с сайта)."""
+    return _eis_page(s, number, 1, any_stage=True)
 
 
 SOURCES = {
