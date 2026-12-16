@@ -44,10 +44,12 @@ if ! grep -q '^TELEGRAM_CHAT_ID=.' "$ENVF" 2>/dev/null || [ "${TG_SETUP:-0}" = 1
   read -rp "Настроить Telegram сейчас? [y/N] " ANS </dev/tty || ANS=n
   if [[ "$ANS" =~ ^[YyДд] ]]; then
     echo "1) В Telegram откройте @BotFather, отправьте /newbot и придумайте имя — он пришлёт токен бота."
+    echo "   Затем в @BotFather: /setprivacy → выберите бота → Disable (чтобы бот видел сообщения группы)."
     echo "Вставьте токен бота (символы не отображаются):"
     read -rs TT </dev/tty; echo
     sed -i '/^TELEGRAM_/d' "$ENVF"; echo "TELEGRAM_BOT_TOKEN=$TT" >> "$ENVF"
-    echo "2) Откройте своего нового бота в Telegram и отправьте ему любое сообщение (жду до 3 минут)…"
+    echo "2) Добавьте бота в рабочую группу и напишите там любое сообщение, например /start (жду до 3 минут)."
+    echo "   Если протоколы нужны только вам — напишите боту в личку."
     CID=$(TELEGRAM_BOT_TOKEN="$TT" "$BASE/venv/bin/python" "$BASE/repo/bot/radar_bot.py" --tg-link || true)
     unset TT
     if [ -n "$CID" ]; then

@@ -100,15 +100,21 @@ def tg_link():
         print('')
         return
     api = f'https://api.telegram.org/bot{tok}/'
+    private = None
     for _ in range(60):
         try:
             u = requests.get(api + 'getUpdates', params={'timeout': 5}, timeout=15).json()
             for x in reversed(u.get('result', [])):
-                msg = x.get('message') or x.get('channel_post') or {}
-                if msg.get('chat', {}).get('id'):
-                    print(msg['chat']['id'])
+                msg = x.get('message') or x.get('channel_post') or x.get('my_chat_member') or {}
+                chat = msg.get('chat') or {}
+                cid = (msg.get('migrate_to_chat_id') or chat.get('id'))
+                if not cid:
+                    continue
+                if chat.get('type') in ('group', 'supergroup', 'channel'):
+                    print(cid)  # группа важнее лички
                     return
+                private = private or cid
         except Exception:
             pass
         time.sleep(3)
-    print('')
+    print(private or '')
