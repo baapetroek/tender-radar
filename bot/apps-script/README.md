@@ -58,6 +58,14 @@ curl -fsSL https://raw.githubusercontent.com/baapetroek/tender-radar/main/bot/in
 На вопрос «Репозиторий и скрипт Google уже настроены?» ответьте `y`. Затем напишите в группе `/start`
 и подождите до 2 минут. Через 1–2 минуты после этого в группе появится пробное сообщение.
 
+## Обновление скрипта (новая версия Code.gs)
+1. Откройте скрипт на https://script.google.com → файл `Код.gs` → выделите всё (Ctrl+A) и удалите.
+2. Откройте https://raw.githubusercontent.com/baapetroek/tender-radar/main/bot/apps-script/Code.gs → Ctrl+A → Ctrl+C,
+   вставьте в редактор → сохраните (Ctrl+S).
+3. Вверху выберите функцию **setup** → **Run**. Если Google снова попросит доступ (например, к Google Диску) —
+   Review permissions → аккаунт → Advanced → Go to … (unsafe) → Allow.
+4. В Execution log — строка «Бот @… подключён … (версия N)».
+
 ## Если что-то не так
 - Ошибка в журнале скрипта при setup — в ней написано, какой токен не подошёл; исправьте свойство и снова «Выполнить».
 - Установщик пишет «нет доступа к репозиторию» — не сделан шаг 2.

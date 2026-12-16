@@ -11,10 +11,13 @@ def _key(pw, salt, it):
     return PBKDF2HMAC(algorithm=hashes.SHA256(), length=32, salt=salt, iterations=it).derive(pw.encode())
 
 
-def decrypt_file(path, pw):
-    E = json.load(open(path))
+def decrypt_obj(E, pw):
     b = base64.b64decode
     return json.loads(AESGCM(_key(pw, b(E['salt']), E['iter'])).decrypt(b(E['iv']), b(E['ct']), None))
+
+
+def decrypt_file(path, pw):
+    return decrypt_obj(json.load(open(path)), pw)
 
 
 def file_salt(path):

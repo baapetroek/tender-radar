@@ -7,13 +7,16 @@
  *
  * Свойства скрипта: TG_TOKEN — токен бота от @BotFather;
  *                   GH_TOKEN — токен GitHub с доступом только к репозиторию GH_REPO (Contents: Read and write);
- *                   GH_REPO  — необязательно, по умолчанию baapetroek/tender-radar-tg.
+ *                   GH_REPO  — необязательно, по умолчанию baapetroek/tender-radar-tg;
+ *                   FILES_FOLDER — необязательно, ID папки «05_Файлы закупок» на Google Диске.
+ * Файлы, присланные в группу с номером закупки в подписи, сохраняются в FILES_FOLDER/<номер>.
  * Один раз запустить функцию setup. Подробно — bot/apps-script/README.md.
  */
-var VERSION = '2';
+var VERSION = '3';
 var P = PropertiesService.getScriptProperties();
 var KEEP = 300;            // сколько последних сообщений хранить в in/queue.json
 var HEARTBEAT_MIN = 60;    // как часто обновлять status.json без событий
+var FILES_FOLDER = '1sftW9XUMe8TAqlAN3NzbxFEZcVecspEY'; // Tender-Radar/05_Файлы закупок
 var ALLOWED = ['sendMessage', 'editMessageText', 'deleteMessage', 'setMyCommands', 'sendChatAction', 'answerCallbackQuery', 'pinChatMessage'];
 
 function token_() {
@@ -66,6 +69,8 @@ function setup() {
   var r = gh_('get', '');
   if (r.getResponseCode() === 401) throw new Error('GitHub не принял GH_TOKEN — создайте токен заново.');
   if (r.getResponseCode() === 404) throw new Error('Нет доступа к репозиторию ' + repo_() + ': проверьте, что он создан и выбран в токене (Repository access), права Contents: Read and write.');
+  try { DriveApp.getFolderById(P.getProperty('FILES_FOLDER') || FILES_FOLDER).getName(); }
+  catch (e) { throw new Error('Нет доступа к папке «05_Файлы закупок» на Google Диске: ' + (e.message || e)); }
   tg_('deleteWebhook', {drop_pending_updates: false});
   ScriptApp.getProjectTriggers().forEach(function (t) {
     if (t.getHandlerFunction() === 'poll') ScriptApp.deleteTrigger(t);
@@ -74,7 +79,7 @@ function setup() {
   P.setProperty('BOT', JSON.stringify({username: me.result.username, privacy: !me.result.can_read_all_group_messages}));
   status_(true);
   poll();
-  Logger.log('Бот @' + me.result.username + ' подключён, репозиторий ' + repo_() + ' доступен.');
+  Logger.log('Бот @' + me.result.username + ' подключён, репозиторий ' + repo_() + ' и папка файлов на Диске доступны (версия ' + VERSION + ').');
   if (!me.result.can_read_all_group_messages) {
     Logger.log('Внимание: у бота включён privacy mode. В @BotFather: /setprivacy → @' + me.result.username +
       ' → Disable, потом удалите бота из группы и добавьте снова.');
@@ -130,9 +135,36 @@ function inbound_() {
   if (!r.result.length) return;
   var q = [], cur = gh_('get', 'in/queue.json', null, true);
   if (cur.getResponseCode() === 200) { try { q = JSON.parse(cur.getContentText()); } catch (e) { q = []; } }
-  r.result.forEach(function (u) { q.push(short_(u)); offset = u.update_id + 1; });
+  var fresh = r.result.map(short_);
+  fresh.forEach(function (x) { q.push(x); offset = x.id + 1; });
   ghPut_('in/queue.json', JSON.stringify(q.slice(-KEEP)), 'Сообщения из Telegram');
   P.setProperty('OFFSET', String(offset));
+  fresh.forEach(function (x) {
+    if (!x.file) return;
+    var m = (x.text || '').match(/[0-9A-Za-zА-Яа-я][0-9A-Za-zА-Яа-я_.\-]*\d{4,}[0-9A-Za-zА-Яа-я_.\-]*/);
+    if (!m) return; // без номера в подписи файл не сохраняем
+    try { saveFile_(x, m[0]); } catch (e) { status_(false, 'файл ' + x.file.name + ': ' + (e.message || e)); }
+  });
+}
+
+/** Файл из группы → Google Диск, папка FILES_FOLDER/<номер закупки>; ответ в группу со ссылкой. */
+function saveFile_(x, number) {
+  var root = DriveApp.getFolderById(P.getProperty('FILES_FOLDER') || FILES_FOLDER);
+  var name = number.replace(/[\\/:*?"<>|]/g, '_');
+  var it = root.getFoldersByName(name);
+  var folder = it.hasNext() ? it.next() : root.createFolder(name);
+  var reply = {chat_id: x.chat.id, reply_to_message_id: x.mid, allow_sending_without_reply: true, disable_web_page_preview: true};
+  if (x.file.size > 20 * 1024 * 1024) {
+    reply.text = 'Файл больше 20 МБ — Telegram не даёт боту его скачать. Положите его вручную в папку закупки: ' + folder.getUrl();
+    tg_('sendMessage', reply);
+    return;
+  }
+  var f = tg_('getFile', {file_id: x.file.id});
+  if (!f.ok) throw new Error('getFile: ' + f.description);
+  var blob = UrlFetchApp.fetch('https://api.telegram.org/file/bot' + token_() + '/' + f.result.file_path).getBlob().setName(x.file.name);
+  folder.createFile(blob);
+  reply.text = 'Файл «' + x.file.name + '» сохранён на Google Диск, папка закупки ' + name + ': ' + folder.getUrl();
+  tg_('sendMessage', reply);
 }
 
 /** Запросы сервера из out/ → Telegram. */

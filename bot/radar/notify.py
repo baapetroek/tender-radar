@@ -107,9 +107,9 @@ def tg_status():
     return r.json()
 
 
-def _text(t, r, plain=False):
+def _text(t, r, plain=False, protos=None, head='Итоги закупки'):
     e = (lambda x: x) if plain else html.escape
-    lines = [('Итоги закупки' if plain else '<b>Итоги закупки</b>'), e(t.get('title') or '')]
+    lines = [(head if plain else f'<b>{e(head)}</b>'), e(t.get('title') or '')]
     meta = ' · '.join(x for x in [('№ ' + str(t['number'])) if t.get('number') else '', t.get('platform') or '', t.get('customer') or ''] if x)
     if meta:
         lines.append(e(meta))
@@ -117,7 +117,7 @@ def _text(t, r, plain=False):
         lines.append('Этап: ' + e(r['stage']))
     if r.get('winner'):
         lines.append('Победитель: ' + e(r['winner']) + ((', ' + f"{r['winPrice']:,.2f}".replace(',', ' ').replace('.', ',') + ' ₽') if r.get('winPrice') else ''))
-    for p in r.get('protocols', [])[:4]:
+    for p in (r.get('protocols', []) if protos is None else protos)[:4]:
         name = (p.get('name') or 'Протокол') + (' от ' + p['date'] if p.get('date') else '')
         lines.append(f"{name}: {p['url']}" if plain else f'<a href="{html.escape(p["url"])}">{html.escape(name)}</a>')
     if t.get('url'):
@@ -151,13 +151,15 @@ def _download(sess, url):
         return None
 
 
-def send(t, r, sess):
+def send(t, r, sess, protos=None, head='Итоги закупки'):
+    """Сообщение о протоколах закупки. protos — какие протоколы прислать (по умолчанию все из r)."""
     sent = False
     chat = os.environ.get('TELEGRAM_CHAT_ID')
-    files = [f for f in (_download(sess, p['url']) for p in r.get('protocols', [])[:2]) if f]
+    protos = r.get('protocols', []) if protos is None else protos
+    files = [f for f in (_download(sess, p['url']) for p in protos[:2]) if f]
     if tg_ready() and chat:
         try:
-            tg_call('sendMessage', {'chat_id': chat, 'text': _text(t, r), 'parse_mode': 'HTML', 'disable_web_page_preview': True})
+            tg_call('sendMessage', {'chat_id': chat, 'text': _text(t, r, protos=protos, head=head), 'parse_mode': 'HTML', 'disable_web_page_preview': True})
             for name, data in files:
                 try:
                     tg_document(chat, name, data)
@@ -170,10 +172,10 @@ def send(t, r, sess):
     if host and to:
         try:
             m = EmailMessage()
-            m['Subject'] = 'Итоги: ' + (t.get('title') or '')[:120]
+            m['Subject'] = head + ': ' + (t.get('title') or '')[:120]
             m['From'] = os.environ.get('SMTP_USER') or to
             m['To'] = to
-            m.set_content(_text(t, r, plain=True))
+            m.set_content(_text(t, r, plain=True, protos=protos, head=head))
             for name, data in files:
                 m.add_attachment(data, maintype='application', subtype='octet-stream', filename=name)
             port = int(os.environ.get('SMTP_PORT') or 465)

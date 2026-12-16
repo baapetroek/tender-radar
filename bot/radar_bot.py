@@ -15,7 +15,7 @@ import argparse, datetime, fcntl, json, logging, os, re, subprocess, sys, time, 
 import requests
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from radar.crypto import decrypt_file, encrypt_obj, file_salt
-from radar import notify, diag
+from radar import notify, diag, tgbot
 from radar.matcher import Matcher, derive_queries
 from radar import sources as S
 from radar.geo import foreign_reason, locate
@@ -25,6 +25,7 @@ PREFIX = {'ЕИС': 'eis', 'ТЭК-Торг': 'tek', 'РАД': 'rad', 'B2B-Cente
 KEEP_DAYS_AFTER_DEADLINE = 3
 MAX_RESULT_CHECKS = 40
 RECHECK_HOURS = 6
+TRACK_DAYS = 60  # сколько дней после окончания подачи искать новые протоколы
 
 
 def now():
@@ -172,17 +173,16 @@ def main():
     ap.add_argument('--if-requested', action='store_true', help='запустить прогон, только если на сайте нажали «Обновить»')
     a = ap.parse_args()
     slug = os.environ.get('RADAR_REPO', 'baapetroek/tender-radar')
-    if a.if_requested and not requested(slug):
-        return  # тихо выходим: журнал прошлого прогона не трогаем
     logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)s %(message)s')
     base = os.environ.get('RADAR_BASE', '/opt/tender-radar')
-    logfile = os.path.join(base, 'last-run.log')
-    try:
-        fh = logging.FileHandler(logfile, mode='w', encoding='utf-8')
-        fh.setFormatter(logging.Formatter('%(asctime)s %(levelname)s %(message)s'))
-        logging.getLogger().addHandler(fh)
-    except OSError:
-        logfile = None
+    if a.if_requested:
+        try:
+            tgbot.process_inbox(base)  # команды из Telegram-группы — раз в 2 минуты, даже во время прогона
+        except Exception as e:
+            log.warning('Telegram: команды не обработаны: %s', diag.redact(str(e))[:300])
+        if not requested(slug):
+            return  # тихо выходим: журнал прошлого прогона не трогаем
+    logfile = None
     for h in logging.getLogger().handlers:
         h.addFilter(diag.Redact())
 
@@ -211,10 +211,24 @@ def main():
         except OSError:
             log.info('Прогон уже идёт — этот запуск пропускаю')
             return
+    # журнал открываем только после захвата блокировки: пропущенный запуск не должен затирать журнал идущего прогона
+    logfile = os.path.join(base, 'last-run.log')
+    try:
+        fh = logging.FileHandler(logfile, mode='w', encoding='utf-8')
+        fh.setFormatter(logging.Formatter('%(asctime)s %(levelname)s %(message)s'))
+        fh.addFilter(diag.Redact())
+        logging.getLogger().addHandler(fh)
+    except OSError:
+        logfile = None
     if a.if_requested:
         log.info('Запуск по кнопке «Обновить» на сайте')
     try:
         run(a, slug, logfile)
+    except BaseException as e:
+        if not isinstance(e, KeyboardInterrupt) and not a.dry_run:
+            tgbot.say('Робот: прогон завершился с ошибкой — ' + diag.redact(str(e) or type(e).__name__)[:300] +
+                      '\nДанные на сайте остались от прошлого прогона.')
+        raise
     finally:
         if logfile and not a.dry_run and os.environ.get('GITHUB_TOKEN'):
             try:
@@ -242,11 +256,12 @@ def run(a, slug, logfile=None):
         old = {'tenders': [], 'meta': {}}
     old_by_id = {t['id']: t for t in old.get('tenders', [])}
     # пометки пользователя (сайт сохраняет их в state.enc.json)
-    tracked, marked = set(), set()
+    tracked, marked, items = set(), set(), {}
     try:
         st = decrypt_file(os.path.join(repo, 'state.enc.json'), pw)
         trk_labels = {l['id'] for l in st.get('labels', []) if l.get('track')}
-        tracked = {i for i, v in (st.get('items') or {}).items() if v.get('status') in trk_labels}
+        items = st.get('items') or {}
+        tracked = {i for i, v in items.items() if v.get('status') in trk_labels}
         marked = {i for i, v in (st.get('items') or {}).items() if (v.get('status') or 'new') != 'new' or v.get('note')}
         log.info('Пометки: отслеживается %d закупок', len(tracked))
     except FileNotFoundError:
@@ -259,7 +274,7 @@ def run(a, slug, logfile=None):
 
     want = [x.strip() for x in a.sources.split(',') if x.strip()] or list(S.SOURCES)
     stamp = now()
-    fresh, ok, failed, stats = {}, [], [], {}
+    fresh, ok, failed, stats, errors = {}, [], [], {}, {}
     foreign = 0
     for name in want:
         fn = S.SOURCES.get(name)
@@ -271,6 +286,7 @@ def run(a, slug, logfile=None):
             raw = fn(S.session(), kw, cu, inn)
         except Exception as e:
             log.error('%s: ошибка %s', name, e)
+            errors[name] = str(e)
             log.info(traceback.format_exc(limit=4))
             failed.append(name)
             continue
@@ -290,8 +306,9 @@ def run(a, slug, logfile=None):
                 t['foundAt'] = prev.get('foundAt') or stamp
                 if not t.get('published') and prev.get('published'):
                     t['published'] = prev['published']
-                if prev.get('result'):
-                    t['result'] = prev['result']
+                for k in ('result', 'remind'):
+                    if prev.get(k):
+                        t[k] = prev[k]
                 t['templateIds'] = sorted(set(t['templateIds']) | set(fresh.get(t['id'], {}).get('templateIds', [])))
             fresh[t['id']] = t
             n += 1
@@ -321,7 +338,7 @@ def run(a, slug, logfile=None):
         else:
             t.pop('pinned', None)
 
-    # Итоги отслеживаемых закупок
+    # Протоколы отслеживаемых закупок («Отследить», «Участвуем»): присылаем каждый новый протокол
     sent = checked = 0
     now_utc = datetime.datetime.now(datetime.timezone.utc)
     s_res = S.session()
@@ -329,10 +346,16 @@ def run(a, slug, logfile=None):
         if checked >= MAX_RESULT_CHECKS:
             break
         r = t.get('result') or {}
-        if r.get('sentAt') and r.get('protocols'):
-            continue
         if S.is_open(t.get('deadline')):
-            continue  # подача ещё идёт — итогов нет
+            continue  # подача ещё идёт — протоколов нет
+        try:
+            dl = datetime.datetime.fromisoformat((t.get('deadline') or '').replace('Z', '+00:00'))
+            if dl.tzinfo is None:
+                dl = dl.replace(tzinfo=S.MSK)
+            if now_utc - dl > datetime.timedelta(days=TRACK_DAYS):
+                continue  # давно закрыта — больше не проверяем
+        except ValueError:
+            pass
         if r.get('checkedAt'):
             try:
                 age = now_utc - datetime.datetime.fromisoformat(r['checkedAt'].replace('Z', '+00:00'))
@@ -348,10 +371,14 @@ def run(a, slug, logfile=None):
             nr = {'stage': r.get('stage', ''), 'protocols': r.get('protocols', [])}
         nr = {**r, **{k: v for k, v in nr.items() if v}}
         nr['checkedAt'] = stamp
-        if nr.get('protocols') and not nr.get('sentAt'):
+        done = set(r.get('sentUrls') or ([p['url'] for p in r.get('protocols', [])] if r.get('sentAt') else []))
+        new_p = [p for p in nr.get('protocols', []) if p['url'] not in done]
+        if new_p:
             nr.setdefault('foundAt', stamp)
-            if notify.configured() and notify.send(t, nr, s_res):
+            head = 'Итоги закупки' if any(p.get('final') for p in new_p) else 'Новый протокол по закупке'
+            if notify.configured() and notify.send(t, nr, s_res, protos=new_p, head=head):
                 nr['sentAt'] = stamp
+                nr['sentUrls'] = sorted(done | {p['url'] for p in new_p})
                 sent += 1
         t['result'] = nr
         time.sleep(1)
@@ -359,6 +386,12 @@ def run(a, slug, logfile=None):
         log.info('Итоги: проверено %d, отправлено протоколов %d', checked, sent)
 
     tenders = sorted(fresh.values(), key=lambda t: t.get('deadline') or '9999')
+    if not a.dry_run:
+        try:
+            tgbot.remind(tenders, items, stamp)
+            tgbot.report_failures(failed, errors, (old.get('meta') or {}).get('failed'))
+        except Exception as e:
+            log.warning('Telegram: %s', e)
     located = 0
     for t in tenders:  # регион и город для карты на сайте
         g = locate(t)
