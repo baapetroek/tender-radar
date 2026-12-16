@@ -104,11 +104,14 @@ def push(repo, files, msg):
 
 def vault_load():
     """Логины площадок из vault.enc.json (мастер-пароль VAULT_PASSWORD): список {platform, url, login, password, note}."""
+    tok, slug = os.environ.get('GITHUB_TOKEN'), os.environ.get('RADAR_REPO', 'baapetroek/tender-radar')
     pw = os.environ.get('VAULT_PASSWORD')
+    if not pw:  # мастер-пароль, переданный с сайта (зашифрован ключом сервера)
+        from radar import serverkey
+        pw = serverkey.vault_password(slug, os.environ.get('RADAR_DIR', '/opt/tender-radar/repo'))
     if not pw:
         return None
     E = None
-    tok, slug = os.environ.get('GITHUB_TOKEN'), os.environ.get('RADAR_REPO', 'baapetroek/tender-radar')
     if tok:  # свежая версия прямо с GitHub (сохранили на сайте минуту назад — локальная копия может отставать)
         try:
             r = requests.get(f'https://api.github.com/repos/{slug}/contents/vault.enc.json', params={'ref': 'main'}, timeout=30,
@@ -127,14 +130,12 @@ def vault_load():
 
 
 def vault_check():
-    if not os.environ.get('VAULT_PASSWORD'):
-        return 'ERR:мастер-пароль не задан'
     try:
         rows = vault_load()
-    except Exception:
-        return 'ERR:мастер-пароль не подходит к хранилищу'
+    except Exception as e:
+        return 'ERR:' + (str(e) if 'vault-access' in str(e) else 'мастер-пароль не подходит к хранилищу')
     if rows is None:
-        return 'ERR:хранилища vault.enc.json ещё нет — создайте его на сайте («Логины площадок»)'
+        return 'ERR:нет мастер-пароля (передайте доступ с сайта: «Логины площадок» → «Дать доступ роботу») или хранилища vault.enc.json'
     from collections import Counter
     c = Counter(r.get('platform') or 'без названия' for r in rows)
     return 'OK:' + str(len(rows)) + ' записей: ' + ', '.join(f'{k} {v}' for k, v in c.most_common())
@@ -222,6 +223,11 @@ def main():
             tgbot.process_inbox(base)  # команды из Telegram-группы — раз в 2 минуты, даже во время прогона
         except Exception as e:
             log.warning('Telegram: команды не обработаны: %s', diag.redact(str(e))[:300])
+        try:
+            from radar import serverkey
+            serverkey.publish(slug)  # открытый ключ сервера — для передачи мастер-пароля с сайта
+        except Exception as e:
+            log.warning('Ключ сервера не выложен: %s', diag.redact(str(e))[:200])
         pf = archive.pending(slug) if os.environ.get('RADAR_PASSWORD') else None
         if pf:  # «Найти на площадках» с сайта: поиск закупки по номеру, в том числе завершённой
             nums, sha = pf
@@ -336,6 +342,11 @@ def run(a, slug, logfile=None):
     except Exception as e:
         log.warning('Не удалось прочитать пометки: %s', e)
     matcher = Matcher(templates)
+    try:
+        vc = vault_check()
+        log.info('Логины площадок: %s', vc[3:] if vc.startswith('OK:') else 'нет доступа (' + vc[4:] + ')')
+    except Exception as e:
+        log.info('Логины площадок: проверка не удалась (%s)', type(e).__name__)
     kw, cu, inn = derive_queries(templates)
     log.info('Шаблонов: %d, запросов: ключевые слова %d, заказчики %d, ИНН %d', len(templates), len(kw), len(cu), len(inn))
 
