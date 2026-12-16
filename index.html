@@ -131,9 +131,10 @@ a{color:var(--blueink)}
 .mnone{margin:0;padding:10px 18px 14px;font-size:13px;color:var(--mute);border-top:1px solid var(--line)}
 .lnk{border:0;background:none;padding:0;color:var(--blueink);font:inherit;cursor:pointer;text-decoration:underline}
 .leaflet-container{font-family:"Golos Text",system-ui,sans-serif}
-.leaflet-tile-pane{filter:saturate(.55)}
-:root[data-theme=dark] .leaflet-tile-pane{filter:invert(1) hue-rotate(180deg) saturate(.5) brightness(.9) contrast(.9)}
-@media (prefers-color-scheme:dark){:root:not([data-theme=light]) .leaflet-tile-pane{filter:invert(1) hue-rotate(180deg) saturate(.5) brightness(.9) contrast(.9)}}
+.osm-raster{filter:saturate(.55)}
+:root[data-theme=dark] .osm-raster{filter:invert(1) hue-rotate(180deg) saturate(.5) brightness(.9) contrast(.9)}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]) .osm-raster{filter:invert(1) hue-rotate(180deg) saturate(.5) brightness(.9) contrast(.9)}}
+.leaflet-gl-layer{z-index:1}
 #fReg{max-width:200px}
 #fPlat{max-width:170px}
 @media(max-width:900px){.mapw{grid-template-columns:1fr}#map{height:60vh}.mside{border-left:0;border-top:1px solid var(--line);height:auto;max-height:none}}
@@ -755,6 +756,26 @@ function loadLeaflet(){if(window.L&&L.markerClusterGroup)return Promise.resolve(
  const js=s=>new Promise((ok,no)=>{const e=document.createElement("script");e.src=s;e.onload=ok;e.onerror=no;document.head.appendChild(e)});
  css("vendor/leaflet.css");css("vendor/MarkerCluster.css");
  leafletP=js("vendor/leaflet.js").then(()=>js("vendor/leaflet.markercluster.js")).catch(e=>{leafletP=null;throw e});return leafletP}
+let vecP=null;
+function loadVector(){if(window.maplibregl&&L.maplibreGL)return Promise.resolve();if(vecP)return vecP;
+ const l=document.createElement("link");l.rel="stylesheet";l.href="vendor/maplibre-gl.css";document.head.appendChild(l);
+ const js=s=>new Promise((ok,no)=>{const e=document.createElement("script");e.src=s;e.onload=ok;e.onerror=no;document.head.appendChild(e)});
+ vecP=js("vendor/maplibre-gl.js").then(()=>js("vendor/leaflet-maplibre-gl.js"));return vecP}
+const OSM_ATTR='&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">участники OpenStreetMap</a>';
+const vecStyle=()=>"https://tiles.openfreemap.org/styles/"+(isDark()?"dark":"positron");
+let baseLayer=null;
+function rasterBase(){if(baseLayer)baseLayer.remove();baseLayer=L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",{maxZoom:19,className:"osm-raster",attribution:OSM_ATTR}).addTo(mapObj)}
+function addBase(){
+ // векторная карта OpenFreeMap (чёткая на любом зуме, быстрая); если не загрузилась за 8 с — растровая OpenStreetMap
+ loadVector().then(()=>{
+  const gl=L.maplibreGL({style:vecStyle(),attributionControl:false});
+  const ATTR='<a href="https://openfreemap.org" target="_blank" rel="noopener">OpenFreeMap</a> '+OSM_ATTR;
+  let ok=false;const fail=()=>{if(!ok&&baseLayer===gl){mapObj.attributionControl.removeAttribution(ATTR);rasterBase()}};
+  if(baseLayer)baseLayer.remove();baseLayer=gl.addTo(mapObj);mapObj.attributionControl.addAttribution(ATTR);
+  const m=gl.getMaplibreMap();m.once("load",()=>{ok=true});m.on("error",e=>{if(!ok&&e&&e.error&&/style|Failed to fetch|WebGL/i.test(String(e.error.message||e.error)))fail()});
+  setTimeout(fail,8000);
+  matchMedia("(prefers-color-scheme: dark)").addEventListener("change",()=>{if(baseLayer===gl)m.setStyle(vecStyle())});
+ }).catch(rasterBase)}
 function mkIcon(n,r,sel){const s=n>=100?46:n>=10?38:32;return L.divIcon({className:"",html:`<div class="mk ${LV[r]}${sel?" sel":""}" style="width:${s}px;height:${s}px">${n}</div>`,iconSize:[s,s],iconAnchor:[s/2,s/2]})}
 function isDark(){const th=document.documentElement.dataset.theme;return th?th==="dark":matchMedia("(prefers-color-scheme: dark)").matches}
 function renderMap(a){
@@ -764,7 +785,7 @@ function renderMap(a){
  const mn=$("mapNone");mn.hidden=!none;mn.innerHTML=none?`Без региона: ${none} ${plural(none,["закупка","закупки","закупок"])} — <button type="button" class="lnk" data-reg="none">показать списком</button>`:"";
  loadLeaflet().then(()=>{
   if(!mapObj){mapObj=L.map("map",{worldCopyJump:true}).setView([60,80],3);mapObj.attributionControl.setPrefix('<a href="https://leafletjs.com" target="_blank" rel="noopener">Leaflet</a>');
-   L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",{maxZoom:19,attribution:'&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">участники OpenStreetMap</a>'}).addTo(mapObj)}
+   addBase()}
   if(mapLayer)mapLayer.remove();
   mapLayer=L.markerClusterGroup({showCoverageOnHover:false,maxClusterRadius:40,spiderfyOnMaxZoom:true,
    iconCreateFunction:c=>{let n=0,r=3;for(const m of c.getAllChildMarkers()){n+=m.options.n;r=Math.min(r,m.options.r)}return mkIcon(n,r)}});
