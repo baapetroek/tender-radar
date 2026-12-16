@@ -145,6 +145,7 @@ button.stat[data-q=all][aria-pressed=true]{box-shadow:none;border-color:var(--li
 .pres{display:flex;flex-wrap:wrap;gap:4px}
 .pres button{min-height:30px;padding:0 11px;border:1px solid var(--line);border-radius:999px;background:var(--panel);font-size:13px;color:var(--mute);cursor:pointer}
 .pres button:hover{color:var(--ink)}
+.pnote{flex-basis:100%;font-size:12.5px;color:var(--mute)}
 .pres button.on{background:var(--zone);border-color:var(--blue);color:var(--ink);font-weight:500}
 .stat.hot b{color:var(--red)}
 #mode{flex-basis:100%;margin:0;font-size:13px;color:var(--mute)}
@@ -317,14 +318,14 @@ button.stat[data-q=all][aria-pressed=true]{box-shadow:none;border-color:var(--li
     <select id="fPlat" aria-label="Площадка"><option value="">Все площадки</option></select>
     <select id="fReg" aria-label="Регион"><option value="">Все регионы</option></select>
     <select id="fLaw" aria-label="Тип торгов"><option value="">Любой тип</option><option>44-ФЗ</option><option>223-ФЗ</option><option>Коммерческие</option><option>Другие</option></select>
-    <select id="sort" aria-label="Сортировка"><option value="dl">Срок подачи: сначала ближайшие</option><option value="dlDesc">Срок подачи: сначала дальние</option><option value="priceDesc">Цена: по убыванию</option><option value="priceAsc">Цена: по возрастанию</option><option value="found">Сначала новые</option><option value="upd">Недавно отмеченные</option></select>
+    <select id="sort" aria-label="Сортировка"><option value="dl">Срок подачи: сначала ближайшие</option><option value="dlDesc">Срок подачи: сначала дальние</option><option value="priceDesc">Цена: по убыванию</option><option value="priceAsc">Цена: по возрастанию</option><option value="found">Дата объявления: сначала новые</option><option value="upd">Недавно отмеченные</option></select>
    </div>
    <div class="per">
-    <span class="perl">Период</span>
-    <select id="fPerBy" aria-label="Период считать по"><option value="found">появились в радаре</option><option value="dl">срок подачи</option></select>
-    <label>с <input type="date" id="fFrom" aria-label="Начало периода"></label>
-    <label>по <input type="date" id="fTo" aria-label="Конец периода"></label>
+    <span class="perl">Дата объявления</span>
+    <label>с <input type="date" id="fFrom" aria-label="Дата объявления: с"></label>
+    <label>по <input type="date" id="fTo" aria-label="Дата объявления: по"></label>
     <span class="pres" id="pres"><button type="button" data-per="1">Сегодня</button><button type="button" data-per="3">3 дня</button><button type="button" data-per="7">Неделя</button><button type="button" data-per="30">Месяц</button><button type="button" data-per="0">Всё время</button></span>
+    <span class="pnote" id="perNote" hidden></span>
    </div>
    <div class="trow">
     <div class="toggles">
@@ -492,17 +493,17 @@ function renderTpls(){
  const sel=$("fTpl"),v=sel.value;sel.innerHTML=`<option value="">Все шаблоны</option>`+tpls.map(t=>`<option value="${esc(t.id)}">${esc(t.name)}</option>`).join("");sel.value=v;
 }
 let hotOnly=false;
-function perRange(){const by=$("fPerBy").value,f=$("fFrom").value,to=$("fTo").value;return{by,from:f?new Date(f+"T00:00:00").getTime():null,to:to?new Date(to+"T23:59:59.999").getTime():null}}
+function perRange(){const f=$("fFrom").value,to=$("fTo").value;return{from:f?new Date(f+"T00:00:00").getTime():null,to:to?new Date(to+"T23:59:59.999").getTime():null}}
 function filtered(o={}){
  const q=$("q").value.trim().toLowerCase(),fp=$("fPlat").value,fr=$("fReg").value,ft=$("fTpl").value,fl=$("fLaw").value,ex=$("excl").checked,uo=!o.noQuick&&$("unseen").checked,ho=!o.noQuick&&hotOnly;
- const pr=perRange(),perPast=pr.by==="dl"&&pr.from!=null&&pr.from<Date.now(),past=$("past").checked||perPast;
+ const pr=o.noPeriod?{from:null,to:null}:perRange(),past=$("past").checked;
  let a=tenders.filter(t=>{
   const dl=daysLeft(t.deadline);
   if(!past&&dl!=null&&dl<0&&!isTracked(t)&&tab!=="results")return false;
   if(!ex&&excluded(t))return false;
   if(uo&&seen.has(t.id))return false;
   if(ho&&!(dl!=null&&dl>=0&&dl<=2))return false;
-  if(pr.from!=null||pr.to!=null){const v=Date.parse(pr.by==="dl"?t.deadline:t.foundAt);if(!v||(pr.from!=null&&v<pr.from)||(pr.to!=null&&v>pr.to))return false}
+  if(pr.from!=null||pr.to!=null){const v=Date.parse(t.published);if(!v||(pr.from!=null&&v<pr.from)||(pr.to!=null&&v>pr.to))return false}
   if(tab==="active"&&isHidden(t))return false;
   if(tab==="results"&&!isTracked(t))return false;
   if(tab!=="active"&&tab!=="all"&&tab!=="results"&&(t.status||"new")!==tab)return false;
@@ -515,7 +516,7 @@ function filtered(o={}){
  const s=$("sort").value;
  const P=t=>{const v=Number(t.priceRub??t.price);return isFinite(v)&&v>0?v:null},D=t=>Date.parse(t.deadline)||null;
  const nl=(a,b,f)=>a==null&&b==null?0:a==null?1:b==null?-1:f(a,b);
- a.sort((x,y)=>s==="priceDesc"?nl(P(x),P(y),(a,b)=>b-a):s==="priceAsc"?nl(P(x),P(y),(a,b)=>a-b):s==="found"?String(y.foundAt||"").localeCompare(String(x.foundAt||"")):s==="upd"?String(y.updatedAt||"").localeCompare(String(x.updatedAt||"")):s==="dlDesc"?nl(D(x),D(y),(a,b)=>b-a):nl(D(x),D(y),(a,b)=>a-b));
+ a.sort((x,y)=>s==="priceDesc"?nl(P(x),P(y),(a,b)=>b-a):s==="priceAsc"?nl(P(x),P(y),(a,b)=>a-b):s==="found"?String(y.published||y.foundAt||"").localeCompare(String(x.published||x.foundAt||"")):s==="upd"?String(y.updatedAt||"").localeCompare(String(x.updatedAt||"")):s==="dlDesc"?nl(D(x),D(y),(a,b)=>b-a):nl(D(x),D(y),(a,b)=>a-b));
  return a;
 }
 function renderTabs(){
@@ -532,10 +533,12 @@ function updStats(){
  $("sHot").textContent=b.filter(t=>{const d=daysLeft(t.deadline);return d!=null&&d>=0&&d<=2}).length;
  const uo=$("unseen").checked;
  for(const el of document.querySelectorAll(".stats [data-q]"))el.setAttribute("aria-pressed",String(el.dataset.q==="new"?uo:el.dataset.q==="hot"?hotOnly:!uo&&!hotOnly));
- const pr=perRange();for(const el of document.querySelectorAll("#pres [data-per]"))el.classList.toggle("on",el.dataset.per===presetOf(pr));
+ const ps=presetOf();for(const el of document.querySelectorAll("#pres [data-per]"))el.classList.toggle("on",el.dataset.per===ps);
+ const nd=ps==="0"?0:filtered({noQuick:true,noPeriod:true}).filter(t=>!Date.parse(t.published)).length;
+ $("perNote").hidden=!nd;$("perNote").textContent=nd?`Ещё ${nd} ${plural(nd,["закупка","закупки","закупок"])} без даты объявления на площадке — при выбранном периоде они не показываются.`:"";
 }
 const ymd=k=>{const d=new Date();d.setDate(d.getDate()+k);return d.toLocaleDateString("sv")};
-function presetOf(pr){const f=$("fFrom").value,t=$("fTo").value;if(!f&&!t)return"0";for(const n of[1,3,7,30]){if(pr.by==="found"&&f===ymd(1-n)&&!t)return String(n);if(pr.by==="dl"&&f===ymd(0)&&t===ymd(n-1))return String(n)}return""}
+function presetOf(){const f=$("fFrom").value,t=$("fTo").value;if(!f&&!t)return"0";for(const n of[1,3,7,30])if(f===ymd(1-n)&&!t)return String(n);return""}
 function plural(n,f){n=Math.abs(n)%100;const m=n%10;return n>10&&n<20?f[2]:m>1&&m<5?f[1]:m==1?f[0]:f[2]}
 function dlCell(dl){
  if(dl==null)return `<div class="dlc none"><b>—</b><span>срок не указан</span></div>`;
@@ -563,7 +566,7 @@ function row(t){
   ${dlCell(dl)}
   <div class="mid"><h3>${kont?`<a href="${esc(kont)}" target="_blank" rel="noopener">${esc(t.title)}</a>`:esc(t.title)}</h3>
   <div class="cust">${esc(t.customer||"Заказчик не указан")}</div>
-  <div class="info">${t.law?`<span class="law">${esc(t.law)}</span>`:""}${t.platform?`<span>${esc(t.platform)}</span>`:""}${t.method?`<span>${esc(t.method)}</span>`:""}${num?`<span>№ ${esc(num)}</span>`:""}${placeOf(t)?`<span title="${esc(t.geo?t.geo.region:t.region)}">${esc(placeOf(t))}</span>`:""}${excluded(t)?`<span class="flag ex">слово-исключение</span>`:""}${tags}</div></div>
+  <div class="info">${t.law?`<span class="law">${esc(t.law)}</span>`:""}${t.platform?`<span>${esc(t.platform)}</span>`:""}${t.method?`<span>${esc(t.method)}</span>`:""}${num?`<span>№ ${esc(num)}</span>`:""}${Date.parse(t.published)?`<span title="Дата объявления закупки">объявлена ${esc(new Date(t.published).toLocaleDateString("ru-RU",{timeZone:"Europe/Moscow"}))}</span>`:""}${placeOf(t)?`<span title="${esc(t.geo?t.geo.region:t.region)}">${esc(placeOf(t))}</span>`:""}${excluded(t)?`<span class="flag ex">слово-исключение</span>`:""}${tags}</div></div>
   <div class="right"><div class="price${hasPrice?"":" na"}">${hasPrice?money(t.price,t.currency):"цена не указана"}</div>${t.priceRub&&t.currency&&t.currency!=="RUB"?`<div class="note">≈ ${money(t.priceRub)}</div>`:""}${t.advance?`<div class="note">Аванс ${esc(t.advance)}</div>`:""}
   ${t.deadline?`<div class="dl">до ${esc(fmtDl(t.deadline))}</div>`:""}</div>
   ${resultBox(t,L)}<div class="ctl"><select data-st aria-label="Пометка">${labels.map(l=>`<option value="${esc(l.id)}"${l.id===st?" selected":""}>${esc(l.name)}</option>`).join("")}${labels.some(l=>l.id===st)?"":`<option value="${esc(st)}" selected>${esc(st)}</option>`}</select>
@@ -646,12 +649,12 @@ $("dEis").onclick=()=>{const t=editing;if(!t)return;$("links").innerHTML=eisLink
 $("dDup").onclick=async()=>{const t=editing;if(!t||!live)return;const c={...t,id:"t"+Date.now().toString(36),name:t.name+" (копия)",lastRunAt:null,createdAt:new Date().toISOString()};delete c.inheritFrom;delete c.custDropInn;$("ov").hidden=true;await saveTpl(c);openEd(c)};
 
 /* фильтры и статусы */
-for(const id of["q","fTpl","fPlat","fReg","fLaw","sort","past","excl","unseen","fPerBy","fFrom","fTo"])$(id).addEventListener("input",()=>{shown=40;renderList()});
+for(const id of["q","fTpl","fPlat","fReg","fLaw","sort","past","excl","unseen","fFrom","fTo"])$(id).addEventListener("input",()=>{shown=40;renderList()});
 document.querySelector(".stats").addEventListener("click",e=>{const b=e.target.closest("[data-q]");if(!b)return;const q=b.dataset.q;
  if(q==="all"){$("unseen").checked=false;hotOnly=false}else if(q==="new")$("unseen").checked=!$("unseen").checked;else hotOnly=!hotOnly;
  shown=40;renderList()});
-$("pres").addEventListener("click",e=>{const b=e.target.closest("[data-per]");if(!b)return;const n=+b.dataset.per,by=$("fPerBy").value;
- if(!n){$("fFrom").value="";$("fTo").value=""}else if(by==="found"){$("fFrom").value=ymd(1-n);$("fTo").value=""}else{$("fFrom").value=ymd(0);$("fTo").value=ymd(n-1)}
+$("pres").addEventListener("click",e=>{const b=e.target.closest("[data-per]");if(!b)return;const n=+b.dataset.per;
+ if(!n){$("fFrom").value="";$("fTo").value=""}else{$("fFrom").value=ymd(1-n);$("fTo").value=""}
  shown=40;renderList()});
 $("tabs").addEventListener("click",e=>{const b=e.target.closest("[data-tab]");if(b){tab=b.dataset.tab;shown=40;renderList()}});
 $("more").onclick=()=>{shown+=40;renderList()};

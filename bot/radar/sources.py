@@ -1,6 +1,6 @@
 """Сборщики закупок с площадок. Каждый возвращает список словарей:
 n — номер, t — название, c — заказчик, inn, pr — цена, cur, d — окончание подачи (ISO, МСК), reg — регион,
-u — ссылка, law — тип торгов, m — способ/площадка."""
+u — ссылка, law — тип торгов, m — способ/площадка, pub — дата объявления (ISO, МСК)."""
 import re, time, html, datetime, logging
 from urllib.parse import urlencode, urljoin
 import requests
@@ -103,6 +103,40 @@ def ru_date(s, default_time='23:59'):
     return f'{m[3]}-{m[2]}-{m[1]}T{m[4] or default_time}:00+03:00'
 
 
+SAMPLE_KEYS = {}  # площадка → поля первой закупки (для журнала: проверить, откуда берётся дата объявления)
+
+
+def sample(name, x):
+    if name not in SAMPLE_KEYS and isinstance(x, dict):
+        SAMPLE_KEYS[name] = sorted(k + ('{' + ','.join(sorted(v)) + '}' if isinstance(v, dict) else '') for k, v in x.items())
+
+
+def any_date(v, default_time='00:00'):
+    """Дата из любого формата площадки → ISO с часовым поясом МСК (или '')."""
+    if not v:
+        return ''
+    if isinstance(v, dict):
+        d = v.get('date') or v.get('value') or ''
+        return f"{d}T{(v.get('time') or default_time)[:5]}:00+03:00" if re.match(r'\d{4}-\d\d-\d\d$', str(d)) else any_date(d, default_time)
+    if isinstance(v, (int, float)) and v > 1e9:
+        return datetime.datetime.fromtimestamp(v / 1000 if v > 1e11 else v, MSK).isoformat(timespec='seconds')
+    v = str(v).strip()
+    if re.match(r'\d{4}-\d\d-\d\d', v):
+        return v if 'T' in v or ' ' in v else v + 'T' + default_time + ':00+03:00'
+    return ru_date(v, default_time)
+
+
+def first_date(x, *keys):
+    for k in keys:
+        cur = x
+        for part in k.split('.'):
+            cur = cur.get(part) if isinstance(cur, dict) else None
+        d = any_date(cur)
+        if d:
+            return d
+    return ''
+
+
 def is_open(d):
     if not d:
         return True
@@ -143,13 +177,15 @@ def _eis_page(s, q, page):
                 v = blk.select_one('.registry-entry__body-href a') or blk.select_one('.registry-entry__body-href')
                 cust = ' '.join(v.get_text().split()) if v else ''
         price = b.select_one('.price-block__value')
-        dl = ''
+        dl = pub = ''
         for db in b.select('.data-block__title'):
+            v = db.find_next(class_='data-block__value')
             if 'Окончание' in db.get_text():
-                v = db.find_next(class_='data-block__value')
                 dl = ru_date(v.get_text() if v else '')
+            elif 'Размещено' in db.get_text():
+                pub = ru_date(v.get_text() if v else '', '00:00')
         lawtype = '44-ФЗ' if '44' in law else ('223-ФЗ' if '223' in law else ('615 ПП РФ' if '615' in law else law[:20]))
-        out.append(dict(n=number, t=title, c=cust, pr=num(price.get_text()) if price else None, cur='RUB', d=dl,
+        out.append(dict(n=number, t=title, c=cust, pr=num(price.get_text()) if price else None, cur='RUB', d=dl, pub=pub,
                         u=urljoin(EIS, a.get('href', '')), law=lawtype, m='ЕИС · ' + re.sub(r'^\S+\s*', '', law)))
     return out
 
@@ -174,11 +210,14 @@ def tektorg(s, kw, cu, inn):
             r = post(s, 'https://www.tektorg.ru/api/getProcedures', json={'params': {'name': q, 'page': page, 'sort': 'actual', 'limit': 50}})
             j = r.json()
             for x in j.get('data') or []:
+                sample('ТЭК-Торг', x)
                 sec = x.get('sectionAlias') or ''
                 res.append(dict(n=x.get('registryNumber'), t=x.get('title'), c=re.sub(r'^.*?«(.*)»$', r'\1', x.get('organizerName') or ''),
                                 inn=x.get('inn') or '', pr=num(x.get('sumPrice')), cur='RUB', d=(x.get('dates') or {}).get('dateEndRegistration') or '',
                                 u=f'https://www.tektorg.ru/{sec}/procedures/{x.get("id")}', law='44-ФЗ' if '44' in sec else '223-ФЗ / коммерческие',
-                                m='ТЭК-Торг · ' + (x.get('typeName') or '')))
+                                m='ТЭК-Торг · ' + (x.get('typeName') or ''),
+                                pub=first_date(x, 'datePublished', 'publishedAt', 'dates.datePublished', 'dates.datePublication', 'dates.dateCreate',
+                                               'dates.dateStartRegistration', 'dates.dateStart', 'dateStart')))
             if page >= (j.get('totalPages') or 1):
                 break
             time.sleep(0.4)
@@ -193,10 +232,12 @@ def b2b(s, kw, cu, inn):
              'sort': '', 'macro_trade_type': 'buy', 'tab': 'actual', 'is_seo': '0'}
         j = get(s, 'https://www.b2b-center.ru/site/api/v1/market-search/?' + urlencode(p), headers={'Accept': 'application/json'}).json()
         for x in j.get('trades') or []:
+            sample('B2B-Center', x)
             txt = lambda h: html.unescape(re.sub('<[^>]+>', '', h or '')).strip()
             res.append(dict(n=str(x.get('trade_id')), t=txt(x.get('description')), c=txt(x.get('org_name_short')), pr=num(x.get('price')),
                             cur='RUB', d=ru_date(x.get('date_actual')), reg=x.get('region') or '',
-                            u='https://www.b2b-center.ru' + str(x.get('url') or '').split('#')[0], law='Коммерческие', m='B2B-Center'))
+                            u='https://www.b2b-center.ru' + str(x.get('url') or '').split('#')[0], law='Коммерческие', m='B2B-Center',
+                            pub=first_date(x, 'date_published', 'date_publication', 'date_start', 'date_create', 'date_created', 'published_at', 'date')))
         time.sleep(0.4)
     return res
 
@@ -236,12 +277,14 @@ def rad(s, kw, cu, inn):
                 else:
                     raise
             for x in j.get('data') or []:
+                sample('РАД', x)
                 dd = x.get('demandEndDate') or {}
                 num_ = x.get('eisNumber') or x.get('etpNumber')
                 res.append(dict(n=num_, t=x.get('title'), c=x.get('organizationTitle') or '', inn=x.get('organizationInn') or x.get('customerInn') or '',
                                 pr=num(x.get('price')), cur=x.get('currencyCode') or 'RUB', d=f"{dd['date']}T{dd['time']}+03:00" if dd.get('date') else '',
                                 reg=x.get('customerOkato') or '', u=f'https://tender.lot-online.ru/procedure?procedureNumber={num_}&lotNumber={x.get("lotNumber") or 1}',
-                                law='223-ФЗ' if x.get('eisNumber') else 'Коммерческие', m='РАД · ' + (x.get('purchaseMethod') or '')))
+                                law='223-ФЗ' if x.get('eisNumber') else 'Коммерческие', m='РАД · ' + (x.get('purchaseMethod') or ''),
+                                pub=first_date(x, 'publicationDate', 'publishDate', 'demandStartDate', 'createDate')))
             if len(j.get('data') or []) < 100:
                 break
         time.sleep(0.4)
@@ -258,7 +301,8 @@ def bidzaar(s, kw, cu, inn):
         j = get(s, 'https://bidzaar.com/api/process/light/procedures/available?' + urlencode(p)).json()
         items = j.get('items') or []
         for x in items:
-            res.append(dict(n=str(x.get('number')), t=x.get('name'), c=x.get('companyName') or '', d=x.get('acceptanceEndDate') or '',
+            sample('Bidzaar', x)
+            res.append(dict(n=str(x.get('number')), t=x.get('name'), pub=first_date(x, 'publishDate', 'publicationDate', 'createdDate', 'createDate'), c=x.get('companyName') or '', d=x.get('acceptanceEndDate') or '',
                             reg=', '.join(a.get('region') or '' for a in x.get('deliveryAddresses') or []),
                             u='https://bidzaar.com/process/light/' + str(x.get('id')), law='Коммерческие', m='Bidzaar'))
         if len(items) < 100:
@@ -280,7 +324,8 @@ def tenderpro(s, kw, cu, inn):
             c = [' '.join(td.get_text().split()) for td in tr.find_all('td')]
             if len(c) < 7 or not c[0].isdigit():
                 continue
-            res.append(dict(n=c[0], t=re.sub(r'ID:\d+Создан:.*$', '', c[1]).strip(), c=c[6], d=ru_date(c[3]),
+            mc = re.search(r'Создан:\s*(\d\d\.\d\d\.\d{4})', c[1])
+            res.append(dict(n=c[0], t=re.sub(r'ID:\d+Создан:.*$', '', c[1]).strip(), c=c[6], d=ru_date(c[3]), pub=ru_date(mc[1], '00:00') if mc else '',
                             u=f'https://www.tender.pro/api/tender/{c[0]}/view_public', law='Коммерческие', m='Tender.Pro'))
         time.sleep(0.5)
     return res
@@ -305,6 +350,7 @@ def fabrikant(s, kw, cu, inn):
             pr = next((l for l in lines if re.search(r'\d[\d\s]*,\d\d\s*(RUB|₽)', l)), None)
             res.append(dict(n=numl.replace('№', '').strip(), t=a.get_text(strip=True), c=after('Организатор'), pr=num(pr),
                             cur='RUB', d=ru_date(after('Дата окончания')), u=urljoin('https://www.fabrikant.ru', a.get('href')),
+                            pub=ru_date(after('Дата публикации') or after('Опубликовано') or after('Дата размещения'), '00:00'),
                             law=next((l for l in lines if 'ФЗ' in l or 'Коммерч' in l), ''), m='Фабрикант'))
         time.sleep(0.6)
     return res

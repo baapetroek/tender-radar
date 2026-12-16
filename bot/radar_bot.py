@@ -93,6 +93,7 @@ def to_tender(platform, it, tids, found):
         'law': it.get('law') or '', 'method': (it.get('m') or '').split(' · ', 1)[-1] if ' · ' in (it.get('m') or '') else '',
         'number': num, 'price': it.get('pr'), 'currency': it.get('cur') or 'RUB', 'platform': platform, 'deadline': it.get('d') or '',
         'region': it.get('reg') or '', 'url': it.get('u') or '', 'templateIds': tids, 'status': 'new', 'foundAt': found,
+        'published': it.get('pub') or '',
     }
 
 
@@ -255,6 +256,8 @@ def run(a, slug, logfile=None):
             prev = old_by_id.get(t['id']) or fresh.get(t['id'])
             if prev:
                 t['foundAt'] = prev.get('foundAt') or stamp
+                if not t.get('published') and prev.get('published'):
+                    t['published'] = prev['published']
                 if prev.get('result'):
                     t['result'] = prev['result']
                 t['templateIds'] = sorted(set(t['templateIds']) | set(fresh.get(t['id'], {}).get('templateIds', [])))
@@ -264,6 +267,8 @@ def run(a, slug, logfile=None):
         stats[name] = n
         log.info('%s: получено %d, подходит %d (%.0f с)', name, len(raw), n, time.time() - t0)
 
+    for name, keys in S.SAMPLE_KEYS.items():
+        log.info('Поля %s: %s', name, ', '.join(keys)[:1500])
     # Дубли 223-ФЗ: одна закупка в ЕИС и на площадке — оставляем ссылку на площадку
     etp_numbers = {t['number'] for t in fresh.values() if t['platform'] != 'ЕИС'}
     for k in [k for k, t in fresh.items() if t['platform'] == 'ЕИС' and t['number'] in etp_numbers]:
