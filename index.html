@@ -99,6 +99,13 @@ a{color:var(--blueink)}
 .stat b{font:600 16px/1 var(--disp);font-variant-numeric:tabular-nums}
 .stat span{font-size:13px;color:var(--mute)}
 .stat.new b{color:var(--blueink)}
+.lr{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px}
+.rfr{display:inline-flex;align-items:center;gap:6px;min-height:28px;padding:0 10px;border:1px solid var(--line);border-radius:999px;background:var(--panel);font-size:13px;color:var(--ink);cursor:pointer}
+.rfr:hover{border-color:var(--faint)}
+.rfr:disabled{cursor:default;color:var(--mute)}
+.rfr i{font-style:normal;font-size:14px;line-height:1;display:inline-block}
+.rfr.spin i{animation:rspin 1s linear infinite}
+@keyframes rspin{to{transform:rotate(360deg)}}
 button.stat{font:inherit;color:inherit;text-align:left;cursor:pointer;transition:border-color .15s,background .15s}
 button.stat:hover{border-color:var(--faint)}
 button.stat[aria-pressed=true]{background:var(--zone);border-color:var(--blue);box-shadow:inset 0 0 0 1px var(--blue)}
@@ -265,7 +272,7 @@ button.stat[data-q=all][aria-pressed=true]{box-shadow:none;border-color:var(--li
 </aside>
 <main class="content">
  <header class="top">
-  <div class="vt"><h2 id="vTitle">Все закупки</h2><p id="lastRun">Поиск закупок по вашим шаблонам</p></div>
+  <div class="vt"><h2 id="vTitle">Все закупки</h2><p class="lr"><span id="lastRun">Поиск закупок по вашим шаблонам</span><button type="button" class="rfr" id="refresh" title="Загрузить свежие закупки. При включённой синхронизации («Пометки ⚙») — ещё и запустить робота на сервере"><i aria-hidden="true">↻</i><span id="rfrT">Обновить</span></button></p></div>
   <div class="stats">
    <button type="button" class="stat" data-q="all" aria-pressed="true" title="Показать все закупки текущего списка"><b id="sAll">0</b><span>в списке</span></button>
    <button type="button" class="stat new" data-q="new" aria-pressed="false" title="Оставить только непросмотренные"><b id="sNew">0</b><span>не просмотрено</span></button>
@@ -692,6 +699,23 @@ $("lbCancel").onclick=()=>$("ovS").hidden=true;
 $("ovS").addEventListener("click",e=>{if(e.target===$("ovS"))$("ovS").hidden=true});
 $("lbOpen").onclick=openLabels;
 setInterval(()=>{if(aesKey&&!document.hidden)ghPull()},120000);
+/* кнопка «Обновить»: свежие данные с GitHub + запуск робота на сервере */
+async function refreshData(){const before=new Set(base.map(t=>t.id)),lr=meta.lastRun;
+ const r=await fetch("data.enc.json?t="+Date.now(),{cache:"no-store"});if(!r.ok)throw new Error("http "+r.status);
+ const e=await r.json();if(e.salt!==enc.salt){location.reload();return{changed:false,n:0}}
+ const d=await decObj(e);apply(d);return{changed:meta.lastRun!==lr,n:base.filter(t=>!before.has(t.id)).length}}
+async function requestRun(){try{let sha=null;const g=await ghApi(REQ+"?ref=main");if(g.ok)sha=(await g.json()).sha;
+ const r=await ghApi(REQ,{method:"PUT",body:JSON.stringify({message:"Запрос обновления с сайта",content:btoa(JSON.stringify({at:new Date().toISOString(),by:"site"})),branch:"main",...(sha?{sha}:{})})});return r.ok}catch{return false}}
+const REQ="requests/run.json";let runWait=null;
+function rfrState(busy,text){const b=$("refresh");b.disabled=busy;b.classList.toggle("spin",busy);$("rfrT").textContent=text||"Обновить"}
+function watchRun(){let k=0;clearInterval(runWait);rfrState(true,"Робот ищет закупки…");
+ runWait=setInterval(async()=>{k++;try{const r=await refreshData();if(r.changed){clearInterval(runWait);runWait=null;rfrState(false);toast(r.n?"Робот обновил список: новых закупок "+r.n:"Робот обновил список, новых закупок нет");return}}catch{}
+  if(k>=20){clearInterval(runWait);runWait=null;rfrState(false);toast("Робот пока не закончил. Нажмите «Обновить» позже")}},60000)}
+$("refresh").onclick=async()=>{if(!aesKey)return;rfrState(true,"Обновляю…");let r={changed:false,n:0};
+ try{r=await refreshData()}catch{rfrState(false);toast("Не удалось загрузить данные");return}
+ if(!ghTok){rfrState(false);toast((r.changed?(r.n?"Новых закупок: "+r.n:"Список обновлён, новых нет"):"Новых закупок нет")+". Чтобы кнопка запускала робота, включите синхронизацию в «Пометки ⚙»");return}
+ if(await requestRun()){toast((r.n?"Загружено новых: "+r.n+". ":"")+"Робот запущен, новые закупки появятся здесь через 5–15 минут");watchRun()}
+ else{rfrState(false);toast("Не удалось запустить робота: проверьте токен GitHub в «Пометки ⚙»")}};
 $("logout").onclick=()=>{try{localStorage.removeItem(KK);sessionStorage.removeItem(KK)}catch{};location.reload()};
 $("addTpl").hidden=true;
 renderAll();

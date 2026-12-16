@@ -11,7 +11,8 @@
   RADAR_DIR       — рабочая копия репозитория, по умолчанию /opt/tender-radar/repo
   RADAR_SOURCES   — список площадок через запятую (по умолчанию все)
 """
-import argparse, datetime, json, logging, os, re, subprocess, sys, time, traceback
+import argparse, datetime, fcntl, json, logging, os, re, subprocess, sys, time, traceback
+import requests
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from radar.crypto import decrypt_file, encrypt_obj, file_salt
 from radar import notify, diag
@@ -47,9 +48,24 @@ def sync_repo(repo, slug, token):
     git(repo, 'reset', '-q', '--hard', 'origin/main')
 
 
+REQ = 'requests/run.json'  # кнопка «Обновить» на сайте кладёт сюда запрос на прогон
+
+
+def requested(slug):
+    """Есть ли запрос на прогон с сайта (лёгкая проверка через GitHub API, без клонирования)."""
+    tok = os.environ.get('GITHUB_TOKEN')
+    h = {'Accept': 'application/vnd.github+json', **({'Authorization': 'Bearer ' + tok} if tok else {})}
+    try:
+        r = requests.get(f'https://api.github.com/repos/{slug}/contents/{REQ}?ref=main', headers=h, timeout=20)
+        return r.status_code == 200
+    except requests.RequestException:
+        return False
+
+
 def push(repo, files, msg):
     for i in range(3):
-        git(repo, 'add', *files)
+        present = [f for f in files if os.path.exists(os.path.join(repo, f)) or git(repo, 'ls-files', f, check=False)]
+        git(repo, 'add', '--', *present)
         if not git(repo, 'status', '--porcelain', check=False):
             log.info('Изменений нет — пуш не нужен')
             return
@@ -123,7 +139,11 @@ def main():
     ap.add_argument('--no-sync', action='store_true', help='не обновлять рабочую копию репозитория')
     ap.add_argument('--tg-link', action='store_true', help='узнать chat_id Telegram (для установщика)')
     ap.add_argument('--test-notify', action='store_true', help='отправить пробное сообщение')
+    ap.add_argument('--if-requested', action='store_true', help='запустить прогон, только если на сайте нажали «Обновить»')
     a = ap.parse_args()
+    slug = os.environ.get('RADAR_REPO', 'baapetroek/tender-radar')
+    if a.if_requested and not requested(slug):
+        return  # тихо выходим: журнал прошлого прогона не трогаем
     logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)s %(message)s')
     base = os.environ.get('RADAR_BASE', '/opt/tender-radar')
     logfile = os.path.join(base, 'last-run.log')
@@ -135,7 +155,6 @@ def main():
         logfile = None
     for h in logging.getLogger().handlers:
         h.addFilter(diag.Redact())
-    slug = os.environ.get('RADAR_REPO', 'baapetroek/tender-radar')
 
     if a.tg_link:
         notify.tg_link()
@@ -152,19 +171,29 @@ def main():
         except Exception as e:
             print('Не удалось отправить образцы:', diag.redact(str(e)))
         return
+    lock = open(os.path.join(base, 'run.lock'), 'w') if os.path.isdir(base) else None
+    if lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            log.info('Прогон уже идёт — этот запуск пропускаю')
+            return
+    if a.if_requested:
+        log.info('Запуск по кнопке «Обновить» на сайте')
     try:
-        run(a, slug)
+        run(a, slug, logfile)
     finally:
         if logfile and not a.dry_run and os.environ.get('GITHUB_TOKEN'):
             try:
-                files = probe() if os.environ.get('RADAR_PROBE', '1') == '1' else {}
+                files = probe(os.path.dirname(logfile)) if os.environ.get('RADAR_PROBE', '1') == '1' else {}
                 files['last-run.log'] = diag.redact(open(logfile, encoding='utf-8').read()).encode()
                 diag.upload(files, slug)
             except Exception as e:
                 log.warning('Диагностика не отправлена: %s', diag.redact(str(e)))
+                print('Диагностика не отправлена в ветку diag:', diag.redact(str(e))[:500], file=sys.stderr)
 
 
-def run(a, slug):
+def run(a, slug, logfile=None):
 
     pw = os.environ.get('RADAR_PASSWORD')
     if not pw:
@@ -305,7 +334,22 @@ def run(a, slug):
     if a.dry_run:
         log.info('dry-run: на GitHub не отправляю')
         return
-    push(repo, ['data.enc.json'], f'Обновление: {len(tenders)} закупок, новых {new_count}')
+    files = ['data.enc.json', REQ]
+    if os.path.exists(os.path.join(repo, REQ)):
+        os.remove(os.path.join(repo, REQ))  # запрос с сайта выполнен
+    # журнал прогона — в папку diag/ основной ветки (запасной путь, если ветка diag не создаётся)
+    try:
+        os.makedirs(os.path.join(repo, 'diag'), exist_ok=True)
+        if logfile and os.path.exists(logfile):
+            open(os.path.join(repo, 'diag', 'last-run.log'), 'w', encoding='utf-8').write(diag.redact(open(logfile, encoding='utf-8').read()))
+            files.append('diag/last-run.log')
+        ps = os.path.join(os.path.dirname(logfile or ''), 'probe', 'summary.txt')
+        if logfile and os.path.exists(ps):
+            open(os.path.join(repo, 'diag', 'probe-summary.txt'), 'w', encoding='utf-8').write(diag.redact(open(ps, encoding='utf-8').read()))
+            files.append('diag/probe-summary.txt')
+    except OSError as e:
+        log.warning('Журнал в diag/ не записан: %s', e)
+    push(repo, files, f'Обновление: {len(tenders)} закупок, новых {new_count}')
 
 
 if __name__ == '__main__':
