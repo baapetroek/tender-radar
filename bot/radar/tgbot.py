@@ -42,7 +42,7 @@ def loop(base, every=3, extra=None, to_tender=None):
     """Служба tender-radar-tg: команды из группы и запросы «Найти на площадках» с сайта — каждые 3 секунды.
     Пока ничего не менялось, GitHub отвечает 304 (лимит API не тратится)."""
     import sys, time, glob
-    here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    here = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
     stamp = lambda: max(os.path.getmtime(f) for f in glob.glob(os.path.join(here, '**', '*.py'), recursive=True))
     started = stamp()
     CTX['to_tender'] = to_tender

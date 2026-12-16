@@ -13,7 +13,7 @@
 """
 import argparse, datetime, fcntl, json, logging, os, re, subprocess, sys, time, traceback
 import requests
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))  # realpath: код живёт в releases/<версия>, указатель code переключается без остановки прогона
 from radar.crypto import decrypt_file, encrypt_obj, file_salt
 from radar import notify, diag, tgbot, sheet, archive
 from radar.matcher import Matcher, derive_queries

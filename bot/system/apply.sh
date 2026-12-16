@@ -20,13 +20,31 @@ if [ ! -s "$SIGNERS" ]; then
   echo 'radar-release namespaces="git" '"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFYYkfOin30klGSkEf0j/go8jKD5tzCNYyuFTTIjEfY2" > "$SIGNERS"
   chmod 644 "$SIGNERS"; echo "   записан доверенный ключ подписи обновлений"
 fi
-# папка кода (первый раз — копия текущей версии; дальше её обновляет только update.sh после проверки подписи)
-if [ ! -d "$C/.git" ]; then
-  git -c safe.directory='*' clone -q --no-hardlinks "$R" "$C"
-  git -C "$C" -c safe.directory='*' checkout -q --detach "$(git -c safe.directory='*' -C "$R" rev-parse HEAD)"
-  echo "   создана папка кода $C"
+# Код хранится по версиям: $BASE/releases/<коммит>, указатель $BASE/code переключается на новую версию мгновенно,
+# а идущий прогон дорабатывает на старой. $BASE/src — клон GitHub (только root), откуда update.sh проверяет подписи.
+S="$BASE/src"
+release() {  # $1 = коммит из $S → releases/<коммит>, указатель code
+  local sha="$1" d="$BASE/releases/$1"
+  mkdir -p "$BASE/releases"
+  if [ ! -d "$d/bot" ]; then
+    rm -rf "$d.tmp"; mkdir -p "$d.tmp"
+    git -c safe.directory='*' -C "$S" archive "$sha" bot | tar -x -C "$d.tmp"
+    chown -R root:root "$d.tmp"; chmod -R go-w "$d.tmp"
+    rm -rf "$d"; mv "$d.tmp" "$d"
+  fi
+  ln -sfn "$d" "$BASE/code.new" && mv -T "$BASE/code.new" "$BASE/code"
+  echo "$sha" > "$BASE/released"
+  ls -1dt "$BASE"/releases/*/ 2>/dev/null | tail -n +4 | xargs -r rm -rf   # храним 3 последних
+}
+if [ -d "$C/.git" ] && [ ! -L "$C" ]; then mv "$C" "$S"; echo "   перенос папки кода в src"; fi   # со старой схемы
+if [ ! -d "$S/.git" ]; then
+  git -c safe.directory='*' clone -q --no-hardlinks "$R" "$S"
+  echo "   создан клон для проверки подписей $S"
 fi
-chown -R root:root "$C"; chmod -R go-w "$C"
+chown -R root:root "$S"
+if [ ! -L "$C" ]; then
+  release "$(git -c safe.directory='*' -C "$S" rev-parse HEAD)"; echo "   код версии $(cat "$BASE/released" | cut -c1-7): $C → releases"
+fi
 
 # зависимости Python — только если изменился requirements.txt
 REQ=$(sha256sum "$C/bot/requirements.txt" | cut -c1-16)

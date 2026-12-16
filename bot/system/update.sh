@@ -1,18 +1,19 @@
 #!/usr/bin/env bash
 # Тендерный радар: автообновление (служба tender-radar-update, раз в 5 минут, от root).
 #  - $BASE/repo — данные: робот сам их обновляет и отправляет (подпись не нужна).
-#  - $BASE/code — код, который реально запускается. Меняется только здесь и только если папка bot/
-#    новой версии совпадает с версией, подписанной доверенным ключом (/etc/tender-radar/allowed_signers).
-#    Неподписанное изменение кода (например, при утечке токена GitHub) не применяется — в Telegram уходит тревога.
-#  Во время прогона робота ничего не трогает; после переключения кода применяет системные настройки.
+#  - код запускается из $BASE/code → releases/<коммит>. Новая версия появляется только если папка bot/ совпадает
+#    с коммитом, подписанным доверенным ключом (/etc/tender-radar/allowed_signers). Неподписанное изменение
+#    или откат не применяются — в Telegram уходит тревога.
+#  - Прогон робота не ждём: указатель code переключается мгновенно, идущий прогон дорабатывает на старой версии
+#    (она остаётся в releases), следующий прогон и служба бота стартуют уже на новой.
 set -uo pipefail
 BASE=/opt/tender-radar
-R="$BASE/repo"; C="$BASE/code"
+R="$BASE/repo"; C="$BASE/code"; S="$BASE/src"
 SIGNERS=/etc/tender-radar/allowed_signers
 exec 9>"$BASE/update.lock"; flock -n 9 || exit 0
-[ -d "$C/.git" ] && [ -s "$SIGNERS" ] || { echo "Нет папки кода или ключа подписи — запустите установщик"; exit 1; }
+[ -d "$S/.git" ] && [ -L "$C" ] && [ -s "$SIGNERS" ] || { echo "Нет папки кода или ключа подписи — запустите установщик"; exit 1; }
 SLUG=$(sed -n 's/^RADAR_REPO=//p' /etc/tender-radar.env 2>/dev/null | head -1); SLUG=${SLUG:-baapetroek/tender-radar}
-gc() { git -c safe.directory='*' -C "$C" "$@"; }
+gc() { git -c safe.directory='*' -C "$S" "$@"; }
 gv() { gc -c gpg.format=ssh -c gpg.ssh.program=ssh-keygen -c gpg.ssh.allowedSignersFile="$SIGNERS" verify-commit "$1" >/dev/null 2>&1; }
 alert() {  # одна тревога на каждую отклонённую версию
   [ "$(cat "$BASE/rejected" 2>/dev/null)" = "$NEW" ] && return
@@ -20,40 +21,48 @@ alert() {  # одна тревога на каждую отклонённую в
   ( set -a; . /etc/tender-radar.env; set +a; cd "$BASE"; PYTHONDONTWRITEBYTECODE=1 sudo -E -u radar "$BASE/venv/bin/python" "$C/bot/radar_bot.py" --alert "$1" ) >/dev/null 2>&1 || true
 }
 
-# данные — как раньше (только когда робот не работает)
-sudo -u radar git -C "$R" fetch -q origin main 2>/dev/null || { echo "GitHub недоступен — попробую позже"; exit 0; }
-
-# код — напрямую с GitHub в папку root
 gc remote set-url origin "https://github.com/$SLUG.git"
 gc fetch -q --no-tags origin main 2>/dev/null || { echo "GitHub недоступен — попробую позже"; exit 0; }
-CUR=$(gc rev-parse HEAD); NEW=$(gc rev-parse FETCH_HEAD)
-if [ "$(gc rev-parse "$CUR:bot")" = "$(gc rev-parse "$NEW:bot")" ]; then   # код не менялся (робот публикует только данные)
+CUR=$(cat "$BASE/released" 2>/dev/null || gc rev-parse HEAD); NEW=$(gc rev-parse FETCH_HEAD)
+if [ "$(gc rev-parse "$CUR:bot" 2>/dev/null)" = "$(gc rev-parse "$NEW:bot")" ]; then   # код не менялся (робот публикует только данные)
   [ "$(cat "$BASE/applied" 2>/dev/null)" = "$CUR" ] && exit 0
   bash "$C/bot/system/apply.sh" && echo "$CUR" > "$BASE/applied" && echo "Применено (повтор)"; exit 0
 fi
 
-# ищем последнюю подписанную версию в истории новой
-S=""
+# последняя подписанная версия в истории новой
+SG=""
 for c in $(gc rev-list --max-count=400 "$NEW"); do
-  if gv "$c"; then S=$c; break; fi
+  if gv "$c"; then SG=$c; break; fi
 done
-if [ -z "$S" ] || [ "$(gc rev-parse "$S:bot")" != "$(gc rev-parse "$NEW:bot")" ]; then
+if [ -z "$SG" ] || [ "$(gc rev-parse "$SG:bot")" != "$(gc rev-parse "$NEW:bot")" ]; then
   echo "ОТКЛОНЕНО: код версии ${NEW:0:7} не подписан доверенным ключом — оставляю ${CUR:0:7}"
   alert "Тендерный радар: на GitHub появилось изменение кода робота без подписи (${NEW:0:7}). Сервер его НЕ применил и работает на прежней версии. Если это не вы — смените токен GitHub."
   exit 0
 fi
-if ! gc merge-base --is-ancestor "$CUR" "$S"; then
-  echo "ОТКЛОНЕНО: подписанная версия ${S:0:7} не новее текущей ${CUR:0:7} (откат) — оставляю как есть"
-  alert "Тендерный радар: на GitHub код робота откатили на старую версию (${S:0:7}). Сервер откат не применил."
+if ! gc merge-base --is-ancestor "$CUR" "$SG"; then
+  echo "ОТКЛОНЕНО: подписанная версия ${SG:0:7} не новее текущей ${CUR:0:7} (откат) — оставляю как есть"
+  alert "Тендерный радар: на GitHub код робота откатили на старую версию (${SG:0:7}). Сервер откат не применил."
   exit 0
 fi
 
-exec 8>>"$BASE/run.lock"
-if ! flock -n 8; then echo "Идёт прогон робота — обновлю после него"; exit 0; fi
-gc checkout -q --force --detach "$NEW" && gc clean -qfdx
-chown -R root:root "$C"; chmod -R go-w "$C"
-sudo -u radar git -C "$R" reset -q --hard origin/main 2>/dev/null || true
-flock -u 8
+# применяем: выпускаем версию (без ожидания прогона), перезапускаем службу бота, обновляем системные настройки
+gc checkout -q --force --detach "$NEW"
 rm -f "$BASE/rejected"
-echo "Версия ${NEW:0:7} (подпись ${S:0:7} проверена): $(gc log -1 --format=%s "$S" | cut -c1-120)"
-if bash "$C/bot/system/apply.sh"; then echo "$NEW" > "$BASE/applied"; echo "Применено"; else echo "Ошибка применения — повторю через 5 минут"; fi
+echo "Версия ${NEW:0:7} (подпись ${SG:0:7} проверена): $(gc log -1 --format=%s "$SG" | cut -c1-120)"
+if bash "$C/bot/system/apply.sh"; then   # старая apply.sh: если указатель ещё на прежней версии — переключим ниже
+  :
+fi
+if [ "$(cat "$BASE/released" 2>/dev/null)" != "$NEW" ]; then
+  # выпуск версии (функция та же, что в apply.sh)
+  d="$BASE/releases/$NEW"
+  if [ ! -d "$d/bot" ]; then
+    rm -rf "$d.tmp"; mkdir -p "$d.tmp"
+    gc archive "$NEW" bot | tar -x -C "$d.tmp"; chown -R root:root "$d.tmp"; chmod -R go-w "$d.tmp"
+    rm -rf "$d"; mv "$d.tmp" "$d"
+  fi
+  ln -sfn "$d" "$BASE/code.new" && mv -T "$BASE/code.new" "$C"; echo "$NEW" > "$BASE/released"
+  ls -1dt "$BASE"/releases/*/ 2>/dev/null | tail -n +4 | xargs -r rm -rf
+  bash "$C/bot/system/apply.sh" || true   # настройки уже новой версии
+fi
+systemctl restart tender-radar-tg 2>/dev/null || true
+echo "$NEW" > "$BASE/applied"; echo "Применено"
