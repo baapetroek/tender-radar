@@ -92,6 +92,47 @@ a{color:var(--blueink)}
 .thsel select,.mapsel select{border:1px solid var(--line);border-radius:8px;background:var(--panel);padding:3px 6px;font-size:13px}
 .mapsel{background:var(--panel);border-radius:8px;box-shadow:0 1px 4px rgba(0,0,0,.25);padding:4px}
 
+/* правая панель: ИИ-поиск и карточка закупки */
+.insp{display:none;flex-direction:column;gap:18px;padding:18px 16px 40px;background:var(--panel);border-left:1px solid var(--line);overflow-y:auto;scrollbar-width:thin}
+.ih{display:flex;align-items:center;justify-content:space-between;font-size:13px;color:var(--mute)}
+.ix{border:0;background:none;font-size:24px;line-height:1;cursor:pointer;color:var(--mute);padding:0 4px}
+.insp h4{margin:0 0 8px;font:600 15px/1.3 "Golos Text",sans-serif}
+.aib textarea{width:100%;min-height:74px;resize:vertical;border:1px solid var(--line);border-radius:8px;background:var(--soft);padding:8px 10px;font-size:14px}
+.aib .arow{display:flex;gap:8px;align-items:center;margin-top:8px;flex-wrap:wrap}
+.aib .hint,.card .hint{font-size:12.5px;color:var(--mute);margin:6px 0 0}
+.aib input[type=password]{flex:1;min-width:160px;border:1px solid var(--line);border-radius:8px;background:var(--soft);padding:7px 10px;font-size:13px}
+.ailist{list-style:none;margin:10px 0 0;padding:0;display:flex;flex-direction:column;gap:6px}
+.ailist li{border:1px solid var(--line);border-radius:8px;padding:8px 10px;cursor:pointer;font-size:13.5px;line-height:1.35}
+.ailist li:hover,.ailist li.on{border-color:var(--blueink);background:var(--zone)}
+.ailist .w{display:block;color:var(--mute);font-size:12.5px;margin-top:3px}
+.ailist .m{display:block;color:var(--faint);font-size:12px;margin-top:2px}
+.aierr{color:var(--red);font-size:13px;margin-top:8px}
+.ainote{margin:0;padding:10px 18px;background:var(--zone);border-bottom:1px solid var(--line);font-size:13.5px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.card{border-top:1px solid var(--line);padding-top:16px}
+.card h3{font:600 16px/1.35 "Golos Text",sans-serif;margin:0 0 4px}
+.card h3 a{color:inherit}
+.card .cc{color:var(--mute);font-size:13.5px;margin-bottom:10px}
+.card dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:5px 12px;margin:0 0 12px;font-size:13.5px}
+.card dt{color:var(--mute)}
+.card dd{margin:0;overflow-wrap:anywhere}
+.card select,.card textarea{width:100%;border:1px solid var(--line);border-radius:8px;background:var(--soft);padding:7px 10px;font-size:14px}
+.card textarea{min-height:64px;resize:vertical;margin-top:8px}
+.card .lnks{display:flex;flex-wrap:wrap;gap:6px 14px;margin-top:12px;font-size:13.5px}
+.card .rbox{margin:12px 0 0}
+.row.selrow{box-shadow:inset 3px 0 0 var(--blueink);background:var(--zone)}
+.row{cursor:default}
+@media(min-width:1500px){
+ .app{grid-template-columns:248px minmax(0,1fr) 400px}
+ .content{max-width:none}
+ .insp{display:flex;position:sticky;top:0;height:100vh}
+ .ix,#aiOpen{display:none}
+ .row{cursor:pointer}
+}
+@media(max-width:1499px){
+ .insp.open{display:flex;position:fixed;top:0;right:0;bottom:0;width:min(420px,100vw);z-index:60;box-shadow:-12px 0 40px rgb(10 18 28/.25)}
+ .iback{position:fixed;inset:0;background:rgb(10 18 28/.35);z-index:59}
+}
+
 /* верх рабочей области */
 .content{min-width:0;padding:22px 28px 56px;max-width:1240px}
 .top{display:flex;flex-wrap:wrap;align-items:flex-end;gap:12px 24px;margin-bottom:16px}
@@ -341,10 +382,11 @@ button.stat[data-q=all][aria-pressed=true]{box-shadow:none;border-color:var(--li
      <label><input type="checkbox" id="past"> показать завершённые</label>
      <label><input type="checkbox" id="excl"> показать исключённые</label>
     </div>
-    <div class="trr"><div class="seg" role="group" aria-label="Вид"><button type="button" data-v="list" aria-pressed="true">Список</button><button type="button" data-v="map" aria-pressed="false">Карта</button></div>
+    <div class="trr"><button type="button" class="btn sm" id="aiOpen" title="Поиск закупок по описанию с помощью ИИ и карточка выбранной закупки">ИИ-поиск</button><div class="seg" role="group" aria-label="Вид"><button type="button" data-v="list" aria-pressed="true">Список</button><button type="button" data-v="map" aria-pressed="false">Карта</button></div>
     <button class="btn sm" id="seeAll" title="Отметить все закупки текущего списка просмотренными">Отметить все просмотренными</button></div>
    </div>
   </div>
+  <div id="aiNote" class="ainote" hidden></div>
   <div id="list"><div class="empty">Загружаю закупки…</div></div>
   <button class="btn more" id="more" hidden>Показать ещё</button>
   <div id="mapWrap" class="mapw" hidden><div id="map" role="region" aria-label="Карта закупок"></div><aside id="mapSide" class="mside"></aside></div>
@@ -352,6 +394,12 @@ button.stat[data-q=all][aria-pressed=true]{box-shadow:none;border-color:var(--li
  </section>
  <p class="foot">Обновляется в 09:01, 11:01, 13:01, 15:01 и 17:01 по МСК, а также по кнопке «Обновить». Площадки: ЕИС, ТЭК-Торг, РАД, Росэлторг, ЭТП ГПБ, B2B-Center, Bidzaar, Tender.Pro, Фабрикант.</p>
 </main>
+<aside class="insp" id="insp" aria-label="ИИ-поиск и карточка закупки">
+ <div class="ih"><b>ИИ-поиск и карточка</b><button type="button" class="ix" id="inspX" aria-label="Закрыть панель">×</button></div>
+ <section class="aib" id="aiBox"></section>
+ <section class="card" id="card"></section>
+</aside>
+<div class="iback" id="inspBack" hidden></div>
 </div>
 
 <div class="ov" id="ov" hidden>
@@ -520,7 +568,9 @@ function filtered(o={}){
   if(fr&&(fr==="none"?!!t.geo:(!t.geo||t.geo.rg!==fr)))return false;
   if(fl&&lawGroup(t.law)!==fl)return false;
   if(q&&!(t.title+" "+(t.customer||"")+" "+(t.number||"")+" "+(t.region||"")+" "+(t.geo?t.geo.region+" "+t.geo.city:"")).toLowerCase().includes(q))return false;
+  if(!o.noAi&&aiOnly&&!aiRank.has(t.id))return false;
   return true});
+ if(!o.noAi&&aiOnly)return a.sort((x,y)=>aiRank.get(x.id)-aiRank.get(y.id));
  const s=$("sort").value;
  const P=t=>{const v=Number(t.priceRub??t.price);return isFinite(v)&&v>0?v:null},D=t=>Date.parse(t.deadline)||null;
  const nl=(a,b,f)=>a==null&&b==null?0:a==null?1:b==null?-1:f(a,b);
@@ -598,7 +648,7 @@ function renderList(){
  $("list").innerHTML=a.length?a.slice(0,shown).map(row).join(""):`<div class="empty">Ничего не подходит под фильтры.</div>`;
  $("more").hidden=a.length<=shown;
 }
-function renderAll(){renderTpls();renderList();if(meta.lastRun)$("lastRun").textContent="Обновлено "+new Date(meta.lastRun).toLocaleString("ru-RU",{day:"numeric",month:"long",hour:"2-digit",minute:"2-digit"})+(meta.source?", площадок: "+meta.source.split(",").length:"");$("lastRun").title=meta.source?"Источники: "+meta.source:""}
+function renderAll(){renderTpls();renderList();renderSide();if(meta.lastRun)$("lastRun").textContent="Обновлено "+new Date(meta.lastRun).toLocaleString("ru-RU",{day:"numeric",month:"long",hour:"2-digit",minute:"2-digit"})+(meta.source?", площадок: "+meta.source.split(",").length:"");$("lastRun").title=meta.source?"Источники: "+meta.source:""}
 
 /* редактор */
 $("ckLaw").innerHTML=LAWS.map(([k,l])=>`<label><input type="checkbox" value="${k}">${l}</label>`).join("");
@@ -681,6 +731,117 @@ $("list").addEventListener("change",async e=>{
  if(e.target.matches("[data-st]")){await patch(r.dataset.id,{status:e.target.value});renderAll()}
  else if(e.target.matches("[data-note]"))await patch(r.dataset.id,{note:e.target.value.trim()});
 });
+
+/* правая панель: карточка закупки и ИИ-поиск (Gemini) */
+let selTid="",aiOnly=false,aiRank=new Map(),aiRes=null,aiBusy=false,aiErr="";
+const AIK="radar-ai-v1";
+function aiCfg(){try{return JSON.parse(localStorage.getItem(AIK)||"{}")}catch{return{}}}
+function aiSave(c){try{c?localStorage.setItem(AIK,JSON.stringify(c)):localStorage.removeItem(AIK)}catch{}}
+const wide=()=>matchMedia("(min-width:1500px)").matches;
+function openInsp(){if(wide())return;$("insp").classList.add("open");$("inspBack").hidden=false}
+function closeInsp(){$("insp").classList.remove("open");$("inspBack").hidden=true}
+$("aiOpen").onclick=()=>{openInsp();setTimeout(()=>{const q=$("aiQ");if(q)q.focus()},50)};
+$("inspX").onclick=closeInsp;$("inspBack").onclick=closeInsp;
+function selectTender(id){selTid=id;for(const r of document.querySelectorAll(".row.selrow"))r.classList.remove("selrow");
+ const r=document.querySelector(`.row[data-id="${CSS.escape(id)}"]`);if(r)r.classList.add("selrow");
+ markSeen([id]);if(r){r.classList.remove("un");r.classList.add("seen")}renderCard();openInsp();
+ if(wide())$("card").scrollIntoView({block:"nearest"})}
+$("list").addEventListener("click",e=>{if(e.target.closest("a,select,input,textarea,button,label"))return;const r=e.target.closest(".row");if(r)selectTender(r.dataset.id)});
+function renderSide(){renderAi();renderCard();
+ const n=$("aiNote");if(aiOnly&&aiRes){n.hidden=false;n.innerHTML=`<span>ИИ-поиск: «${esc(aiRes.q)}» — ${aiRank.size} ${plural(aiRank.size,["закупка","закупки","закупок"])}, по степени соответствия</span><button type="button" class="btn sm" id="aiReset">Показать все</button>`;
+  $("aiReset").onclick=()=>{aiOnly=false;renderAll()}}else n.hidden=true;
+ if(selTid){const r=document.querySelector(`.row[data-id="${CSS.escape(selTid)}"]`);if(r)r.classList.add("selrow")}}
+function renderCard(){
+ const t=tenders.find(x=>x.id===selTid),box=$("card");
+ if(!t){box.innerHTML=`<h4>Карточка закупки</h4><p class="hint">Нажмите на закупку в списке (не на ссылку) — здесь появятся все данные, пометка, заметка и протоколы.</p>`;return}
+ const st=t.status||"new",L=lab(st),dl=daysLeft(t.deadline),num=String(t.number||""),isGov=/^\d{11,19}$/.test(num);
+ const hasPrice=t.price!=null&&t.price!==""&&isFinite(Number(t.price));
+ const tpl=(t.templateIds||[]).map(id=>(tpls.find(x=>x.id===id)||{}).name).filter(Boolean);
+ const d=iso=>Date.parse(iso)?new Date(iso).toLocaleDateString("ru-RU",{timeZone:"Europe/Moscow"}):"";
+ const F=[["Номер",num?"№ "+esc(num):""],["Площадка",esc(t.platform||"")],["Тип торгов",esc(t.law||"")],["Способ",esc(t.method||"")],
+  ["Цена",hasPrice?money(t.price,t.currency)+(t.priceRub&&t.currency&&t.currency!=="RUB"?" (≈ "+money(t.priceRub)+")":""):"не указана"],
+  ["Подача до",t.deadline?esc(fmtDl(t.deadline))+(dl!=null?` <span class="hint">(${dl<0?"завершена":Math.floor(dl)===0?"меньше суток":"через "+Math.floor(dl)+" "+plural(Math.floor(dl),["день","дня","дней"])})</span>`:""):""],
+  ["Объявлена",d(t.published)],["В радаре с",d(t.foundAt)],["Регион",esc(t.geo?[t.geo.region,t.geo.city].filter(Boolean).join(", "):(t.region||""))],
+  ["ИНН заказчика",esc(t.inn||"")],["Шаблоны",esc(tpl.join(", "))],["Аванс",esc(t.advance||"")]].filter(x=>x[1]);
+ const u=okUrl(t.url),eis=isGov?"https://zakupki.gov.ru/epz/order/extendedsearch/results.html?searchString="+encodeURIComponent(num):"";
+ box.innerHTML=`<h4>Карточка закупки</h4><h3>${u?`<a href="${esc(u)}" target="_blank" rel="noopener">${esc(t.title)}</a>`:esc(t.title)}</h3>
+ <div class="cc">${esc(t.customer||"Заказчик не указан")}</div>
+ <dl>${F.map(([k,v])=>`<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl>
+ <select id="cSt" aria-label="Пометка">${labels.map(l=>`<option value="${esc(l.id)}"${l.id===st?" selected":""}>${esc(l.name)}</option>`).join("")}${labels.some(l=>l.id===st)?"":`<option value="${esc(st)}" selected>${esc(st)}</option>`}</select>
+ <textarea id="cNote" placeholder="Заметка к закупке" aria-label="Заметка">${esc(t.note||"")}</textarea>
+ ${resultBox(t,L)}
+ <div class="lnks">${u?`<a href="${esc(u)}" target="_blank" rel="noopener">${esc(t.platform||"Площадка")} ↗</a>`:""}${eis&&t.platform!=="ЕИС"?`<a href="${esc(eis)}" target="_blank" rel="noopener">ЕИС ↗</a>`:""}${num?`<a href="https://drive.google.com/drive/search?q=${encodeURIComponent(num)}" target="_blank" rel="noopener" title="Папка закупки в «05_Файлы закупок» (файлы из Telegram)">Файлы на Диске ↗</a><a href="#" id="cCopy">Копировать номер</a>`:""}</div>
+ ${num?`<p class="hint">В Telegram-группе: «${esc(num)} участвуем» — пометка поменяется здесь.</p>`:""}`;
+ $("cSt").onchange=async e=>{await patch(t.id,{status:e.target.value});renderAll()};
+ $("cNote").onchange=async e=>{await patch(t.id,{note:e.target.value.trim()});renderList()};
+ const cp=$("cCopy");if(cp)cp.onclick=e=>{e.preventDefault();navigator.clipboard?.writeText(num).then(()=>toast("Номер скопирован"),()=>{})};
+}
+function renderAi(){
+ const box=$("aiBox"),c=aiCfg();
+ if(!c.key){box.innerHTML=`<h4>Поиск по описанию (ИИ)</h4>
+  <p class="hint">Опишите, что ищете, своими словами — например, «трансформаторы 10 кВ в Сибири до 5 млн, подача на этой неделе». Ищет ИИ Gemini (Google) среди закупок текущего списка.</p>
+  <p class="hint">Нужен бесплатный ключ: откройте <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a> → «Create API key» → скопируйте и вставьте сюда. Ключ хранится только в этом браузере. Из России Gemini не работает.</p>
+  <div class="arow"><input type="password" id="aiKey" placeholder="Ключ Gemini (AIza…)" autocomplete="off" aria-label="Ключ Gemini"><button type="button" class="btn sm" id="aiKeySave">Сохранить</button></div>${aiErr?`<div class="aierr">${esc(aiErr)}</div>`:""}`;
+  $("aiKeySave").onclick=()=>{const v=$("aiKey").value.trim();const m=v.match(/AIza[0-9A-Za-z_\-]{30,}/);if(!m){aiErr="Это не похоже на ключ Gemini (он начинается с AIza…)";renderAi();return}aiErr="";aiSave({key:m[0]});renderAi();toast("Ключ сохранён в этом браузере")};
+  return}
+ const r=aiRes;
+ box.innerHTML=`<h4>Поиск по описанию (ИИ)</h4>
+ <textarea id="aiQ" placeholder="Например: реклоузеры или КРУ для Россетей в Сибири, подача не раньше чем через 3 дня" aria-label="Описание закупки">${esc(r?r.q:"")}</textarea>
+ <div class="arow"><button type="button" class="btn" id="aiGo"${aiBusy?" disabled":""}>${aiBusy?"Ищу…":"Найти"}</button>${r&&r.ids.length?`<button type="button" class="btn ghost sm" id="aiShow">${aiOnly?"Показаны в списке":"Показать в списке"}</button>`:""}<button type="button" class="btn ghost sm" id="aiKeyDel" title="Удалить ключ Gemini из этого браузера">Ключ ⚙</button></div>
+ <p class="hint">Ищет среди закупок текущего списка (с учётом вкладки и фильтров)${c.model?", модель "+esc(c.model.replace("models/","")):""}. Ctrl+Enter — найти.</p>
+ ${aiErr?`<div class="aierr">${esc(aiErr)}</div>`:""}
+ ${r?`${r.note?`<p class="hint">${esc(r.note)}</p>`:""}${r.ids.length?`<ul class="ailist">${r.ids.map(id=>{const t=tenders.find(x=>x.id===id);if(!t)return"";const hp=t.price!=null&&t.price!==""&&isFinite(Number(t.price));
+   return `<li data-id="${esc(id)}" class="${id===selTid?"on":""}">${esc(t.title.slice(0,140))}<span class="w">${esc(r.why[id]||"")}</span><span class="m">${esc([t.customer&&t.customer.slice(0,60),hp?money(t.price,t.currency):"",t.deadline?"до "+fmtDl(t.deadline):""].filter(Boolean).join(" · "))}</span></li>`}).join("")}</ul>`:`<p class="hint">Ничего подходящего не нашлось. Попробуйте описать иначе или снять фильтры.</p>`}`:""}`;
+ const q=$("aiQ");q.onkeydown=e=>{if(e.key==="Enter"&&(e.ctrlKey||e.metaKey))aiSearch(q.value)};
+ $("aiGo").onclick=()=>aiSearch(q.value);
+ const sh=$("aiShow");if(sh)sh.onclick=()=>{aiOnly=!aiOnly;closeInsp();renderAll()};
+ $("aiKeyDel").onclick=()=>{if(confirm("Удалить ключ Gemini из этого браузера?")){aiSave(null);aiRes=null;aiOnly=false;renderAll()}};
+ for(const li of box.querySelectorAll(".ailist li"))li.onclick=()=>selectTender(li.dataset.id);
+}
+const GEM="https://generativelanguage.googleapis.com/v1beta/";
+async function aiModel(c,force){
+ if(c.model&&!force)return c.model;
+ const r=await fetch(GEM+"models?pageSize=200&key="+encodeURIComponent(c.key));const j=await r.json().catch(()=>({}));
+ if(!r.ok)throw aiError(r.status,j);
+ const ok=(j.models||[]).filter(m=>(m.supportedGenerationMethods||[]).includes("generateContent")&&/^models\/gemini-[\d.]+-flash(-lite)?(-\d+)?$/.test(m.name));
+ const ver=n=>parseFloat((n.match(/gemini-([\d.]+)/)||[])[1]||0);
+ ok.sort((a,b)=>ver(b.name)-ver(a.name)||(/lite/.test(a.name)-/lite/.test(b.name)));
+ const pick=ok[0]||(j.models||[]).find(m=>/flash/.test(m.name)&&(m.supportedGenerationMethods||[]).includes("generateContent")&&!/image|tts|audio|live|embed/.test(m.name));
+ if(!pick)throw new Error("Не нашёл подходящую модель Gemini для этого ключа");
+ c.model=pick.name;aiSave(c);return c.model}
+function aiError(status,j){const m=(j&&j.error&&j.error.message)||"";
+ if(/location is not supported|not available in your country/i.test(m))return new Error("Gemini недоступен из вашей страны (например, из России). Нужен доступ из другой страны.");
+ if(status===400&&/API key|API_KEY/i.test(m)||status===403&&/key/i.test(m))return new Error("Google не принял ключ — проверьте его (кнопка «Ключ ⚙» → удалить и ввести заново).");
+ if(status===429)return new Error("Исчерпан бесплатный лимит запросов Gemini — подождите минуту и повторите.");
+ return new Error("Ошибка Gemini"+(status?" ("+status+")":"")+(m?": "+m.slice(0,200):""))}
+async function aiSearch(q){
+ q=(q||"").trim();if(!q||aiBusy)return;const c=aiCfg();if(!c.key)return;
+ const list=filtered({noAi:true}).slice(0,1500);
+ if(!list.length){aiErr="В текущем списке нет закупок — снимите фильтры.";renderAi();return}
+ aiBusy=true;aiErr="";renderAi();
+ const day=iso=>Date.parse(iso)?new Date(iso).toLocaleDateString("ru-RU",{timeZone:"Europe/Moscow"}):"-";
+ const lines=list.map((t,i)=>{const p=Number(t.priceRub??t.price);return [i,t.title.slice(0,220),(t.customer||"").slice(0,80),t.geo?[t.geo.region,t.geo.city].filter(Boolean).join(", "):(t.region||""),isFinite(p)&&p>0?Math.round(p)+" руб":"цена не указана",day(t.deadline),day(t.published),t.law||"",t.platform||"",(lab(t.status).name||"")].join(" | ")});
+ const prompt=`Ты помогаешь отделу продаж электрооборудования искать закупки (тендеры) в России. Сегодня ${new Date().toLocaleDateString("ru-RU",{timeZone:"Europe/Moscow"})} (время МСК).
+Запрос пользователя: «${q}»
+Ниже список закупок, по одной в строке: n | название | заказчик | регион | начальная цена | срок подачи заявок | дата объявления | тип торгов | площадка | пометка пользователя.
+Выбери закупки, которые подходят под запрос по смыслу: учитывай синонимы, сокращения и марки оборудования (например, ТМГ/ТМ/ТСЛ — силовые трансформаторы, КТП/БКТП/КТПН — подстанции, КРУ/КСО/ЯКНО — распредустройства, ОПН, ВВ/TEL — выключатели, РЗА — релейная защита, реклоузер, ПСС), а также регион, заказчика, цену, сроки и тип торгов, если они есть в запросе. Если в запросе нет ограничения — не фильтруй по нему.
+Верни items — до 40 подходящих по убыванию соответствия: n — номер строки, why — почему подходит (до 12 слов, по-русски). note — одна фраза по-русски: как понят запрос (какие условия учтены). Если ничего не подходит — пустой items.
+
+${lines.join("\n")}`;
+ try{
+  let model=await aiModel(c);
+  const body=JSON.stringify({contents:[{role:"user",parts:[{text:prompt}]}],generationConfig:{temperature:0.2,responseMimeType:"application/json",
+   responseSchema:{type:"OBJECT",properties:{items:{type:"ARRAY",items:{type:"OBJECT",properties:{n:{type:"INTEGER"},why:{type:"STRING"}},required:["n","why"]}},note:{type:"STRING"}},required:["items"]}}});
+  const call=m=>fetch(GEM+m+":generateContent?key="+encodeURIComponent(c.key),{method:"POST",headers:{"Content-Type":"application/json"},body});
+  let r=await call(model),j=await r.json().catch(()=>({}));
+  if(r.status===404||(r.status===400&&/model/i.test(j.error?.message||""))){model=await aiModel(c,true);r=await call(model);j=await r.json().catch(()=>({}))}
+  if(!r.ok)throw aiError(r.status,j);
+  const txt=(j.candidates?.[0]?.content?.parts||[]).map(p=>p.text||"").join("");
+  let out;try{out=JSON.parse(txt)}catch{throw new Error("ИИ вернул ответ в неожиданном виде — повторите запрос.")}
+  const ids=[],why={};for(const it of out.items||[]){const t=list[it.n];if(t&&!why[t.id]){ids.push(t.id);why[t.id]=it.why||""}}
+  aiRes={q,ids,why,note:out.note||""};aiRank=new Map(ids.map((id,i)=>[id,i]));aiOnly=ids.length>0;
+ }catch(e){aiErr=e.message||"Нет связи с Google — проверьте интернет."}
+ finally{aiBusy=false;renderAll()}}
 
 /* данные */
 let base=[],legacy=[],state={},enc=null,snap=null;
