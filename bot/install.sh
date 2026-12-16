@@ -41,39 +41,46 @@ fi
 if ! grep -q '^TELEGRAM_CHAT_ID=.' "$ENVF" 2>/dev/null || [ "${TG_SETUP:-0}" = 1 ]; then
   echo
   echo "Итоговые протоколы отслеживаемых закупок робот может присылать в Telegram."
-  read -rp "Настроить Telegram сейчас? [y/N] " ANS </dev/tty || ANS=n
+  echo "Telegram из России недоступен, поэтому связь идёт через ваш скрипт Google Apps Script."
+  echo "Инструкция: https://github.com/$REPO_SLUG/blob/main/bot/apps-script/README.md"
+  read -rp "Скрипт Google уже настроен и развёрнут? [y/N] " ANS </dev/tty || ANS=n
   if [[ "$ANS" =~ ^[YyДд] ]]; then
-    echo "1) В Telegram откройте @BotFather, отправьте /newbot и придумайте имя — он пришлёт токен бота."
-    echo "   Затем в @BotFather: /setprivacy → выберите бота → Disable (чтобы бот видел сообщения группы)."
-    TT=""
+    OKR=""
     for TRY in 1 2 3; do
-      echo "Вставьте токен бота (символы не отображаются; можно вставить всё сообщение BotFather целиком):"
+      echo "Вставьте адрес веб-приложения (начинается с https://script.google.com/macros/s/ и заканчивается на /exec):"
+      read -r RAW </dev/tty
+      RU=$(printf '%s' "$RAW" | grep -oE 'https://script\.google\.com/macros/s/[A-Za-z0-9_-]+/exec' | head -1 || true)
+      if [ -z "$RU" ]; then echo "   Это не похоже на адрес веб-приложения. Попробуйте ещё раз."; continue; fi
+      echo "Вставьте ключ для сервера из журнала скрипта (символы не отображаются):"
       read -rs RAW </dev/tty; echo
-      TT=$(printf '%s' "$RAW" | grep -oE '[0-9]{6,12}:[A-Za-z0-9_-]{30,}' | head -1 || true); unset RAW
-      if [ -z "$TT" ]; then echo "   Это не похоже на токен (вид: 1234567890:AAH...). Попробуйте ещё раз."; continue; fi
-      CHK=$(TELEGRAM_BOT_TOKEN="$TT" "$BASE/venv/bin/python" "$BASE/repo/bot/radar_bot.py" --tg-check || true)
+      RK=$(printf '%s' "$RAW" | grep -oE '[0-9a-f]{64}' | head -1 || true); unset RAW
+      if [ -z "$RK" ]; then echo "   Ключ — 64 символа из цифр и букв a–f. Скопируйте строку «Ключ для сервера» целиком."; continue; fi
+      CHK=$(TG_RELAY_URL="$RU" TG_RELAY_KEY="$RK" "$BASE/venv/bin/python" "$BASE/repo/bot/radar_bot.py" --tg-check || true)
       case "$CHK" in
-        @*) echo "   Токен принят, бот ${CHK% PRIVACY}."
+        @*) echo "   Связь есть, бот ${CHK% PRIVACY}."
             [[ "$CHK" == *PRIVACY ]] && echo "   Внимание: у бота включён privacy mode. В @BotFather: /setprivacy → ${CHK% PRIVACY} → Disable, потом удалите бота из группы и добавьте снова."
-            break ;;
-        *) echo "   ${CHK#ERR:}"; TT="" ;;
+            OKR=1; break ;;
+        *) echo "   ${CHK#ERR:}" ;;
       esac
     done
-    if [ -z "$TT" ]; then echo "Telegram не настроен. Повторите: curl -fsSL https://raw.githubusercontent.com/$REPO_SLUG/main/bot/install.sh | sudo TG_SETUP=1 bash"; else
-    sed -i '/^TELEGRAM_/d' "$ENVF"; echo "TELEGRAM_BOT_TOKEN=$TT" >> "$ENVF"
-    echo "2) Теперь напишите в рабочей группе (где есть бот) любое сообщение, например /start. Жду до 5 минут…"
+    if [ -z "$OKR" ]; then echo "Telegram не настроен. Повторите: curl -fsSL https://raw.githubusercontent.com/$REPO_SLUG/main/bot/install.sh | sudo TG_SETUP=1 bash"; else
+    sed -i '/^TELEGRAM_/d;/^TG_RELAY_/d' "$ENVF"; printf 'TG_RELAY_URL=%s\nTG_RELAY_KEY=%s\n' "$RU" "$RK" >> "$ENVF"
+    echo "Теперь напишите в рабочей группе (где есть бот) любое сообщение, например /start. Жду до 5 минут…"
+    echo "   (скрипт Google забирает сообщения раз в минуту — подождите)"
     echo "   Если протоколы нужны только вам — напишите боту в личку."
-    CID=$(TELEGRAM_BOT_TOKEN="$TT" "$BASE/venv/bin/python" "$BASE/repo/bot/radar_bot.py" --tg-link || true)
-    unset TT
+    CID=$(TG_RELAY_URL="$RU" TG_RELAY_KEY="$RK" "$BASE/venv/bin/python" "$BASE/repo/bot/radar_bot.py" --tg-link || true)
+    unset RK
     if [ -n "$CID" ]; then
       echo "TELEGRAM_CHAT_ID=$CID" >> "$ENVF"
       set -a; . "$ENVF"; set +a
       "$BASE/venv/bin/python" "$BASE/repo/bot/radar_bot.py" --test-notify || true
       echo "Проверьте Telegram — должно прийти пробное сообщение."
     else
-      echo "Сообщение боту не получено. Повторите позже: curl -fsSL https://raw.githubusercontent.com/$REPO_SLUG/main/bot/install.sh | sudo TG_SETUP=1 bash"
+      echo "Сообщение не получено. Повторите позже: curl -fsSL https://raw.githubusercontent.com/$REPO_SLUG/main/bot/install.sh | sudo TG_SETUP=1 bash"
     fi
     fi
+  else
+    echo "Хорошо, Telegram пропущен. Когда скрипт будет готов: curl -fsSL https://raw.githubusercontent.com/$REPO_SLUG/main/bot/install.sh | sudo TG_SETUP=1 bash"
   fi
 fi
 

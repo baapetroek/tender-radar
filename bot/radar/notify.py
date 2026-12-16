@@ -7,6 +7,69 @@ log = logging.getLogger('radar')
 MAX_FILE = 19 * 1024 * 1024
 
 
+# ---------------------------------------------------------------- связь с Telegram
+# В России api.telegram.org недоступен, поэтому по умолчанию запросы идут через скрипт Google Apps Script
+# (bot/apps-script/Code.gs): TG_RELAY_URL — адрес веб-приложения, TG_RELAY_KEY — ключ из его журнала.
+# Без TG_RELAY_URL — напрямую по TELEGRAM_BOT_TOKEN (если сервер вне России).
+
+class TgError(Exception):
+    pass
+
+
+def tg_ready():
+    return bool(os.environ.get('TG_RELAY_URL') or os.environ.get('TELEGRAM_BOT_TOKEN'))
+
+
+def _relay(op, timeout=60, **kw):
+    url, key = os.environ.get('TG_RELAY_URL', ''), os.environ.get('TG_RELAY_KEY', '')
+    r = requests.post(url, json=dict(kw, key=key, op=op), timeout=timeout)  # Google отвечает через редирект — requests его проходит
+    try:
+        j = r.json()
+    except ValueError:
+        raise TgError(f'скрипт Google ответил не JSON (HTTP {r.status_code}) — проверьте, что развёрнут веб-приложением с доступом «Все»')
+    if not j.get('ok'):
+        raise TgError(j.get('description') or 'ошибка')
+    return j
+
+
+def tg_call(method, params=None, timeout=60):
+    if os.environ.get('TG_RELAY_URL'):
+        return _relay('call', timeout, method=method, params=params or {}).get('result')
+    tok = os.environ.get('TELEGRAM_BOT_TOKEN', '')
+    j = requests.post(f'https://api.telegram.org/bot{tok}/{method}', json=params or {}, timeout=timeout).json()
+    if not j.get('ok'):
+        raise TgError(j.get('description') or 'ошибка')
+    return j.get('result')
+
+
+def tg_document(chat, name, data, caption=''):
+    if os.environ.get('TG_RELAY_URL'):
+        import base64
+        return _relay('sendDocument', 180, params={'chat_id': chat, 'caption': caption}, filename=name,
+                      mime=mimetypes.guess_type(name)[0] or 'application/octet-stream', b64=base64.b64encode(data).decode()).get('result')
+    tok = os.environ.get('TELEGRAM_BOT_TOKEN', '')
+    j = requests.post(f'https://api.telegram.org/bot{tok}/sendDocument', data={'chat_id': chat, 'caption': caption},
+                      files={'document': (name, data)}, timeout=180).json()
+    if not j.get('ok'):
+        raise TgError(j.get('description') or 'ошибка')
+    return j.get('result')
+
+
+def tg_updates(after=0):
+    """Сообщения боту после update_id=after в кратком виде: {id, chat{id,type,title}, from, date, text, file?}."""
+    if os.environ.get('TG_RELAY_URL'):
+        return _relay('updates', after=after).get('result') or []
+    tok = os.environ.get('TELEGRAM_BOT_TOKEN', '')
+    j = requests.get(f'https://api.telegram.org/bot{tok}/getUpdates', params={'offset': after + 1 if after else 0, 'timeout': 5}, timeout=20).json()
+    out = []
+    for u in j.get('result', []):
+        m = u.get('message') or u.get('channel_post') or u.get('my_chat_member') or {}
+        chat = m.get('chat') or {}
+        out.append({'id': u['update_id'], 'chat': {'id': m.get('migrate_to_chat_id') or chat.get('id'), 'type': chat.get('type'), 'title': chat.get('title') or ''},
+                    'text': m.get('text') or m.get('caption') or ''})
+    return out
+
+
 def _text(t, r, plain=False):
     e = (lambda x: x) if plain else html.escape
     lines = [('Итоги закупки' if plain else '<b>Итоги закупки</b>'), e(t.get('title') or '')]
@@ -16,7 +79,7 @@ def _text(t, r, plain=False):
     if r.get('stage'):
         lines.append('Этап: ' + e(r['stage']))
     if r.get('winner'):
-        lines.append('Победитель: ' + e(r['winner']) + (f", {r['winPrice']:,.2f} ₽".replace(',', ' ') if r.get('winPrice') else ''))
+        lines.append('Победитель: ' + e(r['winner']) + ((', ' + f"{r['winPrice']:,.2f}".replace(',', ' ').replace('.', ',') + ' ₽') if r.get('winPrice') else ''))
     for p in r.get('protocols', [])[:4]:
         name = (p.get('name') or 'Протокол') + (' от ' + p['date'] if p.get('date') else '')
         lines.append(f"{name}: {p['url']}" if plain else f'<a href="{html.escape(p["url"])}">{html.escape(name)}</a>')
@@ -53,14 +116,16 @@ def _download(sess, url):
 
 def send(t, r, sess):
     sent = False
-    tok, chat = os.environ.get('TELEGRAM_BOT_TOKEN'), os.environ.get('TELEGRAM_CHAT_ID')
+    chat = os.environ.get('TELEGRAM_CHAT_ID')
     files = [f for f in (_download(sess, p['url']) for p in r.get('protocols', [])[:2]) if f]
-    if tok and chat:
-        api = f'https://api.telegram.org/bot{tok}/'
+    if tg_ready() and chat:
         try:
-            requests.post(api + 'sendMessage', data={'chat_id': chat, 'text': _text(t, r), 'parse_mode': 'HTML', 'disable_web_page_preview': 'true'}, timeout=30).raise_for_status()
+            tg_call('sendMessage', {'chat_id': chat, 'text': _text(t, r), 'parse_mode': 'HTML', 'disable_web_page_preview': True})
             for name, data in files:
-                requests.post(api + 'sendDocument', data={'chat_id': chat}, files={'document': (name, data)}, timeout=120)
+                try:
+                    tg_document(chat, name, data)
+                except Exception as e:
+                    log.warning('Telegram, файл %s: %s', name, e)
             sent = True
         except Exception as e:
             log.warning('Telegram: %s', e)
@@ -89,53 +154,54 @@ def send(t, r, sess):
 
 
 def configured():
-    return bool((os.environ.get('TELEGRAM_BOT_TOKEN') and os.environ.get('TELEGRAM_CHAT_ID')) or (os.environ.get('SMTP_HOST') and os.environ.get('MAIL_TO')))
+    return bool((tg_ready() and os.environ.get('TELEGRAM_CHAT_ID')) or (os.environ.get('SMTP_HOST') and os.environ.get('MAIL_TO')))
 
 
 def tg_check():
-    """Проверяет токен бота: печатает @имя бота или 'ERR:<причина>' (для установщика)."""
-    tok = os.environ.get('TELEGRAM_BOT_TOKEN') or ''
+    """Проверяет связь с ботом: печатает @имя бота (+ ' PRIVACY') или 'ERR:<причина>' (для установщика)."""
     try:
-        r = requests.get(f'https://api.telegram.org/bot{tok}/getMe', timeout=20)
-    except requests.RequestException as e:
-        print('ERR:нет связи с api.telegram.org (' + type(e).__name__ + ')')
-        return
-    if r.status_code in (401, 404):
-        print('ERR:Telegram не принял токен — скопируйте его из @BotFather ещё раз')
-        return
-    try:
-        u = r.json().get('result') or {}
-        requests.get(f'https://api.telegram.org/bot{tok}/deleteWebhook', timeout=20)
+        if os.environ.get('TG_RELAY_URL'):
+            me = (_relay('ping', 60).get('me') or {})
+            if not me.get('ok'):
+                print('ERR:скрипт Google работает, но Telegram не принял токен — проверьте TG_TOKEN в свойствах скрипта')
+                return
+            u = me.get('result') or {}
+        else:
+            u = tg_call('getMe', timeout=20) or {}
         print('@' + (u.get('username') or '?') + ('' if u.get('can_read_all_group_messages') else ' PRIVACY'))
-    except Exception as e:
-        print('ERR:' + type(e).__name__)
+    except TgError as e:
+        print('ERR:' + str(e))
+    except requests.RequestException as e:
+        host = 'со скриптом Google' if os.environ.get('TG_RELAY_URL') else 'с api.telegram.org'
+        print(f'ERR:нет связи {host} ({type(e).__name__})')
 
 
 def tg_link():
-    """Ждёт сообщение боту и печатает chat_id (для установщика)."""
-    import time
-    tok = os.environ.get('TELEGRAM_BOT_TOKEN')
-    if not tok:
+    """Ждёт сообщение в группе (или боту в личку) до 5 минут и печатает chat_id (для установщика)."""
+    import sys, time
+    if not tg_ready():
         print('')
         return
-    api = f'https://api.telegram.org/bot{tok}/'
+    try:
+        old = tg_updates(0)
+    except Exception:
+        old = []
+    after = max([x['id'] for x in old] or [0])
     private = None
-    for _ in range(100):
+    for _ in range(60):
+        time.sleep(5)
         try:
-            u = requests.get(api + 'getUpdates', params={'timeout': 5}, timeout=15).json()
-            for x in reversed(u.get('result', [])):
-                msg = x.get('message') or x.get('channel_post') or x.get('my_chat_member') or {}
-                chat = msg.get('chat') or {}
-                cid = (msg.get('migrate_to_chat_id') or chat.get('id'))
-                if not cid:
+            for x in reversed(tg_updates(after)):
+                chat = x.get('chat') or {}
+                if not chat.get('id'):
                     continue
                 if chat.get('type') in ('group', 'supergroup', 'channel'):
-                    import sys
-                    print('   Нашёл группу: ' + (chat.get('title') or str(cid)), file=sys.stderr)
-                    print(cid)  # группа важнее лички
+                    print('   Нашёл группу: ' + (chat.get('title') or str(chat['id'])), file=sys.stderr)
+                    print(chat['id'])  # группа важнее лички
                     return
-                private = private or cid
-        except Exception:
-            pass
-        time.sleep(3)
+                private = private or chat['id']
+        except Exception as e:
+            print('   (ошибка связи: ' + str(e)[:200] + ', пробую снова)', file=sys.stderr)
+        if private and _ > 6:
+            break
     print(private or '')
