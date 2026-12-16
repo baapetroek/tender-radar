@@ -1,5 +1,6 @@
 """Сопоставление закупок с шаблонами (ключевые слова, заказчики, исключения, цена, регион)."""
 import re
+from . import smart
 from .textmatch import phrase_in, tokens, stem as _tstem, tok_match
 
 LEGAL = r'\b(ПАО|АО|ООО|ОАО|ЗАО|ФАУ|МП|ГУП|СПБ|ГБУ|УК)\b'
@@ -79,9 +80,11 @@ class Matcher:
             if t.get('on') is False or t.get('group') == 'test' or t.get('engine') == 'klod':
                 continue
             cus = t.get('customers', [])
+            kws = [(w.replace('*', '').lower(), '*' in w) for w in t.get('keywords', [])]
+            kws += [(x, False) for w, _p in list(kws) for x in smart.synonyms(w) if (x, False) not in kws]  # синонимы и сокращения
             self.rules.append(dict(
                 id=k,
-                kw=[(w.replace('*', '').lower(), '*' in w) for w in t.get('keywords', [])],
+                kw=kws,
                 exact=bool(t.get('exact')),
                 ex=[w.lower() for w in t.get('exclude', []) if len(w) > 1],
                 inn={c['inn'] for c in cus if c.get('inn')},
@@ -153,6 +156,8 @@ def derive_queries(templates):
             if w.lower() in GENERIC or len(w) < 3:
                 continue
             add(kw, w)
+            for x in smart.synonyms(w)[:2]:  # синонимы — только первые два, чтобы не раздувать число запросов
+                add(kw, x)
         for c in t.get('customers', []):
             if c.get('inn'):
                 add(inn, c['inn'])

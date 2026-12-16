@@ -10,6 +10,8 @@
 import io, json, logging, os, re, time, zipfile
 from urllib.parse import urljoin
 
+from . import smart
+
 log = logging.getLogger('radar.klod')
 
 _LAT = str.maketrans('ВТЕАКНОРСМХвтеакнорсмх', 'BTEAKHOPCMXbteakhopcmx')
@@ -113,7 +115,7 @@ def excluded(title, extra=()):
 def _docx(b):
     z = zipfile.ZipFile(io.BytesIO(b))
     x = z.read('word/document.xml').decode('utf8', 'ignore')
-    return re.sub(r'<[^>]+>', ' ', x)
+    return re.sub(r'<[^>]+>', ' ', x.replace('</w:p>', '\n'))
 
 
 def _xlsx(b):
@@ -121,8 +123,8 @@ def _xlsx(b):
     out = []
     for n in z.namelist():
         if n.endswith('sharedStrings.xml'):
-            out.append(re.sub(r'<[^>]+>', ' ', z.read(n).decode('utf8', 'ignore')))
-    return ' '.join(out)
+            out.append(re.sub(r'<[^>]+>', ' ', z.read(n).decode('utf8', 'ignore').replace('</si>', '\n')))
+    return '\n'.join(out)
 
 
 def _pdf(b):
@@ -131,7 +133,7 @@ def _pdf(b):
     except ImportError:
         return ''
     r = PdfReader(io.BytesIO(b))
-    return ' '.join((p.extract_text() or '') for p in r.pages[:40])
+    return '\n'.join((p.extract_text() or '') for p in r.pages[:40])
 
 
 def extract(name, b):
@@ -153,7 +155,7 @@ DOC_PRIO = re.compile(r'тз|техническ|специфик|задани|о
 
 
 class Klod:
-    def __init__(self, tpl, base, session, max_per_run=None):
+    def __init__(self, tpl, base, session, max_per_run=None, similar=None):
         self.tpl = tpl
         self.extra_ex = tpl.get('exclude') or []
         d = tpl.get('deep') or {}
@@ -163,6 +165,7 @@ class Klod:
         self.okpd = tpl.get('okpd') or []
         self.prio_inn, self.prio_names = set(), []
         self.s = session
+        self.sim = similar
         self.path = os.path.join(base, 'deep-cache.json')
         try:
             self.cache = json.load(open(self.path, encoding='utf-8'))
@@ -195,6 +198,8 @@ class Klod:
         if any(w in t for w in NOT_EE):
             return False
         cust = norm(it.get('c') or '')
+        if smart.kind(title) == 'service':
+            return False  # услуги не проверяем: экономим лимит
         if weak_transformer(title):
             return True
         return bool(GENERIC.search(t)) and (bool(ENERGY_CUST.search(cust)) or self.is_priority(it) or
@@ -208,13 +213,23 @@ class Klod:
         if self.pmin and it.get('pr') is not None and it['pr'] < self.pmin:
             return False, '', 0
         bonus = 1 if (self.prio_inn or self.prio_names) and self.is_priority(it) else 0
+        kd = smart.kind(title)
         hits = title_hits(title)
         if hits:
+            soft = {'ретрофит', 'модернизация ПС'}
+            if kd == 'service' and not (set(hits) & soft):
+                self.stats['service'] = self.stats.get('service', 0) + 1
+                return False, '', 0  # услуги (обслуживание, аренда, проектирование…) не поставка
+            if not smart.kv_ok(title) and not set(hits) <= (soft | {'терминал РЗА'}):
+                self.stats['kv_out'] = self.stats.get('kv_out', 0) + 1
+                return False, '', 0  # названо напряжение вне 6–110 кВ
             if hits == ['модернизация ПС'] and any(w in norm(title) for w in CIVIL):
                 pass  # строительная часть: сначала проверим содержимое
             else:
                 self.stats['title'] += 1
-                return True, 'в названии: ' + ', '.join(hits), min(6, 3 + len(hits)) + bonus
+                par = smart.params(title)
+                sc = min(6, 3 + len(hits)) + bonus - (1 if kd == 'work' and not (set(hits) & soft) else 0)
+                return True, 'в названии: ' + ', '.join(hits) + ((' · ' + par) if par else ''), sc
         okp = okpd_hits(okpd_codes(it.get('okpd')), self.okpd)
         if okp and not any(w in norm(title) for w in NOT_EE):
             self.stats['okpd'] = self.stats.get('okpd', 0) + 1
@@ -225,14 +240,14 @@ class Klod:
         ttl = 86400 if c and c.get('err') else 14 * 86400
         if c and time.time() - c.get('at', 0) < ttl:
             self.stats['cached'] += 1
-            return (True, 'в документации: ' + ', '.join(c['hit']), 3 + bonus) if c.get('hit') else (False, '', 0)
+            return (True, self._why(c['hit'], c.get('pos')), 3 + bonus) if c.get('hit') else (False, '', 0)
         if self.stats['deep_checked'] >= self.max:
             self.stats['skipped_budget'] += 1
             return False, '', 0
         self.stats['deep_checked'] += 1
         try:
-            hit = self.deep(it['u'])
-            self.cache[key] = {'at': time.time(), 'hit': hit}
+            hit, pos = self.deep(it['u'])
+            self.cache[key] = {'at': time.time(), 'hit': hit, 'pos': pos}
         except Exception as e:
             self.stats['errors'] += 1
             self.cache[key] = {'at': time.time(), 'hit': [], 'err': type(e).__name__}
@@ -240,10 +255,15 @@ class Klod:
             return False, '', 0
         if hit:
             self.stats['deep_hit'] += 1
-            return True, 'в документации: ' + ', '.join(hit), 3 + bonus
+            return True, self._why(hit, pos), 3 + bonus
         return False, '', 0
 
+    @staticmethod
+    def _why(hit, pos):
+        return 'в документации: ' + ', '.join(hit) + ((' · позиция: «' + ' | '.join(pos[:2]) + '»') if pos else '')
+
     def deep(self, url):
+        """-> (найденные группы, найденные строки/позиции). Страница лота, затем до 3 файлов ТЗ/спецификаций."""
         from bs4 import BeautifulSoup
         r = self.s.get(url, timeout=20)
         time.sleep(1)
@@ -254,12 +274,21 @@ class Klod:
             h, label = a['href'], a.get_text(' ', strip=True)
             if any(x in (h.split('?')[0] + ' ' + label).lower() for x in DOC_EXT):
                 links.append((0 if DOC_PRIO.search(label + ' ' + h) else 1, label or h, urljoin(url, h)))
-        for s in soup(['script', 'style', 'nav', 'footer']):
-            s.decompose()
-        text = soup.get_text(' ', strip=True)[:300000]
-        hit = set(title_hits(text))
-        hit |= {'ОКПД2 ' + c for c in okpd_hits(okpd_codes(text=text), self.okpd)[:3]}
-        if not hit:
+        for sc in soup(['script', 'style', 'nav', 'footer']):
+            sc.decompose()
+        text = soup.get_text('\n', strip=True)[:300000]
+        alltext, hit, pos = [text], set(), []
+
+        def scan(t):
+            for g in title_hits(t):
+                hit.add(g)
+            hit.update('ОКПД2 ' + c for c in okpd_hits(okpd_codes(text=t), self.okpd)[:3])
+            for line in t.split('\n'):
+                if len(pos) < 3 and 8 < len(line) < 300 and title_hits(line) and line.strip() not in pos:
+                    pos.append(line.strip()[:140])
+        scan(text)
+        need_docs = not hit or (self.sim and self.sim.ready)
+        if need_docs:
             for _, label, h in sorted(links)[:3]:
                 if not h.startswith('https://'):
                     continue
@@ -272,8 +301,14 @@ class Klod:
                     continue
                 name = label if label.lower().endswith(DOC_EXT) else h.split('?')[0]
                 doc = extract(name, data)[:400000]
-                hit |= set(title_hits(doc)) | {'ОКПД2 ' + c for c in okpd_hits(okpd_codes(text=doc), self.okpd)[:3]}
-                if hit:
+                alltext.append(doc)
+                scan(doc)
+                if hit and not (self.sim and self.sim.ready):
                     break
-        hit.discard('модернизация ПС') if len(hit) > 1 else None
-        return sorted(hit)
+        if not hit and self.sim and self.sim.ready:
+            sc_, nm = self.sim.best('\n'.join(alltext))
+            if sc_ >= self.sim.thr:
+                hit.add(f'похоже на образец «{nm}» ({int(sc_ * 100)}%)')
+        if len(hit) > 1:
+            hit.discard('модернизация ПС')
+        return sorted(hit), pos

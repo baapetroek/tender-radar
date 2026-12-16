@@ -18,6 +18,8 @@ from radar.crypto import decrypt_file, encrypt_obj, file_salt
 from radar import notify, diag, tgbot, sheet, archive
 from radar.matcher import Matcher, derive_queries
 from radar.klod import Klod
+from radar import klod as klod_mod, smart
+from radar.similar import Similar
 from radar import sources as S
 from radar.geo import foreign_reason, locate
 from radar.geocode import Geocoder, extract as extract_addr
@@ -173,6 +175,7 @@ def to_tender(platform, it, tids, found):
         'region': it.get('reg') or '', 'url': it.get('u') or '', 'templateIds': tids, 'status': 'new', 'foundAt': found,
         'published': it.get('pub') or '',
         **({'why': it['why']} if it.get('why') else {}),
+        'kind': it.get('kind') or '', **({'ml': it['ml']} if it.get('ml') is not None else {}),
         'score': it.get('score') or 0, 'tier': 'exact' if (it.get('score') or 0) >= 3 else 'maybe',
     }
 
@@ -238,7 +241,8 @@ def install_template(tid, slug):
         return
     doc['templates'].append(new)
     with open(path, 'w') as fh:
-        json.dump(encrypt_obj(doc, pw, file_salt(path)), fh)
+        # соль как у data.enc.json: сайт расшифровывает templates одним ключом с данными
+        json.dump(encrypt_obj(doc, pw, file_salt(os.path.join(repo, 'data.enc.json')) or file_salt(path)), fh)
     push(repo, ['templates.enc.json'], 'Добавлен шаблон ' + new['name'])
     print('Шаблон добавлен:', new['name'], '— обновите страницу сайта; закупки появятся после ближайшего прогона')
 
@@ -371,11 +375,12 @@ def run(a, slug, logfile=None):
         old = {'tenders': [], 'meta': {}}
     old_by_id = {t['id']: t for t in old.get('tenders', [])}
     # пометки пользователя (сайт сохраняет их в state.enc.json)
-    tracked, marked, items = set(), set(), {}
+    tracked, marked, items, st_labels = set(), set(), {}, []
     try:
         st = decrypt_file(os.path.join(repo, 'state.enc.json'), pw)
         trk_labels = {l['id'] for l in st.get('labels', []) if l.get('track')}
         items = st.get('items') or {}
+        st_labels = st.get('labels') or []
         tracked = {i for i, v in items.items() if v.get('status') in trk_labels}
         marked = {i for i, v in (st.get('items') or {}).items() if (v.get('status') or 'new') != 'new' or v.get('note')}
         log.info('Пометки: отслеживается %d закупок', len(tracked))
@@ -385,9 +390,21 @@ def run(a, slug, logfile=None):
         log.warning('Не удалось прочитать пометки: %s', e)
     matcher = Matcher(templates)
     ktpl = next((t for t in templates if t.get('engine') == 'klod' and t.get('on') is not False), None)
-    klod = Klod(ktpl, os.environ.get('RADAR_BASE', '/opt/tender-radar'), S.session()) if ktpl else None
+    sim = None
+    try:  # образцы для поиска похожих: папка examples/ в репозитории и на сервере
+        bdir = os.environ.get('RADAR_BASE', '/opt/tender-radar')
+        sim = Similar([os.path.join(repo, 'examples'), os.path.join(bdir, 'examples')], (ktpl or {}).get('similarMin', 0.30), klod_mod.extract)
+    except Exception as e:
+        log.warning('Образцы не загружены: %s', e)
+    klod = Klod(ktpl, os.environ.get('RADAR_BASE', '/opt/tender-radar'), S.session(), similar=sim) if ktpl else None
     if klod:
         klod.set_priority(matcher)
+    # обучение на пометках и профиль заказчика (по пометкам пользователя и прежним закупкам)
+    lab_for_learn = st_labels or tgbot.DEF_LABELS
+    pos_t, neg_t = smart.training(items, old_by_id, lab_for_learn)
+    learner = smart.Learner(pos_t, neg_t)
+    profile = smart.Profile(items, old_by_id, lab_for_learn)
+    log.info('Обучение на пометках: нужных %d, ненужных %d (%s)', len(pos_t), len(neg_t), 'включено' if learner.ready else f'нужно минимум {learner.MIN} каждого вида')
     try:
         vc = vault_check()
         log.info('Логины площадок: %s', vc[3:] if vc.startswith('OK:') else 'нет доступа (' + vc[4:] + ')')
@@ -432,7 +449,22 @@ def run(a, slug, logfile=None):
             if not sc:
                 continue
             tids = list(sc)
-            it = {**it, 'why': why, 'score': min(9, max(sc.values()) + (1 if len(sc) > 1 else 0))}
+            title_ = it.get('t') or ''
+            adj, notes = 0, [why] if why else []
+            p_ = learner.p(title_)
+            if p_ is not None:
+                if p_ >= 0.85:
+                    adj += 1
+                    notes.append(f'похоже на ваши нужные ({int(p_ * 100)}%)')
+                elif p_ <= 0.15:
+                    adj -= 1
+                    notes.append(f'похоже на «Не подходит» ({int((1 - p_) * 100)}%)')
+            pa, pn = profile.adjust({'title': title_, 'customer': it.get('c'), 'inn': it.get('inn')})
+            if pa:
+                adj += pa
+                notes.append(pn)
+            it = {**it, 'why': ' · '.join(x for x in notes if x), 'kind': smart.kind(title_), 'ml': int(p_ * 100) if p_ is not None else None,
+                  'score': max(1, min(9, max(sc.values()) + (1 if len(sc) > 1 else 0) + adj))}
             t = to_tender(name, it, tids, stamp)
             prev = old_by_id.get(t['id']) or fresh.get(t['id'])
             if prev:
