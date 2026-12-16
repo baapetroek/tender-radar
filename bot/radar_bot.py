@@ -276,7 +276,6 @@ def main():
         notify.tg_link()
         return
     if a.alert:
-        from radar import tgbot
         print('Отправлено' if tgbot.say(a.alert) else 'Не отправлено')
         return
     if a.test_notify:
