@@ -1,55 +1,104 @@
 /**
- * Тендерный радар — связь сервера с Telegram через Google Apps Script.
- * Сервер в России не может обращаться к api.telegram.org, а Google может.
- * Сервер отправляет сюда запросы (с ключом), скрипт пересылает их в Telegram;
- * сообщения из группы скрипт собирает раз в минуту, сервер забирает их отсюда.
+ * Тендерный радар — Telegram-бот на стороне Google (Google Apps Script).
+ * Сервер в России не может обращаться к Telegram, поэтому обмен идёт через ЗАКРЫТЫЙ репозиторий GitHub:
+ *   сервер  → out/<время>-<id>.json (+ .bin для файла) → скрипт отправляет в Telegram и удаляет файл;
+ *   Telegram → скрипт раз в минуту → in/queue.json (последние сообщения группы) → сервер читает;
+ *   status.json — состояние бота (имя, privacy mode, последняя ошибка) для проверки с сервера.
  *
- * Настройка (подробно — в bot/apps-script/README.md):
- *  1) Свойства скрипта: TG_TOKEN = токен бота от @BotFather.
- *  2) Запустить функцию setup — в журнале появится ключ для сервера.
- *  3) Развернуть как веб-приложение: «Выполнять от моего имени», доступ «Все».
+ * Свойства скрипта: TG_TOKEN — токен бота от @BotFather;
+ *                   GH_TOKEN — токен GitHub с доступом только к репозиторию GH_REPO (Contents: Read and write);
+ *                   GH_REPO  — необязательно, по умолчанию baapetroek/tender-radar-tg.
+ * Один раз запустить функцию setup. Подробно — bot/apps-script/README.md.
  */
-var VERSION = '1';
+var VERSION = '2';
 var P = PropertiesService.getScriptProperties();
-var KEEP = 300; // сколько последних сообщений хранить для сервера
-var ALLOWED = ['getMe', 'sendMessage', 'editMessageText', 'deleteMessage', 'getChat', 'getChatMember',
-  'setMyCommands', 'getFile', 'sendChatAction', 'answerCallbackQuery'];
+var KEEP = 300;            // сколько последних сообщений хранить в in/queue.json
+var HEARTBEAT_MIN = 60;    // как часто обновлять status.json без событий
+var ALLOWED = ['sendMessage', 'editMessageText', 'deleteMessage', 'setMyCommands', 'sendChatAction', 'answerCallbackQuery', 'pinChatMessage'];
 
 function token_() {
-  var raw = P.getProperty('TG_TOKEN') || '';
-  var m = raw.match(/[0-9]{6,12}:[A-Za-z0-9_-]{30,}/);
+  var m = (P.getProperty('TG_TOKEN') || '').match(/[0-9]{6,12}:[A-Za-z0-9_-]{30,}/);
   if (!m) throw new Error('В свойствах скрипта нет TG_TOKEN (или это не токен вида 1234567890:AAH...)');
   return m[0];
 }
 
-function tg_(method, params) {
-  var r = UrlFetchApp.fetch('https://api.telegram.org/bot' + token_() + '/' + method, {
-    method: 'post', contentType: 'application/json', payload: JSON.stringify(params || {}), muteHttpExceptions: true
-  });
-  try { return JSON.parse(r.getContentText()); }
-  catch (e) { return {ok: false, description: 'HTTP ' + r.getResponseCode()}; }
+function ghToken_() {
+  var m = (P.getProperty('GH_TOKEN') || '').match(/(github_pat_[A-Za-z0-9_]{20,}|gh[pousr]_[A-Za-z0-9]{20,})/);
+  if (!m) throw new Error('В свойствах скрипта нет GH_TOKEN (вид github_pat_...)');
+  return m[0];
 }
 
-/** Один раз вручную: проверка токена, ключ для сервера, ежеминутный сбор сообщений. */
+function repo_() { return (P.getProperty('GH_REPO') || 'baapetroek/tender-radar-tg').trim(); }
+
+function tg_(method, params) {
+  var r = UrlFetchApp.fetch('https://api.telegram.org/bot' + token_() + '/' + method, {
+    method: 'post', contentType: 'application/json', payload: JSON.stringify(params || {}), muteHttpExceptions: true});
+  try { return JSON.parse(r.getContentText()); }
+  catch (e) { return {ok: false, error_code: r.getResponseCode(), description: 'HTTP ' + r.getResponseCode()}; }
+}
+
+/** Запрос к GitHub API (contents). raw=true — получить содержимое файла как есть. */
+function gh_(method, path, body, raw) {
+  var o = {method: method, muteHttpExceptions: true,
+    headers: {Authorization: 'Bearer ' + ghToken_(), Accept: raw ? 'application/vnd.github.raw+json' : 'application/vnd.github+json',
+      'X-GitHub-Api-Version': '2022-11-28'}};
+  if (body) { o.contentType = 'application/json'; o.payload = JSON.stringify(body); }
+  return UrlFetchApp.fetch('https://api.github.com/repos/' + repo_() + '/contents/' + path, o);
+}
+
+function ghPut_(path, text, msg) {
+  var cur = gh_('get', path);
+  var body = {message: msg, content: Utilities.base64Encode(text, Utilities.Charset.UTF_8)};
+  if (cur.getResponseCode() === 200) body.sha = JSON.parse(cur.getContentText()).sha;
+  var r = gh_('put', path, body);
+  if (r.getResponseCode() >= 300) throw new Error('GitHub: запись ' + path + ' — HTTP ' + r.getResponseCode() + ' ' + r.getContentText().slice(0, 200));
+}
+
+function ghDelete_(path, sha) {
+  var r = gh_('delete', path, {message: 'Отправлено: ' + path, sha: sha});
+  return r.getResponseCode() < 300 || r.getResponseCode() === 404;
+}
+
+/** Один раз вручную: проверить токены, записать status.json, включить запуск раз в минуту. */
 function setup() {
   var me = tg_('getMe');
   if (!me.ok) throw new Error('Telegram не принял токен: ' + me.description + '. Скопируйте токен из @BotFather ещё раз в TG_TOKEN.');
+  var r = gh_('get', '');
+  if (r.getResponseCode() === 401) throw new Error('GitHub не принял GH_TOKEN — создайте токен заново.');
+  if (r.getResponseCode() === 404) throw new Error('Нет доступа к репозиторию ' + repo_() + ': проверьте, что он создан и выбран в токене (Repository access), права Contents: Read and write.');
   tg_('deleteWebhook', {drop_pending_updates: false});
-  if (!P.getProperty('RELAY_KEY')) {
-    P.setProperty('RELAY_KEY', (Utilities.getUuid() + Utilities.getUuid()).replace(/-/g, ''));
-  }
   ScriptApp.getProjectTriggers().forEach(function (t) {
     if (t.getHandlerFunction() === 'poll') ScriptApp.deleteTrigger(t);
   });
   ScriptApp.newTrigger('poll').timeBased().everyMinutes(1).create();
+  P.setProperty('BOT', JSON.stringify({username: me.result.username, privacy: !me.result.can_read_all_group_messages}));
+  status_(true);
   poll();
-  Logger.log('Бот @' + me.result.username + ' подключён.');
+  Logger.log('Бот @' + me.result.username + ' подключён, репозиторий ' + repo_() + ' доступен.');
   if (!me.result.can_read_all_group_messages) {
     Logger.log('Внимание: у бота включён privacy mode. В @BotFather: /setprivacy → @' + me.result.username +
       ' → Disable, потом удалите бота из группы и добавьте снова.');
   }
-  Logger.log('Ключ для сервера (скопируйте целиком): ' + P.getProperty('RELAY_KEY'));
-  Logger.log('Теперь: «Развертывание» → «Новое развертывание» → «Веб-приложение».');
+  Logger.log('Готово. Скрипт будет работать сам раз в минуту. Дальше — шаг на сервере (install.sh с TG_SETUP=1).');
+}
+
+function status_(force, err) {
+  var now = Date.now(), changed = false;
+  if (err) {
+    err = String(err).slice(0, 300);
+    changed = err !== P.getProperty('LAST_ERROR');
+    P.setProperty('LAST_ERROR', err); P.setProperty('LAST_ERROR_AT', new Date(now).toISOString());
+  }
+  if (!force && !changed && now - Number(P.getProperty('STATUS_AT') || 0) < HEARTBEAT_MIN * 60000) return;
+  var st = {version: VERSION, time: new Date(now).toISOString(), bot: JSON.parse(P.getProperty('BOT') || '{}'),
+    lastError: P.getProperty('LAST_ERROR') || '', lastErrorAt: P.getProperty('LAST_ERROR_AT') || ''};
+  try {
+    ghPut_('status.json', JSON.stringify(st, null, 1), 'Состояние бота');
+    P.setProperty('STATUS_AT', String(now));
+  } catch (e) {
+    if (force) throw e;
+    Logger.log('status.json не записан: ' + (e.message || e));
+  }
 }
 
 function short_(u) {
@@ -60,6 +109,7 @@ function short_(u) {
   var x = {id: u.update_id, chat: {id: m.migrate_to_chat_id || chat.id, type: chat.type, title: chat.title || ''},
     from: [from.first_name, from.last_name].filter(Boolean).join(' ') || from.username || '',
     date: m.date || msg.date || 0, text: (m.text || m.caption || (u.callback_query && u.callback_query.data) || '').slice(0, 1000)};
+  if (m.message_id) x.mid = m.message_id;
   if (m.reply_to_message) x.reply = (m.reply_to_message.text || m.reply_to_message.caption || '').slice(0, 300);
   if (m.document) x.file = {id: m.document.file_id, name: m.document.file_name || 'file', size: m.document.file_size || 0};
   else if (m.photo && m.photo.length) {
@@ -71,75 +121,61 @@ function short_(u) {
   return x;
 }
 
-function queue_() {
-  return JSON.parse(CacheService.getScriptCache().get('queue') || P.getProperty('QUEUE') || '[]');
+/** Новые сообщения из Telegram → in/queue.json. */
+function inbound_() {
+  var offset = Number(P.getProperty('OFFSET') || 0);
+  var r = tg_('getUpdates', {offset: offset, timeout: 0,
+    allowed_updates: ['message', 'edited_message', 'channel_post', 'my_chat_member', 'callback_query']});
+  if (!r.ok) throw new Error('Telegram getUpdates: ' + r.description);
+  if (!r.result.length) return;
+  var q = [], cur = gh_('get', 'in/queue.json', null, true);
+  if (cur.getResponseCode() === 200) { try { q = JSON.parse(cur.getContentText()); } catch (e) { q = []; } }
+  r.result.forEach(function (u) { q.push(short_(u)); offset = u.update_id + 1; });
+  ghPut_('in/queue.json', JSON.stringify(q.slice(-KEEP)), 'Сообщения из Telegram');
+  P.setProperty('OFFSET', String(offset));
 }
 
-function saveQueue_(q) {
-  q = q.slice(-KEEP);
-  var s = JSON.stringify(q);
-  while (s.length > 90000 && q.length) { q = q.slice(Math.ceil(q.length / 4)); s = JSON.stringify(q); }
-  CacheService.getScriptCache().put('queue', s, 21600);
-  // в свойствах — короткая копия (лимит 9 КБ) на случай очистки кеша
-  while (s.length > 8500 && q.length) { q = q.slice(Math.ceil(q.length / 4)); s = JSON.stringify(q); }
-  P.setProperty('QUEUE', s);
+/** Запросы сервера из out/ → Telegram. */
+function outbound_() {
+  var r = gh_('get', 'out');
+  if (r.getResponseCode() === 404) return;
+  if (r.getResponseCode() !== 200) throw new Error('GitHub: чтение out — HTTP ' + r.getResponseCode());
+  var list = JSON.parse(r.getContentText());
+  var bins = {};
+  list.forEach(function (f) { if (/\.bin$/.test(f.name)) bins[f.name] = f; });
+  list.filter(function (f) { return /\.json$/.test(f.name); })
+    .sort(function (a, b) { return a.name < b.name ? -1 : 1; })
+    .forEach(function (f) {
+      var req, res;
+      try { req = JSON.parse(gh_('get', f.path, null, true).getContentText()); }
+      catch (e) { ghDelete_(f.path, f.sha); status_(false, 'испорчен запрос ' + f.name); return; }
+      var binName = f.name.replace(/\.json$/, '.bin');
+      if (req.op === 'sendDocument') {
+        if (!bins[binName]) return; // файл ещё загружается — в следующую минуту
+        var blob = gh_('get', bins[binName].path, null, true).getBlob().setName(req.filename || 'file');
+        var form = {document: blob};
+        Object.keys(req.params || {}).forEach(function (k) { form[k] = String(req.params[k]); });
+        var tr = UrlFetchApp.fetch('https://api.telegram.org/bot' + token_() + '/sendDocument', {method: 'post', payload: form, muteHttpExceptions: true});
+        try { res = JSON.parse(tr.getContentText()); } catch (e) { res = {ok: false, error_code: tr.getResponseCode(), description: 'HTTP ' + tr.getResponseCode()}; }
+      } else if (ALLOWED.indexOf(req.method) >= 0) {
+        res = tg_(req.method, req.params);
+      } else {
+        res = {ok: false, description: 'метод не разрешён: ' + req.method};
+      }
+      if (!res.ok && (res.error_code === 429 || res.error_code >= 500)) return; // временная ошибка — повторим
+      if (!res.ok) status_(false, (req.method || req.op) + ': ' + res.description);
+      ghDelete_(f.path, f.sha);
+      if (bins[binName]) ghDelete_(bins[binName].path, bins[binName].sha);
+    });
 }
 
-/** Раз в минуту (триггер): забрать новые сообщения из Telegram. */
+/** Раз в минуту (триггер). */
 function poll() {
   var lock = LockService.getScriptLock();
-  if (!lock.tryLock(20000)) return;
+  if (!lock.tryLock(30000)) return;
   try {
-    var offset = Number(P.getProperty('OFFSET') || 0);
-    var r = tg_('getUpdates', {offset: offset, timeout: 0, allowed_updates: ['message', 'edited_message', 'channel_post', 'my_chat_member', 'callback_query']});
-    if (!r.ok || !r.result.length) return;
-    var q = queue_();
-    r.result.forEach(function (u) { q.push(short_(u)); offset = u.update_id + 1; });
-    saveQueue_(q);
-    P.setProperty('OFFSET', String(offset));
+    try { inbound_(); } catch (e) { status_(false, e.message || e); }
+    try { outbound_(); } catch (e) { status_(false, e.message || e); }
+    status_(false);
   } finally { lock.releaseLock(); }
-}
-
-function out_(o) {
-  return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON);
-}
-
-function doGet() {
-  return ContentService.createTextOutput('Тендерный радар: связь с Telegram работает (версия ' + VERSION + ')');
-}
-
-/** Запросы сервера: {key, op, ...}. */
-function doPost(e) {
-  var b;
-  try { b = JSON.parse(e.postData.contents); } catch (x) { return out_({ok: false, description: 'bad json'}); }
-  var key = P.getProperty('RELAY_KEY');
-  if (!key || b.key !== key) return out_({ok: false, description: 'неверный ключ'});
-  try {
-    if (b.op === 'ping') return out_({ok: true, version: VERSION, me: tg_('getMe')});
-    if (b.op === 'updates') {
-      poll();
-      var after = Number(b.after || 0);
-      return out_({ok: true, result: queue_().filter(function (x) { return x.id > after; })});
-    }
-    if (b.op === 'call') {
-      if (ALLOWED.indexOf(b.method) < 0) return out_({ok: false, description: 'метод не разрешён: ' + b.method});
-      return out_(tg_(b.method, b.params));
-    }
-    if (b.op === 'sendDocument') {
-      var blob = Utilities.newBlob(Utilities.base64Decode(b.b64), b.mime || 'application/octet-stream', b.filename || 'file');
-      var form = {document: blob};
-      Object.keys(b.params || {}).forEach(function (k) { form[k] = String(b.params[k]); });
-      var r = UrlFetchApp.fetch('https://api.telegram.org/bot' + token_() + '/sendDocument', {method: 'post', payload: form, muteHttpExceptions: true});
-      return out_(JSON.parse(r.getContentText()));
-    }
-    if (b.op === 'getFileContent') {
-      var f = tg_('getFile', {file_id: b.file_id});
-      if (!f.ok) return out_(f);
-      var data = UrlFetchApp.fetch('https://api.telegram.org/file/bot' + token_() + '/' + f.result.file_path).getContent();
-      return out_({ok: true, path: f.result.file_path, b64: Utilities.base64Encode(data)});
-    }
-    return out_({ok: false, description: 'неизвестная операция'});
-  } catch (x) {
-    return out_({ok: false, description: String(x.message || x)});
-  }
 }

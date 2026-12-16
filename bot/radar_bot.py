@@ -174,7 +174,7 @@ def main():
         return
     if a.test_notify:
         ok = notify.send({'title': 'Проверка связи: Тендерный радар', 'number': '', 'platform': ''}, {'stage': 'робот настроен, итоговые протоколы будут приходить сюда'}, S.session())
-        print('Отправлено' if ok else 'Не отправлено: проверьте TELEGRAM_* / SMTP_* в /etc/tender-radar.env')
+        print(('Поставлено в очередь: скрипт Google отправит в Telegram в течение 1–2 минут' if os.environ.get('TG_REPO') else 'Отправлено') if ok else 'Не отправлено: проверьте TELEGRAM_* / SMTP_* в /etc/tender-radar.env')
         return
     if a.probe:
         files = probe(base)

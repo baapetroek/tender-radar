@@ -3,7 +3,7 @@
 import base64, logging, os, re
 import requests
 
-SECRETS = ('GITHUB_TOKEN', 'RADAR_PASSWORD', 'TELEGRAM_BOT_TOKEN', 'TG_RELAY_KEY', 'SMTP_PASS')
+SECRETS = ('GITHUB_TOKEN', 'RADAR_PASSWORD', 'TELEGRAM_BOT_TOKEN', 'SMTP_PASS')
 
 
 def _secret_values():

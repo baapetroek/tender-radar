@@ -39,48 +39,35 @@ if [ ! -s "$ENVF" ] || [ "${RESET_SECRETS:-0}" = 1 ]; then
 fi
 
 if ! grep -q '^TELEGRAM_CHAT_ID=.' "$ENVF" 2>/dev/null || [ "${TG_SETUP:-0}" = 1 ]; then
+  TGR="${TG_REPO:-baapetroek/tender-radar-tg}"
   echo
-  echo "Итоговые протоколы отслеживаемых закупок робот может присылать в Telegram."
-  echo "Telegram из России недоступен, поэтому связь идёт через ваш скрипт Google Apps Script."
+  echo "Итоговые протоколы робот присылает в Telegram. Telegram из России недоступен, поэтому бот работает"
+  echo "в вашем скрипте Google, а связь с ним — через закрытый репозиторий GitHub $TGR."
   echo "Инструкция: https://github.com/$REPO_SLUG/blob/main/bot/apps-script/README.md"
-  read -rp "Скрипт Google уже настроен и развёрнут? [y/N] " ANS </dev/tty || ANS=n
+  read -rp "Репозиторий и скрипт Google уже настроены (setup выполнен)? [y/N] " ANS </dev/tty || ANS=n
   if [[ "$ANS" =~ ^[YyДд] ]]; then
-    OKR=""
-    for TRY in 1 2 3; do
-      echo "Вставьте адрес веб-приложения (начинается с https://script.google.com/macros/s/ и заканчивается на /exec):"
-      read -r RAW </dev/tty
-      RU=$(printf '%s' "$RAW" | grep -oE 'https://script\.google\.com/macros/s/[A-Za-z0-9_-]+/exec' | head -1 || true)
-      if [ -z "$RU" ]; then echo "   Это не похоже на адрес веб-приложения. Попробуйте ещё раз."; continue; fi
-      echo "Вставьте ключ для сервера из журнала скрипта (символы не отображаются):"
-      read -rs RAW </dev/tty; echo
-      RK=$(printf '%s' "$RAW" | grep -oE '[0-9a-f]{64}' | head -1 || true); unset RAW
-      if [ -z "$RK" ]; then echo "   Ключ — 64 символа из цифр и букв a–f. Скопируйте строку «Ключ для сервера» целиком."; continue; fi
-      CHK=$(TG_RELAY_URL="$RU" TG_RELAY_KEY="$RK" "$BASE/venv/bin/python" "$BASE/repo/bot/radar_bot.py" --tg-check || true)
-      case "$CHK" in
-        @*) echo "   Связь есть, бот ${CHK% PRIVACY}."
-            [[ "$CHK" == *PRIVACY ]] && echo "   Внимание: у бота включён privacy mode. В @BotFather: /setprivacy → ${CHK% PRIVACY} → Disable, потом удалите бота из группы и добавьте снова."
-            OKR=1; break ;;
-        *) echo "   ${CHK#ERR:}" ;;
-      esac
-    done
-    if [ -z "$OKR" ]; then echo "Telegram не настроен. Повторите: curl -fsSL https://raw.githubusercontent.com/$REPO_SLUG/main/bot/install.sh | sudo TG_SETUP=1 bash"; else
-    sed -i '/^TELEGRAM_/d;/^TG_RELAY_/d' "$ENVF"; printf 'TG_RELAY_URL=%s\nTG_RELAY_KEY=%s\n' "$RU" "$RK" >> "$ENVF"
-    echo "Теперь напишите в рабочей группе (где есть бот) любое сообщение, например /start. Жду до 5 минут…"
-    echo "   (скрипт Google забирает сообщения раз в минуту — подождите)"
-    echo "   Если протоколы нужны только вам — напишите боту в личку."
-    CID=$(TG_RELAY_URL="$RU" TG_RELAY_KEY="$RK" "$BASE/venv/bin/python" "$BASE/repo/bot/radar_bot.py" --tg-link || true)
-    unset RK
-    if [ -n "$CID" ]; then
-      echo "TELEGRAM_CHAT_ID=$CID" >> "$ENVF"
-      set -a; . "$ENVF"; set +a
-      "$BASE/venv/bin/python" "$BASE/repo/bot/radar_bot.py" --test-notify || true
-      echo "Проверьте Telegram — должно прийти пробное сообщение."
-    else
-      echo "Сообщение не получено. Повторите позже: curl -fsSL https://raw.githubusercontent.com/$REPO_SLUG/main/bot/install.sh | sudo TG_SETUP=1 bash"
-    fi
-    fi
+    radar_py() { ( set -a; . "$ENVF"; set +a; TG_REPO="$TGR" "$BASE/venv/bin/python" "$BASE/repo/bot/radar_bot.py" "$@" ); }
+    CHK=$(radar_py --tg-check || true)
+    case "$CHK" in
+      @*) echo "   Связь есть, бот ${CHK% PRIVACY}."
+          [[ "$CHK" == *PRIVACY ]] && echo "   Внимание: у бота включён privacy mode. В @BotFather: /setprivacy → ${CHK% PRIVACY} → Disable, потом удалите бота из группы и добавьте снова."
+          sed -i '/^TELEGRAM_/d;/^TG_REPO=/d' "$ENVF"; echo "TG_REPO=$TGR" >> "$ENVF"
+          echo "Теперь напишите в рабочей группе (где есть бот) любое сообщение, например /start. Жду до 5 минут…"
+          echo "   (скрипт Google забирает сообщения раз в минуту — подождите)"
+          echo "   Если протоколы нужны только вам — напишите боту в личку."
+          CID=$(radar_py --tg-link || true)
+          if [ -n "$CID" ]; then
+            echo "TELEGRAM_CHAT_ID=$CID" >> "$ENVF"
+            radar_py --test-notify || true
+            echo "Через 1–2 минуты в группе должно появиться пробное сообщение."
+          else
+            echo "Сообщение не получено. Повторите позже: curl -fsSL https://raw.githubusercontent.com/$REPO_SLUG/main/bot/install.sh | sudo TG_SETUP=1 bash"
+          fi ;;
+      *) echo "   ${CHK#ERR:}"
+         echo "Telegram не настроен. Исправьте и повторите: curl -fsSL https://raw.githubusercontent.com/$REPO_SLUG/main/bot/install.sh | sudo TG_SETUP=1 bash" ;;
+    esac
   else
-    echo "Хорошо, Telegram пропущен. Когда скрипт будет готов: curl -fsSL https://raw.githubusercontent.com/$REPO_SLUG/main/bot/install.sh | sudo TG_SETUP=1 bash"
+    echo "Хорошо, Telegram пропущен. Когда всё будет готово: curl -fsSL https://raw.githubusercontent.com/$REPO_SLUG/main/bot/install.sh | sudo TG_SETUP=1 bash"
   fi
 fi
 

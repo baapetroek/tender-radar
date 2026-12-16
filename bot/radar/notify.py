@@ -8,33 +8,52 @@ MAX_FILE = 19 * 1024 * 1024
 
 
 # ---------------------------------------------------------------- связь с Telegram
-# В России api.telegram.org недоступен, поэтому по умолчанию запросы идут через скрипт Google Apps Script
-# (bot/apps-script/Code.gs): TG_RELAY_URL — адрес веб-приложения, TG_RELAY_KEY — ключ из его журнала.
-# Без TG_RELAY_URL — напрямую по TELEGRAM_BOT_TOKEN (если сервер вне России).
+# В России api.telegram.org недоступен. Поэтому бот работает в Google Apps Script (bot/apps-script/Code.gs),
+# а обмен идёт через закрытый репозиторий TG_REPO (по умолчанию baapetroek/tender-radar-tg) токеном GITHUB_TOKEN:
+#   out/<время>-<id>.json (+ .bin) — что отправить в Telegram; скрипт отправляет и удаляет;
+#   in/queue.json — последние сообщения группы; status.json — состояние бота.
+# Без TG_REPO — напрямую по TELEGRAM_BOT_TOKEN (если сервер вне России).
+import base64, json, secrets, time
+
+
+GH_API = 'https://api.github.com'
+
 
 class TgError(Exception):
     pass
 
 
+def _repo():
+    return os.environ.get('TG_REPO', '')
+
+
 def tg_ready():
-    return bool(os.environ.get('TG_RELAY_URL') or os.environ.get('TELEGRAM_BOT_TOKEN'))
+    return bool(_repo() or os.environ.get('TELEGRAM_BOT_TOKEN'))
 
 
-def _relay(op, timeout=60, **kw):
-    url, key = os.environ.get('TG_RELAY_URL', ''), os.environ.get('TG_RELAY_KEY', '')
-    r = requests.post(url, json=dict(kw, key=key, op=op), timeout=timeout)  # Google отвечает через редирект — requests его проходит
-    try:
-        j = r.json()
-    except ValueError:
-        raise TgError(f'скрипт Google ответил не JSON (HTTP {r.status_code}) — проверьте, что развёрнут веб-приложением с доступом «Все»')
-    if not j.get('ok'):
-        raise TgError(j.get('description') or 'ошибка')
-    return j
+def _gh(method, path, raw=False, **kw):
+    h = {'Authorization': 'Bearer ' + os.environ.get('GITHUB_TOKEN', ''), 'X-GitHub-Api-Version': '2022-11-28',
+         'Accept': 'application/vnd.github.raw+json' if raw else 'application/vnd.github+json'}
+    return requests.request(method, f'{GH_API}/repos/{_repo()}/contents/{path}', headers=h, timeout=kw.pop('timeout', 60), **kw)
+
+
+def _put(path, data, msg):
+    r = _gh('PUT', path, json={'message': msg, 'content': base64.b64encode(data).decode()}, timeout=180)
+    if r.status_code == 404:
+        raise TgError(f'нет доступа к репозиторию {_repo()} — добавьте его в токен GitHub сервера (Repository access, Contents: Read and write)')
+    if r.status_code >= 300:
+        raise TgError(f'GitHub: HTTP {r.status_code} {r.text[:200]}')
+
+
+def _out_name():
+    return 'out/' + time.strftime('%Y%m%d-%H%M%S', time.gmtime()) + f'-{int(time.time() * 1000) % 1000:03d}-' + secrets.token_hex(3)
 
 
 def tg_call(method, params=None, timeout=60):
-    if os.environ.get('TG_RELAY_URL'):
-        return _relay('call', timeout, method=method, params=params or {}).get('result')
+    """Отправить запрос в Telegram. Через репозиторий — асинхронно (скрипт Google отправит в течение минуты), результат None."""
+    if _repo():
+        _put(_out_name() + '.json', json.dumps({'method': method, 'params': params or {}}, ensure_ascii=False).encode(), 'Telegram: ' + method)
+        return None
     tok = os.environ.get('TELEGRAM_BOT_TOKEN', '')
     j = requests.post(f'https://api.telegram.org/bot{tok}/{method}', json=params or {}, timeout=timeout).json()
     if not j.get('ok'):
@@ -43,10 +62,11 @@ def tg_call(method, params=None, timeout=60):
 
 
 def tg_document(chat, name, data, caption=''):
-    if os.environ.get('TG_RELAY_URL'):
-        import base64
-        return _relay('sendDocument', 180, params={'chat_id': chat, 'caption': caption}, filename=name,
-                      mime=mimetypes.guess_type(name)[0] or 'application/octet-stream', b64=base64.b64encode(data).decode()).get('result')
+    if _repo():
+        base = _out_name()
+        _put(base + '.bin', data, 'Telegram: файл')  # сначала файл, потом запрос — скрипт ждёт оба
+        _put(base + '.json', json.dumps({'op': 'sendDocument', 'params': {'chat_id': chat, 'caption': caption}, 'filename': name}, ensure_ascii=False).encode(), 'Telegram: sendDocument')
+        return None
     tok = os.environ.get('TELEGRAM_BOT_TOKEN', '')
     j = requests.post(f'https://api.telegram.org/bot{tok}/sendDocument', data={'chat_id': chat, 'caption': caption},
                       files={'document': (name, data)}, timeout=180).json()
@@ -57,8 +77,12 @@ def tg_document(chat, name, data, caption=''):
 
 def tg_updates(after=0):
     """Сообщения боту после update_id=after в кратком виде: {id, chat{id,type,title}, from, date, text, file?}."""
-    if os.environ.get('TG_RELAY_URL'):
-        return _relay('updates', after=after).get('result') or []
+    if _repo():
+        r = _gh('GET', 'in/queue.json', raw=True)
+        if r.status_code == 404:
+            return []
+        r.raise_for_status()
+        return [x for x in r.json() if x.get('id', 0) > after]
     tok = os.environ.get('TELEGRAM_BOT_TOKEN', '')
     j = requests.get(f'https://api.telegram.org/bot{tok}/getUpdates', params={'offset': after + 1 if after else 0, 'timeout': 5}, timeout=20).json()
     out = []
@@ -68,6 +92,19 @@ def tg_updates(after=0):
         out.append({'id': u['update_id'], 'chat': {'id': m.get('migrate_to_chat_id') or chat.get('id'), 'type': chat.get('type'), 'title': chat.get('title') or ''},
                     'text': m.get('text') or m.get('caption') or ''})
     return out
+
+
+def tg_status():
+    """status.json, который пишет скрипт Google: {version, time, bot{username, privacy}, lastError, lastErrorAt}."""
+    r = _gh('GET', 'status.json', raw=True)
+    if r.status_code == 404:
+        root = _gh('GET', '')
+        if root.status_code in (401, 403, 404):
+            raise TgError(f'нет доступа к репозиторию {_repo()} — проверьте, что он создан и добавлен в токен GitHub сервера '
+                          '(github.com → Settings → Developer settings → Fine-grained tokens → токен сервера → Edit → Repository access)')
+        raise TgError('скрипт Google ещё не запускался — выполните в нём функцию setup')
+    r.raise_for_status()
+    return r.json()
 
 
 def _text(t, r, plain=False):
@@ -159,21 +196,25 @@ def configured():
 
 def tg_check():
     """Проверяет связь с ботом: печатает @имя бота (+ ' PRIVACY') или 'ERR:<причина>' (для установщика)."""
+    import sys, datetime
     try:
-        if os.environ.get('TG_RELAY_URL'):
-            me = (_relay('ping', 60).get('me') or {})
-            if not me.get('ok'):
-                print('ERR:скрипт Google работает, но Telegram не принял токен — проверьте TG_TOKEN в свойствах скрипта')
+        if _repo():
+            st = tg_status()
+            age = (datetime.datetime.now(datetime.timezone.utc) - datetime.datetime.fromisoformat(st['time'].replace('Z', '+00:00'))).total_seconds()
+            if age > 3 * 3600:
+                print(f'ERR:скрипт Google не отзывался {int(age // 3600)} ч — откройте его и снова выполните setup')
                 return
-            u = me.get('result') or {}
+            if st.get('lastError'):
+                print('   Последняя ошибка скрипта Google (' + st.get('lastErrorAt', '') + '): ' + st['lastError'], file=sys.stderr)
+            u = st.get('bot') or {}
+            print('@' + (u.get('username') or '?') + (' PRIVACY' if u.get('privacy') else ''))
         else:
             u = tg_call('getMe', timeout=20) or {}
-        print('@' + (u.get('username') or '?') + ('' if u.get('can_read_all_group_messages') else ' PRIVACY'))
+            print('@' + (u.get('username') or '?') + ('' if u.get('can_read_all_group_messages') else ' PRIVACY'))
     except TgError as e:
         print('ERR:' + str(e))
     except requests.RequestException as e:
-        host = 'со скриптом Google' if os.environ.get('TG_RELAY_URL') else 'с api.telegram.org'
-        print(f'ERR:нет связи {host} ({type(e).__name__})')
+        print('ERR:нет связи ' + ('с GitHub' if _repo() else 'с api.telegram.org') + f' ({type(e).__name__})')
 
 
 def tg_link():
