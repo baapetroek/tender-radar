@@ -24,7 +24,9 @@ def _n(p):  # шаблон пишем по-русски, приводим так
 
 
 V = r'(6|10|20|35|110|6[,.]3|10[,.]5)\s*(кв|kv)'
-VOLT = re.compile(norm(V) + r'|6\s*[-–/]\s*110\s*кв|(6|10|20)\s*/\s*(0[,.]4|6|10)|110\s*/\s*(35|10|6)')
+NB = r'(?<![\d,.])'  # число не должно быть хвостом другого (0,66 кВ не равно 6 кВ)
+VOLT = re.compile(NB + norm(V) + r'|' + NB + r'6\s*[-–/]\s*110\s*кв|' + NB + r'(6|10|20)\s*/\s*(0[,.]4|6|10)|' + NB + r'110\s*/\s*(35|10|6)')
+LOW = re.compile(norm(r'0[,.]\s?(66|4|38|23|22)\s*кв|0[,.]\s?(66|4)\s*kv|(?<!\d)(660|380)\s*в\b'))
 # имя группы -> список шаблонов; transformer обрабатывается отдельно (нужно напряжение)
 GROUPS = {
     'вакуумный выключатель': [
@@ -41,7 +43,8 @@ GROUPS = {
 GROUPS = {k: [_n(p) for p in v] for k, v in GROUPS.items()}
 TRAFO = _n(r'трансформатор\w*')
 TRAFO_MARK = _n(r'\b(тмг|тмн|тдн|трдн|трдцн|тсз|тсзн|тмз|тмф|тмфг|тднг|тсгл|тлс|твт|тм|тс)[-\s]?\d')
-TRAFO_NOT = _n(r'трансформатор\w*\s+(тока|напряжени)|измерительн\w*\s+трансформатор|трансформатор\w*\s+(нулев|заземл)')
+TRAFO_NOT = _n(r'трансформатор\w*\s+(нулев|заземл)')
+MEAS = _n(r'трансформатор\w*\s+(тока|напряжени)|измерительн\w*\s+трансформатор|\b(тол|тпол|тпл|тлк|тшл|тфзм|тв|нтми|нами|знол|знолп|нол|нкф|нало)[-\s]?\d')
 MODERN = _n(r'(модернизац|реконструкц|техническ\w*\s+перевооружен|замен|капитальн\w*\s+ремонт|ремонт)\w*[^.]{0,80}'
             r'(подстанц|ячеек|ячейк|\bкру|\bксо|распределительн\w*\s+устройств|\bору\b|\bзру\b|\bрп\b|\bтп\b|ктп|\bпс\b)')
 CIVIL = [norm(x) for x in ('строительн', 'здани', 'кровл', 'благоустро', 'фундамент', 'ограждени', 'дорог', 'фасад', 'помещени')]
@@ -57,12 +60,20 @@ NOT_EE = [norm(x) for x in ('охран', 'обув', 'одежд', 'сиз', '�
                             'обучен', 'медицин', 'автомобил', 'топлив', 'гсм', 'канцеляр', 'мебел', 'продукт', 'услуг по')]
 
 
+GROUPS_TRAFO_FREE = ()  # группы, на которые низкое напряжение не влияет (все текущие группы остаются)
+
+
 def title_hits(text):
     """Группы оборудования, найденные в тексте (без учёта исключений)."""
     t = norm(text)
     hits = [g for g, pats in GROUPS.items() if any(p.search(t) for p in pats)]
-    if TRAFO.search(t) and not TRAFO_NOT.search(t) and (VOLT.search(t) or TRAFO_MARK.search(t)):
+    low_only = bool(LOW.search(t)) and not VOLT.search(t)  # только 0,4/0,66 кВ — не наше
+    if low_only:
+        return [h for h in hits if h not in GROUPS_TRAFO_FREE]
+    if TRAFO.search(t) and not TRAFO_NOT.search(t) and not MEAS.search(t) and (VOLT.search(t) or TRAFO_MARK.search(t)):
         hits.append('трансформатор 6–110 кВ')
+    if MEAS.search(t) and (VOLT.search(t) or TRAFO_MARK.search(t) or re.search(norm(r'\b(тол|тпол|тпл|тлк|тшл|тфзм|нтми|нами|знол|знолп|нол)[-\s]?\d'), t)):
+        hits.append('измерительный трансформатор 6–110 кВ')
     if MODERN.search(t):
         hits.append('модернизация ПС')
     return hits
@@ -70,7 +81,9 @@ def title_hits(text):
 
 def weak_transformer(text):
     t = norm(text)
-    return bool(TRAFO.search(t) and not TRAFO_NOT.search(t) and not VOLT.search(t) and not TRAFO_MARK.search(t))
+    if LOW.search(t) and not VOLT.search(t):
+        return False
+    return bool((TRAFO.search(t) or MEAS.search(t)) and not TRAFO_NOT.search(t) and not VOLT.search(t) and not TRAFO_MARK.search(t))
 
 
 def excluded(title, extra=()):
