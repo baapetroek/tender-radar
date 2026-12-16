@@ -788,7 +788,7 @@ function renderAi(){
  box.innerHTML=`<h4>Поиск по описанию (ИИ)</h4>
  <textarea id="aiQ" placeholder="Например: реклоузеры или КРУ для Россетей в Сибири, подача не раньше чем через 3 дня" aria-label="Описание закупки">${esc(r?r.q:"")}</textarea>
  <div class="arow"><button type="button" class="btn" id="aiGo"${aiBusy?" disabled":""}>${aiBusy?"Ищу…":"Найти"}</button>${r&&r.ids.length?`<button type="button" class="btn ghost sm" id="aiShow">${aiOnly?"Показаны в списке":"Показать в списке"}</button>`:""}<button type="button" class="btn ghost sm" id="aiKeyDel" title="Удалить ключ Gemini из этого браузера">Ключ ⚙</button></div>
- <p class="hint">Ищет среди закупок текущего списка (с учётом вкладки и фильтров)${c.last?", модель "+esc(c.last.replace("models/","")):""}. Ctrl+Enter — найти.</p>
+ <p class="hint">ИИ разбирает запрос на условия, отбор — среди закупок текущего списка (с учётом вкладки и фильтров)${c.last?", модель "+esc(c.last.replace("models/","")):""}. Ctrl+Enter — найти.</p>
  ${aiBusy&&aiProg?`<p class="hint">${esc(aiProg)}</p>`:""}${aiErr?`<div class="aierr">${esc(aiErr)}</div>`:""}
  ${r?`${r.note?`<p class="hint">${esc(r.note)}</p>`:""}${r.ids.length?`<ul class="ailist">${r.ids.map(id=>{const t=tenders.find(x=>x.id===id);if(!t)return"";const hp=t.price!=null&&t.price!==""&&isFinite(Number(t.price));
    return `<li data-id="${esc(id)}" class="${id===selTid?"on":""}">${esc(t.title.slice(0,140))}<span class="w">${esc(r.why[id]||"")}</span><span class="m">${esc([t.customer&&t.customer.slice(0,60),hp?money(t.price,t.currency):"",t.deadline?"до "+fmtDl(t.deadline):""].filter(Boolean).join(" · "))}</span></li>`}).join("")}</ul>`:`<p class="hint">Ничего подходящего не нашлось. Попробуйте описать иначе или снять фильтры.</p>`}`:""}`;
@@ -820,44 +820,64 @@ function aiError(status,j){const m=(j&&j.error&&j.error.message)||"";
  return new Error("Ошибка Gemini"+(status?" ("+status+")":"")+(m?": "+m.slice(0,200):""))}
 async function aiSearch(q){
  q=(q||"").trim();if(!q||aiBusy)return;const c=aiCfg();if(!c.key)return;
- const list=filtered({noAi:true}).slice(0,1500);
+ const list=filtered({noAi:true});
  if(!list.length){aiErr="В текущем списке нет закупок — снимите фильтры.";renderAi();return}
- aiBusy=true;aiErr="";renderAi();
- const day=iso=>Date.parse(iso)?new Date(iso).toLocaleDateString("ru-RU",{timeZone:"Europe/Moscow"}):"-";
- const lines=list.map((t,i)=>{const p=Number(t.priceRub??t.price);return [i,t.title.slice(0,220),(t.customer||"").slice(0,80),t.geo?[t.geo.region,t.geo.city].filter(Boolean).join(", "):(t.region||""),isFinite(p)&&p>0?Math.round(p)+" руб":"цена не указана",day(t.deadline),day(t.published),t.law||"",t.platform||"",(lab(t.status).name||"")].join(" | ")});
- const prompt=`Ты помогаешь отделу продаж электрооборудования искать закупки (тендеры) в России. Сегодня ${new Date().toLocaleDateString("ru-RU",{timeZone:"Europe/Moscow"})} (время МСК).
+ aiBusy=true;aiErr="";aiProg="";const t0=Date.now();renderAi();
+ const tick=setInterval(()=>{const s=Math.round((Date.now()-t0)/1000);const b=$("aiGo");if(b)b.textContent="Ищу… "+s+" с"},1000);
+ // ИИ только разбирает запрос на условия (быстро, маленький запрос); отбор по условиям — здесь, в браузере
+ const regs=[...new Set(tenders.map(t=>t.geo&&t.geo.region).filter(Boolean))].sort();
+ const prompt=`Ты помогаешь отделу продаж электрооборудования искать закупки (тендеры) в России. Сегодня ${new Date().toLocaleDateString("ru-RU",{timeZone:"Europe/Moscow"})}.
 Запрос пользователя: «${q}»
-Ниже список закупок, по одной в строке: n | название | заказчик | регион | начальная цена | срок подачи заявок | дата объявления | тип торгов | площадка | пометка пользователя.
-Выбери закупки, которые подходят под запрос по смыслу: учитывай синонимы, сокращения и марки оборудования (например, ТМГ/ТМ/ТСЛ — силовые трансформаторы, КТП/БКТП/КТПН — подстанции, КРУ/КСО/ЯКНО — распредустройства, ОПН, ВВ/TEL — выключатели, РЗА — релейная защита, реклоузер, ПСС), а также регион, заказчика, цену, сроки и тип торгов, если они есть в запросе. Если в запросе нет ограничения — не фильтруй по нему.
-Верни items — до 40 подходящих по убыванию соответствия: n — номер строки, why — почему подходит (до 12 слов, по-русски). note — одна фраза по-русски: как понят запрос (какие условия учтены). Если ничего не подходит — пустой items.
-
-${lines.join("\n")}`;
+Разбери запрос на условия поиска по названиям закупок.
+groups — группы искомого: каждая группа — что именно ищут (например, «трансформатор»), с синонимами, сокращениями, марками и основами слов в нижнем регистре для поиска подстрокой (например: ["трансформатор","тмг","тмз","тсл","тм-","трансф"]). Закупка подходит, если подходит ХОТЯ БЫ ОДНА группа. Добавляй 5–15 вариантов на группу: синонимы, сокращения (КТП/БКТП/КТПН/КТПБ — подстанции; КРУ/КСО/ЯКНО/КРУН — распредустройства; ОПН — ограничители; ВВ/TEL/вакуумный выключатель; РЗА/релейная защита/терминал; реклоузер/пункт секционирования/ПСС; кабель/провод/СИП), основы слов без окончаний.
+also — обязательные дополнительные слова из запроса (например напряжение «10 кв», «0,4 кв»), каждое — массив вариантов; закупка должна содержать вариант из каждого also. Пусто, если нет.
+exclude — слова, которые исключают закупку (если пользователь просит что-то исключить).
+regions — регионы из этого списка, если в запросе есть место (город, край, федеральный округ — раскрой в регионы): ${regs.join("; ")}.
+customers — подстроки названий заказчиков (например «россети», «русгидро», «газпром»), если указаны.
+priceMin, priceMax — в рублях, если указаны (5 млн = 5000000). deadlineMinDays, deadlineMaxDays — через сколько дней от сегодня окончание подачи (например «на этой неделе» → 0..${7-((new Date().getDay()+6)%7)}, «не раньше чем через 3 дня» → min 3). law — «44-ФЗ», «223-ФЗ» или «Коммерческие», если указано.
+note — одна фраза по-русски: как понят запрос.`;
+ const schema={type:"OBJECT",properties:{groups:{type:"ARRAY",items:{type:"ARRAY",items:{type:"STRING"}}},also:{type:"ARRAY",items:{type:"ARRAY",items:{type:"STRING"}}},exclude:{type:"ARRAY",items:{type:"STRING"}},
+  regions:{type:"ARRAY",items:{type:"STRING"}},customers:{type:"ARRAY",items:{type:"STRING"}},priceMin:{type:"NUMBER"},priceMax:{type:"NUMBER"},deadlineMinDays:{type:"NUMBER"},deadlineMaxDays:{type:"NUMBER"},law:{type:"STRING"},note:{type:"STRING"}},required:["groups","note"]};
+ const body=JSON.stringify({contents:[{role:"user",parts:[{text:prompt}]}],generationConfig:{temperature:0.1,responseMimeType:"application/json",responseSchema:schema}});
+ const call=async m=>{const ac=new AbortController(),to=setTimeout(()=>ac.abort(),30000);
+  try{const r=await fetch(GEM+m+":generateContent",{method:"POST",headers:{"Content-Type":"application/json","x-goog-api-key":c.key},body,signal:ac.signal});return{r,j:await r.json().catch(()=>({}))}}
+  catch(e){return{r:{ok:false,status:e.name==="AbortError"?504:0},j:{}}}finally{clearTimeout(to)}};
+ const sleep=ms=>new Promise(ok=>setTimeout(ok,ms));
  try{
-  let models=await aiModels(c);
-  const body=JSON.stringify({contents:[{role:"user",parts:[{text:prompt}]}],generationConfig:{temperature:0.2,responseMimeType:"application/json",
-   responseSchema:{type:"OBJECT",properties:{items:{type:"ARRAY",items:{type:"OBJECT",properties:{n:{type:"INTEGER"},why:{type:"STRING"}},required:["n","why"]}},note:{type:"STRING"}},required:["items"]}}});
-  const call=m=>fetch(GEM+m+":generateContent",{method:"POST",headers:{"Content-Type":"application/json","x-goog-api-key":c.key},body});
-  const sleep=ms=>new Promise(ok=>setTimeout(ok,ms));
-  let r,j,used="",tried=0;
+  let models=await aiModels(c),r,j,used="",tried=0;
   for(let pass=0;pass<2&&!used;pass++){
-   if(pass)models=await aiModels(c,true); // модель могли убрать — обновим список
+   if(pass)models=await aiModels(c,true);
    for(const m of models){
-    for(let a=0;a<2;a++){ // перегрузка (503/500) — подождать и повторить, потом следующая модель
-     tried++;if(tried>1){aiProg=`Gemini перегружен — пробую ${m.replace("models/","")}…`;renderAi()}
-     r=await call(m);j=await r.json().catch(()=>({}));
-     if(r.ok){used=m;break}
+    for(let a=0;a<2;a++){tried++;if(tried>1){aiProg=`${r&&r.status===504?"Модель долго отвечает":"Gemini перегружен"} — пробую ${m.replace("models/","")}…`;renderAi()}
+     ({r,j}=await call(m));if(r.ok){used=m;break}
      if(r.status===503||r.status===500){await sleep(1500*(a+1));continue}
      break}
-    if(used||!(r.status===503||r.status===500||r.status===429||r.status===404))break}
+    if(used||!(r.status===503||r.status===500||r.status===504||r.status===429||r.status===404||r.status===0))break}
    if(used||!(r.status===404||(r.status===400&&/model/i.test(j.error?.message||""))))break}
-  if(!used)throw r.status===503||r.status===500?new Error("Все модели Gemini сейчас перегружены у Google — попробуйте через пару минут."):aiError(r.status,j);
-  c.last=used;aiSave(c);aiErr="";
-  const txt=(j.candidates?.[0]?.content?.parts||[]).map(p=>p.text||"").join("");
-  let out;try{out=JSON.parse(txt)}catch{throw new Error("ИИ вернул ответ в неожиданном виде — повторите запрос.")}
-  const ids=[],why={};for(const it of out.items||[]){const t=list[it.n];if(t&&!why[t.id]){ids.push(t.id);why[t.id]=it.why||""}}
-  aiRes={q,ids,why,note:out.note||""};aiRank=new Map(ids.map((id,i)=>[id,i]));aiOnly=ids.length>0;
+  if(!used)throw r.status===503||r.status===500||r.status===504?new Error("Gemini сейчас перегружен или не отвечает — попробуйте через пару минут."):r.status===0?new Error("Нет связи с Google — проверьте интернет."):aiError(r.status,j);
+  c.last=used;aiSave(c);
+  let f;try{f=JSON.parse((j.candidates?.[0]?.content?.parts||[]).map(p=>p.text||"").join(""))}catch{throw new Error("ИИ вернул ответ в неожиданном виде — повторите запрос.")}
+  const L=s=>String(s||"").toLowerCase().replace(/ё/g,"е"),grp=(f.groups||[]).map(g=>g.map(L).filter(Boolean)).filter(g=>g.length),also=(f.also||[]).map(g=>g.map(L).filter(Boolean)).filter(g=>g.length);
+  const ex=(f.exclude||[]).map(L).filter(Boolean),cus=(f.customers||[]).map(L).filter(Boolean),rg=new Set((f.regions||[]).map(L));
+  const ids=[],why={};
+  for(const t of list){
+   const txt=L(t.title)+" "+L(t.customer),dl=daysLeft(t.deadline),p=Number(t.priceRub??t.price);
+   const hit=grp.length?grp.map(g=>g.find(w=>txt.includes(w))).filter(Boolean):[];
+   if(grp.length&&!hit.length)continue;
+   if(also.some(g=>!g.some(w=>txt.includes(w))))continue;
+   if(ex.some(w=>txt.includes(w)))continue;
+   if(cus.length&&!cus.some(w=>L(t.customer).includes(w)))continue;
+   if(rg.size&&!(t.geo&&rg.has(L(t.geo.region))))continue;
+   if(f.priceMin&&!(p>=f.priceMin))continue;
+   if(f.priceMax&&!(isFinite(p)&&p>0&&p<=f.priceMax))continue;
+   if(f.deadlineMinDays!=null&&f.deadlineMinDays>0&&!(dl!=null&&dl>=f.deadlineMinDays))continue;
+   if(f.deadlineMaxDays!=null&&f.deadlineMaxDays>=0&&f.deadlineMaxDays<365&&!(dl!=null&&dl>=0&&dl<=f.deadlineMaxDays+1))continue;
+   if(f.law&&lawGroup(t.law)!==f.law)continue;
+   ids.push(t.id);why[t.id]=(hit.length?"нашлось: "+[...new Set(hit)].join(", "):"подходит по условиям")}
+  ids.sort((a,b)=>(Date.parse(tenders.find(x=>x.id===a).deadline)||9e15)-(Date.parse(tenders.find(x=>x.id===b).deadline)||9e15));
+  aiRes={q,ids:ids.slice(0,300),why,note:(f.note||"")+` Найдено ${ids.length} из ${list.length}.`};aiRank=new Map(aiRes.ids.map((id,i)=>[id,i]));aiOnly=ids.length>0;aiErr="";
  }catch(e){aiErr=e.message||"Нет связи с Google — проверьте интернет."}
- finally{aiBusy=false;aiProg="";renderAll()}}
+ finally{clearInterval(tick);aiBusy=false;aiProg="";renderAll()}}
 
 /* данные */
 let base=[],legacy=[],state={},enc=null,snap=null;
