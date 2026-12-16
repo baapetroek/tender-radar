@@ -102,6 +102,22 @@ def push(repo, files, msg):
     raise RuntimeError('не удалось отправить на GitHub после 5 попыток')
 
 
+def migrate_iter(pw):
+    """Перешифровать templates/state/found.enc.json с текущим числом итераций PBKDF2 (через GitHub API, атомарно по sha)."""
+    import base64
+    from radar.crypto import ITER, decrypt_obj
+    for name in ('templates.enc.json', 'state.enc.json', 'found.enc.json'):
+        raw, sha = tgbot.gh_get(name)
+        if not raw:
+            continue
+        E = json.loads(raw)
+        if E.get('iter', 0) >= ITER:
+            continue
+        new = encrypt_obj(decrypt_obj(E, pw), pw, base64.b64decode(E['salt']))
+        r = tgbot.gh_put(name, json.dumps(new).encode(), sha, f'Шифрование {name}: PBKDF2 {ITER}')
+        log.info('%s перешифрован (PBKDF2 %d → %d): HTTP %s', name, E.get('iter', 0), ITER, r.status_code)
+
+
 def vault_load():
     """Логины площадок из vault.enc.json (мастер-пароль VAULT_PASSWORD): список {platform, url, login, password, note}."""
     tok, slug = os.environ.get('GITHUB_TOKEN'), os.environ.get('RADAR_REPO', 'baapetroek/tender-radar')
@@ -528,6 +544,10 @@ def run(a, slug, logfile=None):
     except OSError as e:
         log.warning('Журнал в diag/ не записан: %s', e)
     push(repo, files, f'Обновление: {len(tenders)} закупок, новых {new_count}')
+    try:
+        migrate_iter(pw)  # файлы, которые пишет сайт, — на более стойкое шифрование
+    except Exception as e:
+        log.warning('Перешифровка не удалась: %s', diag.redact(str(e))[:300])
     try:
         sheet.export(data)  # список для Google-таблицы (вкладка Claude_Шаблоны)
     except Exception as e:

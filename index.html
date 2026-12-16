@@ -9,6 +9,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Golos+Text:wght@400;500;600;700&family=Unbounded:wght@500;600&display=swap" rel="stylesheet">
 <meta name="theme-color" content="#ffffff">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://tile.openstreetmap.org https://tiles.openfreemap.org; connect-src 'self' https://api.github.com https://generativelanguage.googleapis.com https://tiles.openfreemap.org; worker-src 'self' blob:; child-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
 <script>try{const th=localStorage.getItem("radar-theme-v1");if(th==="light"||th==="dark")document.documentElement.dataset.theme=th}catch{}</script>
 <style>
 :root{color-scheme:light dark;
@@ -460,7 +461,7 @@ button.stat[data-q=all][aria-pressed=true]{box-shadow:none;border-color:var(--li
   <div class="brand"><svg viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="10" fill="#1f4fe0"/><circle cx="20" cy="20" r="12" fill="none" stroke="#fff" stroke-opacity=".35" stroke-width="1.5"/><circle cx="20" cy="20" r="6.5" fill="none" stroke="#fff" stroke-opacity=".55" stroke-width="1.5"/><path d="M20 20 L29.5 12.5 A12 12 0 0 1 32 20 Z" fill="#fff" fill-opacity=".9"/><circle cx="26.5" cy="23.5" r="2" fill="#f5b748"/></svg><div><h1>Тендерный радар</h1></div></div>
   <p class="note" style="margin-top:0">Введите пароль, чтобы открыть список закупок.</p>
   <div class="fg"><label class="w">Пароль<input type="text" id="pw" autocomplete="current-password" style="-webkit-text-security:disc" required></label>
-  <div class="w ck"><label><input type="checkbox" id="pwRemember" checked> запомнить на этом устройстве</label></div></div>
+  <div class="w ck"><label><input type="checkbox" id="pwRemember" checked> запомнить на этом устройстве на 7 дней</label></div></div>
   <p id="pwErr" class="note" style="color:var(--red);min-height:1.5em;margin:8px 0 0"></p>
   <div class="dacts"><button type="submit" class="btn pri" id="pwBtn">Войти</button></div>
  </form>
@@ -942,8 +943,9 @@ const VPLAT=[[/еис|zakupki\.gov/i,"ЕИС","https://zakupki.gov.ru"],[/тэк
  [/bidzaar|бидзаар/i,"Bidzaar","https://bidzaar.com"],[/tender\.?pro|тендер\s*про/i,"Tender.Pro","https://www.tender.pro"],[/фабрикант|fabrikant/i,"Фабрикант","https://www.fabrikant.ru"],
  [/сбер|sberbank-ast|сбербанк-аст/i,"Сбербанк-АСТ","https://www.sberbank-ast.ru"],[/ртс|rts-tender/i,"РТС-тендер","https://www.rts-tender.ru"],[/контур|kontur/i,"Контур.Закупки","https://zakupki.kontur.ru"]];
 function vPlat(s,url){const x=(s||"")+" "+(url||"");for(const[rx,n,u]of VPLAT)if(rx.test(x))return[n,u];return[s||"",url||""]}
-async function vDerive(pw,salt){const k=await crypto.subtle.importKey("raw",new TextEncoder().encode(pw),"PBKDF2",false,["deriveKey"]);
- return crypto.subtle.deriveKey({name:"PBKDF2",salt,iterations:250000,hash:"SHA-256"},k,{name:"AES-GCM",length:256},false,["encrypt","decrypt"])}
+const VITER=600000;let vIter=VITER;
+async function vDerive(pw,salt,it=VITER){const k=await crypto.subtle.importKey("raw",new TextEncoder().encode(pw),"PBKDF2",false,["deriveKey"]);
+ return crypto.subtle.deriveKey({name:"PBKDF2",salt,iterations:it,hash:"SHA-256"},k,{name:"AES-GCM",length:256},false,["encrypt","decrypt"])}
 async function vFetch(){try{if(ghTok){const r=await ghApi("vault.enc.json?ref=main");if(r.status===404)return null;if(!r.ok)throw 0;const j=await r.json();vSha=j.sha;return JSON.parse(atob(j.content.replace(/\n/g,"")))}
  const r=await fetch("vault.enc.json?t="+Date.now(),{cache:"no-store"});return r.ok?await r.json():null}catch{return undefined}}
 function vNote(s){const w=$("vWarn");w.textContent=s||"";w.hidden=!s}
@@ -954,10 +956,10 @@ async function vOpen(){$("ovV").hidden=false;vNote("");if(vKey){vRender();return
   <div class="vrow"><input type="password" id="vP1" placeholder="Мастер-пароль" autocomplete="new-password"><input type="password" id="vP2" placeholder="Ещё раз" autocomplete="new-password"></div>`;
   $("vActs").innerHTML='<button type="button" class="btn" id="vX">Отмена</button><button type="button" class="btn pri" id="vGo">Создать хранилище</button>';
   $("vGo").onclick=async()=>{const a=$("vP1").value,b=$("vP2").value;if(a.length<10)return vNote("Мастер-пароль — не меньше 10 символов");if(a!==b)return vNote("Пароли не совпадают");
-   vSalt=crypto.getRandomValues(new Uint8Array(16));vKey=await vDerive(a,vSalt);vPw=a;vRows=[];vDirty=true;vRender()}}
+   vSalt=crypto.getRandomValues(new Uint8Array(16));vIter=VITER;vKey=await vDerive(a,vSalt);vPw=a;vRows=[];vDirty=true;vRender()}}
  else{$("vBody").innerHTML=`<p class="note">Введите мастер-пароль, чтобы открыть логины.</p><div class="vrow"><input type="password" id="vP1" placeholder="Мастер-пароль" autocomplete="current-password"></div>`;
   $("vActs").innerHTML='<button type="button" class="btn" id="vX">Отмена</button><button type="button" class="btn pri" id="vGo">Открыть</button>';
-  const go=async()=>{try{const s=b64(e.salt),k=await vDerive($("vP1").value,s);const pt=await crypto.subtle.decrypt({name:"AES-GCM",iv:b64(e.iv)},k,b64(e.ct));
+  const go=async()=>{try{const s=b64(e.salt),k=await vDerive($("vP1").value,s,e.iter||250000);vIter=e.iter||250000;const pt=await crypto.subtle.decrypt({name:"AES-GCM",iv:b64(e.iv)},k,b64(e.ct));
    vKey=k;vSalt=s;vPw=$("vP1").value;vRows=(JSON.parse(new TextDecoder().decode(pt)).rows)||[];vDirty=false;vRender();vAccessCheck()}catch{vNote("Мастер-пароль не подходит")}};
   $("vGo").onclick=go;$("vP1").onkeydown=ev=>{if(ev.key==="Enter")go()}}
  $("vX").onclick=vClose;setTimeout(()=>{const f=$("vP1");if(f)f.focus()},50)}
@@ -983,8 +985,9 @@ function vRender(){
   if(b.dataset.a==="del"&&confirm("Удалить строку «"+(vRows[i].platform||vRows[i].login||"")+"»?")){vRows.splice(i,1);vDirty=true;vRender()}}}
 async function vSave(){if(!ghTok)return vNote("Чтобы сохранить, включите синхронизацию пометок (токен GitHub в «Пометки ⚙»).");
  const rows=vRows.map(r=>({platform:(r.platform||"").trim(),url:(r.url||"").trim(),login:(r.login||"").trim(),password:r.password||"",note:(r.note||"").trim()})).filter(r=>r.login||r.password);
+ if(vIter!==VITER){vKey=await vDerive(vPw,vSalt,VITER);vIter=VITER} // при сохранении — более стойкое шифрование
  const iv=crypto.getRandomValues(new Uint8Array(12));const ct=await crypto.subtle.encrypt({name:"AES-GCM",iv},vKey,new TextEncoder().encode(JSON.stringify({v:1,rows,savedAt:new Date().toISOString()})));
- const body={v:1,kdf:"PBKDF2-SHA256",iter:250000,salt:tob64(vSalt),iv:tob64(iv),ct:tob64(ct)};
+ const body={v:1,kdf:"PBKDF2-SHA256",iter:VITER,salt:tob64(vSalt),iv:tob64(iv),ct:tob64(ct)};
  const put=()=>ghApi("vault.enc.json",{method:"PUT",body:JSON.stringify({message:"Логины площадок (зашифровано)",content:btoa(JSON.stringify(body)),branch:"main",...(vSha?{sha:vSha}:{})})});
  let r=await put();if(r.status===409||r.status===422){await vFetch();r=await put()}
  if(!r.ok)return vNote("GitHub не принял сохранение ("+r.status+")");vSha=(await r.json()).content.sha;vRows=rows;vDirty=false;vRender();toast("Логины сохранены (зашифрованы)")}
@@ -1049,9 +1052,9 @@ async function openWith(key){const pt=await crypto.subtle.decrypt({name:"AES-GCM
 function apply(d){snap=d;base=d.tenders||[];meta={...(d.meta||{})};if(!live){tpls=(d.templates||[]).sort((a,b)=>String(a.createdAt).localeCompare(String(b.createdAt)));$("mode").hidden=false;$("logout").hidden=false}
  $("ovLogin").hidden=true;rebuild();renderAll();ghPull()}
 async function tryStored(){let raw=null;try{raw=localStorage.getItem(KK)||sessionStorage.getItem(KK)}catch{}
- if(!raw)return false;try{const st=JSON.parse(raw);if(st.salt!==enc.salt)return false;const key=await crypto.subtle.importKey("raw",b64(st.k),{name:"AES-GCM"},true,["encrypt","decrypt"]);aesKey=key;apply(await openWith(key));return true}catch{return false}}
+ if(!raw)return false;try{const st=JSON.parse(raw);if(st.salt!==enc.salt||st.iter!==enc.iter||!(st.exp>Date.now())){localStorage.removeItem(KK);sessionStorage.removeItem(KK);return false}const key=await crypto.subtle.importKey("raw",b64(st.k),{name:"AES-GCM"},true,["encrypt","decrypt"]);aesKey=key;apply(await openWith(key));return true}catch{return false}}
 $("loginForm").addEventListener("submit",async e=>{e.preventDefault();const pw=$("pw").value;$("pwErr").textContent="";$("pwBtn").disabled=true;$("pwBtn").textContent="Проверяю…";
- try{const key=await keyFromPw(pw);const d=await openWith(key);aesKey=key;const st=JSON.stringify({salt:enc.salt,k:tob64(await crypto.subtle.exportKey("raw",key))});
+ try{const key=await keyFromPw(pw);const d=await openWith(key);aesKey=key;const st=JSON.stringify({salt:enc.salt,iter:enc.iter,exp:Date.now()+7*864e5,k:tob64(await crypto.subtle.exportKey("raw",key))});
   try{($("pwRemember").checked?localStorage:sessionStorage).setItem(KK,st)}catch{};$("pw").value="";apply(d)}
  catch{$("pwErr").textContent="Неверный пароль"}finally{$("pwBtn").disabled=false;$("pwBtn").textContent="Войти"}});
 /* пометки и синхронизация через GitHub */

@@ -4,7 +4,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
 from cryptography.hazmat.primitives import hashes
 
-ITER = 250000
+ITER = 600000  # PBKDF2-SHA256: рекомендация OWASP 2023+ (было 250000; старые файлы читаются по своему iter)
 
 
 def _key(pw, salt, it):
