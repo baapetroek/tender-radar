@@ -89,10 +89,10 @@ UNIT
 
 cat > /etc/systemd/system/tender-radar.timer <<UNIT
 [Unit]
-Description=Тендерный радар — 09:01, 11:01, 13:01, 15:01, 17:01 по МСК
+Description=Тендерный радар — каждые 2 часа круглосуточно (01:01, 03:01 … 23:01 МСК)
 
 [Timer]
-OnCalendar=*-*-* 09,11,13,15,17:01:00 Europe/Moscow
+OnCalendar=*-*-* 01,03,05,07,09,11,13,15,17,19,21,23:01:00 Europe/Moscow
 Persistent=false
 
 [Install]
@@ -128,15 +128,36 @@ OnUnitInactiveSec=2min
 WantedBy=timers.target
 UNIT
 
+# Telegram-бот: команды из рабочей группы — проверка каждые 20 секунд (через закрытый репозиторий и скрипт Google)
+cat > /etc/systemd/system/tender-radar-tg.service <<UNIT
+[Unit]
+Description=Тендерный радар — команды Telegram-бота
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=radar
+EnvironmentFile=$ENVF
+WorkingDirectory=$BASE
+ExecStart=$BASE/venv/bin/python $BASE/repo/bot/radar_bot.py --tg-loop
+Restart=always
+RestartSec=30
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+
 systemctl daemon-reload
 systemctl enable --now tender-radar.timer >/dev/null
 systemctl enable --now tender-radar-poll.timer >/dev/null
+systemctl enable tender-radar-tg.service >/dev/null; systemctl restart tender-radar-tg.service
 
 echo
 echo "== Проверка доступа к площадкам с этого сервера =="
 sudo -u radar RADAR_DIR="$BASE/repo" "$BASE/venv/bin/python" "$BASE/repo/bot/radar_bot.py" --probe || true
 echo
-echo "Готово. Робот будет запускаться в 09:01, 11:01, 13:01, 15:01 и 17:01 по МСК; с 18:00 до 09:00 МСК не обновляет."
+echo "Готово. Робот обновляет закупки каждые 2 часа круглосуточно (01:01, 03:01 … 23:01 МСК); ночью (22–08 МСК) сообщения в Telegram без звука."
 echo "Кнопка «Обновить» на сайте запускает робота в любое время (проверка раз в 2 минуты)."
 echo "Запустить сейчас:   sudo systemctl start tender-radar"
 echo "Смотреть журнал:    journalctl -u tender-radar -n 50 --no-pager"

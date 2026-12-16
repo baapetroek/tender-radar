@@ -49,8 +49,16 @@ def _out_name():
     return 'out/' + time.strftime('%Y%m%d-%H%M%S', time.gmtime()) + f'-{int(time.time() * 1000) % 1000:03d}-' + secrets.token_hex(3)
 
 
+def night():
+    """22:00–08:00 МСК — сообщения без звука."""
+    h = (time.gmtime().tm_hour + 3) % 24
+    return h >= 22 or h < 8
+
+
 def tg_call(method, params=None, timeout=60):
     """Отправить запрос в Telegram. Через репозиторий — асинхронно (скрипт Google отправит в течение минуты), результат None."""
+    if method == 'sendMessage' and params is not None and night():
+        params.setdefault('disable_notification', True)
     if _repo():
         _put(_out_name() + '.json', json.dumps({'method': method, 'params': params or {}}, ensure_ascii=False).encode(), 'Telegram: ' + method)
         return None
@@ -63,9 +71,10 @@ def tg_call(method, params=None, timeout=60):
 
 def tg_document(chat, name, data, caption=''):
     if _repo():
+        extra = {'disable_notification': True} if night() else {}
         base = _out_name()
         _put(base + '.bin', data, 'Telegram: файл')  # сначала файл, потом запрос — скрипт ждёт оба
-        _put(base + '.json', json.dumps({'op': 'sendDocument', 'params': {'chat_id': chat, 'caption': caption}, 'filename': name}, ensure_ascii=False).encode(), 'Telegram: sendDocument')
+        _put(base + '.json', json.dumps({'op': 'sendDocument', 'params': {'chat_id': chat, 'caption': caption, **extra}, 'filename': name}, ensure_ascii=False).encode(), 'Telegram: sendDocument')
         return None
     tok = os.environ.get('TELEGRAM_BOT_TOKEN', '')
     j = requests.post(f'https://api.telegram.org/bot{tok}/sendDocument', data={'chat_id': chat, 'caption': caption},

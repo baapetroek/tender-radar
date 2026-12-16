@@ -37,7 +37,8 @@
 ## Шаг 5. Скрипт Google
 1. Откройте https://script.google.com под аккаунтом baa.petroek.kz@gmail.com → **«Новый проект»**.
 2. Вверху нажмите «Проект без названия» → назовите **Тендерный радар — Telegram**.
-3. Откройте код: https://raw.githubusercontent.com/baapetroek/tender-radar/main/bot/apps-script/Code.gs
+3. Откройте код загрузчика: https://raw.githubusercontent.com/baapetroek/tender-radar/main/bot/apps-script/Code.gs
+   (это короткий загрузчик: сам код бота — radar.gs — он берёт с GitHub и обновляет сам)
    → выделите всё (Ctrl+A) → скопируйте (Ctrl+C).
 4. В редакторе скрипта выделите всё в файле `Код.gs` (Ctrl+A) → вставьте (Ctrl+V) → сохраните (Ctrl+S).
 5. Слева шестерёнка **«Настройки проекта»** → внизу **«Свойства скрипта»** → «Добавить свойство скрипта», два свойства:
@@ -64,13 +65,9 @@ curl -fsSL https://raw.githubusercontent.com/baapetroek/tender-radar/main/bot/in
 закончившиеся закупки не вносятся. Запустить вручную — функция **sheetSync** → **Run**.
 Аккаунту, под которым работает скрипт, нужен доступ к таблице на редактирование.
 
-## Обновление скрипта (новая версия Code.gs)
-1. Откройте скрипт на https://script.google.com → файл `Код.gs` → выделите всё (Ctrl+A) и удалите.
-2. Откройте https://raw.githubusercontent.com/baapetroek/tender-radar/main/bot/apps-script/Code.gs → Ctrl+A → Ctrl+C,
-   вставьте в редактор → сохраните (Ctrl+S).
-3. Вверху выберите функцию **setup** → **Run**. Если Google снова попросит доступ (например, к Google Диску) —
-   Review permissions → аккаунт → Advanced → Go to … (unsafe) → Allow.
-4. В Execution log — строка «Бот @… подключён … (версия N)».
+## Обновления скрипта
+Вставлять код заново не нужно: загрузчик (Code.gs) берёт код бота (radar.gs) с GitHub и проверяет обновления
+каждые 10 минут. Заново выполнить **setup** нужно только если сменились токены или Google попросит новые разрешения.
 
 ## Если что-то не так
 - Ошибка в журнале скрипта при setup — в ней написано, какой токен не подошёл; исправьте свойство и снова «Выполнить».

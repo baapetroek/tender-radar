@@ -17,7 +17,7 @@ from . import notify
 log = logging.getLogger('radar')
 MSK = datetime.timezone(datetime.timedelta(hours=3))
 SITE = 'https://baapetroek.github.io/tender-radar/'
-RUN_HOURS = (9, 11, 13, 15, 17)
+RUN_HOURS = tuple(range(1, 24, 2))  # каждые 2 часа: 01:01, 03:01 … 23:01 МСК
 DEF_LABELS = [{'id': 'new', 'name': 'Новая'}, {'id': 'watch', 'name': 'Интересно'}, {'id': 'apply', 'name': 'Готовим заявку'},
               {'id': 'track', 'name': 'Отследить', 'track': 1}, {'id': 'part', 'name': 'Участвуем', 'track': 1},
               {'id': 'skip', 'name': 'Не подходит', 'hide': 1}]
@@ -34,6 +34,24 @@ HELP = ('Команды бота Тендерного радара:\n'
 
 def chat_id():
     return os.environ.get('TELEGRAM_CHAT_ID', '')
+
+
+def loop(base, every=20):
+    """Служба tender-radar-tg: команды из группы каждые 20 секунд."""
+    import sys, time, glob
+    here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    stamp = lambda: max(os.path.getmtime(f) for f in glob.glob(os.path.join(here, '**', '*.py'), recursive=True))
+    started = stamp()
+    log.info('Telegram-бот: команды из группы каждые %d с', every)
+    while True:
+        if stamp() != started:
+            log.info('Telegram-бот: код обновился — перезапуск')
+            sys.exit(0)  # systemd (Restart=always) запустит снова уже с новым кодом
+        try:
+            process_inbox(base)
+        except Exception as e:
+            log.warning('Telegram: %s', str(e)[:300])
+        time.sleep(every)
 
 
 def say(text, reply_to=None):
@@ -211,10 +229,7 @@ def handle(msg, pw, ctx):
         return  # файлы обрабатывает скрипт Google (сохраняет на Диск)
     low = text.lower()
     if re.match(r'^/(help|start|помощь)(@\w+)?\b', low):
-        ctx.setdefault('labels', None)
-        labels = _labels(pw, ctx)
-        say(HELP.format(labels=', '.join(l['name'].lower() for l in labels if l['id'] != 'new')), mid)
-        return
+        return  # на /start и /help сразу отвечает скрипт Google
     if re.match(r'^/status(@\w+)?\b', low) or low in ('статус', 'состояние'):
         data, _ = _data(pw, ctx)
         say(status_text(data, ctx.get('running')), mid)
@@ -313,6 +328,8 @@ def process_inbox(base):
 # ---------------------------------------------------------------- напоминания и сбои (из прогона)
 def remind(tenders, items, stamp):
     """Напоминания о сроке подачи по пометкам «Готовим заявку» и «Участвуем». Отметки — в t['remind']."""
+    if not 9 <= datetime.datetime.now(MSK).hour < 21:
+        return  # ночью не напоминаем — напомнит первый дневной прогон
     today = datetime.datetime.now(MSK).date()
     sent = 0
     for t in tenders:

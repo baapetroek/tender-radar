@@ -392,7 +392,7 @@ button.stat[data-q=all][aria-pressed=true]{box-shadow:none;border-color:var(--li
   <div id="mapWrap" class="mapw" hidden><div id="map" role="region" aria-label="Карта закупок"></div><aside id="mapSide" class="mside"></aside></div>
   <p id="mapNone" class="mnone" hidden></p>
  </section>
- <p class="foot">Обновляется в 09:01, 11:01, 13:01, 15:01 и 17:01 по МСК, а также по кнопке «Обновить». Площадки: ЕИС, ТЭК-Торг, РАД, Росэлторг, ЭТП ГПБ, B2B-Center, Bidzaar, Tender.Pro, Фабрикант.</p>
+ <p class="foot">Обновляется каждые 2 часа круглосуточно (01:01, 03:01 … 23:01 по МСК), а также по кнопке «Обновить». Площадки: ЕИС, ТЭК-Торг, РАД, Росэлторг, ЭТП ГПБ, B2B-Center, Bidzaar, Tender.Pro, Фабрикант.</p>
 </main>
 <aside class="insp" id="insp" aria-label="ИИ-поиск и карточка закупки">
  <div class="ih"><b>ИИ-поиск и карточка</b><button type="button" class="ix" id="inspX" aria-label="Закрыть панель">×</button></div>
@@ -734,9 +734,13 @@ $("list").addEventListener("change",async e=>{
 
 /* правая панель: карточка закупки и ИИ-поиск (Gemini) */
 let selTid="",aiOnly=false,aiRank=new Map(),aiRes=null,aiBusy=false,aiErr="",aiProg="";
-const AIK="radar-ai-v1";
-function aiCfg(){try{return JSON.parse(localStorage.getItem(AIK)||"{}")}catch{return{}}}
+const AIK="radar-ai-v1",AISK="radar-aishared-v1";
+// ключ Gemini общий для всех: хранится в зашифрованных пометках (state.enc.json, пароль сайта) и синхронизируется через GitHub
+let aiShared={key:"",at:""};try{aiShared=JSON.parse(localStorage.getItem(AISK)||'{"key":"","at":""}')}catch{}
+function aiSharedSet(key){aiShared={key:key||"",at:new Date().toISOString()};try{localStorage.setItem(AISK,JSON.stringify(aiShared))}catch{};ghQueue()}
+function aiCfg(){let c={};try{c=JSON.parse(localStorage.getItem(AIK)||"{}")}catch{};if(aiShared.key&&(!c.key||c.key!==aiShared.key)){c.key=aiShared.key}return c}
 function aiSave(c){try{c?localStorage.setItem(AIK,JSON.stringify(c)):localStorage.removeItem(AIK)}catch{}}
+function aiMigrate(){let c={};try{c=JSON.parse(localStorage.getItem(AIK)||"{}")}catch{};if(c.key&&!aiShared.key&&!aiShared.at&&ghTok&&aesKey)aiSharedSet(c.key)}
 const wide=()=>matchMedia("(min-width:1500px)").matches;
 function openInsp(){if(wide())return;$("insp").classList.add("open");$("inspBack").hidden=false}
 function closeInsp(){$("insp").classList.remove("open");$("inspBack").hidden=true}
@@ -780,14 +784,14 @@ function renderAi(){
  const box=$("aiBox"),c=aiCfg();
  if(!c.key){box.innerHTML=`<h4>Поиск по описанию (ИИ)</h4>
   <p class="hint">Опишите, что ищете, своими словами — например, «трансформаторы 10 кВ в Сибири до 5 млн, подача на этой неделе». Ищет ИИ Gemini (Google) среди закупок текущего списка.</p>
-  <p class="hint">Нужен бесплатный ключ: откройте <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a> → «Create API key» → скопируйте ключ (начинается с AQ.) и вставьте сюда. Ключ хранится только в этом браузере. Из России Gemini не работает.</p>
+  <p class="hint">Нужен бесплатный ключ: откройте <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a> → «Create API key» → скопируйте ключ (начинается с AQ.) и вставьте сюда. Ключ вводится один раз — он сохранится в зашифрованных данных сайта и появится у всех, кто входит по паролю. Из России Gemini не работает.</p>
   <div class="arow"><input type="password" id="aiKey" placeholder="Ключ Gemini (AQ.… или AIza…)" autocomplete="off" aria-label="Ключ Gemini"><button type="button" class="btn sm" id="aiKeySave">Сохранить</button></div>${aiErr?`<div class="aierr">${esc(aiErr)}</div>`:""}`;
-  $("aiKeySave").onclick=()=>{const v=$("aiKey").value.trim();const m=v.match(/AQ\.[0-9A-Za-z_\-.]{20,}|AIza[0-9A-Za-z_\-]{30,}/);if(!m){aiErr="Это не похоже на ключ Gemini (он начинается с AQ. или AIza)";renderAi();return}aiErr="";aiSave({key:m[0]});renderAi();toast("Ключ сохранён в этом браузере")};
+  $("aiKeySave").onclick=()=>{const v=$("aiKey").value.trim();const m=v.match(/AQ\.[0-9A-Za-z_\-.]{20,}|AIza[0-9A-Za-z_\-]{30,}/);if(!m){aiErr="Это не похоже на ключ Gemini (он начинается с AQ. или AIza)";renderAi();return}aiErr="";aiSave({key:m[0]});aiSharedSet(m[0]);renderAi();toast(ghTok?"Ключ сохранён для всех пользователей сайта (в зашифрованных данных)":"Ключ сохранён в этом браузере. Чтобы он был у всех, включите синхронизацию пометок (токен GitHub)")};
   return}
  const r=aiRes;
  box.innerHTML=`<h4>Поиск по описанию (ИИ)</h4>
  <textarea id="aiQ" placeholder="Например: реклоузеры или КРУ для Россетей в Сибири, подача не раньше чем через 3 дня" aria-label="Описание закупки">${esc(r?r.q:"")}</textarea>
- <div class="arow"><button type="button" class="btn" id="aiGo"${aiBusy?" disabled":""}>${aiBusy?"Ищу…":"Найти"}</button>${r&&r.ids.length?`<button type="button" class="btn ghost sm" id="aiShow">${aiOnly?"Показаны в списке":"Показать в списке"}</button>`:""}<button type="button" class="btn ghost sm" id="aiKeyDel" title="Удалить ключ Gemini из этого браузера">Ключ ⚙</button></div>
+ <div class="arow"><button type="button" class="btn" id="aiGo"${aiBusy?" disabled":""}>${aiBusy?"Ищу…":"Найти"}</button>${r&&r.ids.length?`<button type="button" class="btn ghost sm" id="aiShow">${aiOnly?"Показаны в списке":"Показать в списке"}</button>`:""}<button type="button" class="btn ghost sm" id="aiKeyDel" title="Ключ Gemini общий для всех пользователей сайта; удалить — у всех">Ключ ⚙</button></div>
  <p class="hint">ИИ разбирает запрос на условия, отбор — среди закупок текущего списка (с учётом вкладки и фильтров)${c.last?", модель "+esc(c.last.replace("models/","")):""}. Ctrl+Enter — найти.</p>
  ${aiBusy&&aiProg?`<p class="hint">${esc(aiProg)}</p>`:""}${aiErr?`<div class="aierr">${esc(aiErr)}</div>`:""}
  ${r?`${r.note?`<p class="hint">${esc(r.note)}</p>`:""}${r.ids.length?`<ul class="ailist">${r.ids.map(id=>{const t=tenders.find(x=>x.id===id);if(!t)return"";const hp=t.price!=null&&t.price!==""&&isFinite(Number(t.price));
@@ -795,7 +799,7 @@ function renderAi(){
  const q=$("aiQ");q.onkeydown=e=>{if(e.key==="Enter"&&(e.ctrlKey||e.metaKey))aiSearch(q.value)};
  $("aiGo").onclick=()=>aiSearch(q.value);
  const sh=$("aiShow");if(sh)sh.onclick=()=>{aiOnly=!aiOnly;closeInsp();renderAll()};
- $("aiKeyDel").onclick=()=>{if(confirm("Удалить ключ Gemini из этого браузера?")){aiSave(null);aiRes=null;aiOnly=false;renderAll()}};
+ $("aiKeyDel").onclick=()=>{if(confirm("Удалить ключ Gemini для всех пользователей сайта?")){aiSave(null);aiSharedSet("");aiRes=null;aiOnly=false;renderAll()}};
  for(const li of box.querySelectorAll(".ailist li"))li.onclick=()=>selectTender(li.dataset.id);
 }
 const GEM="https://generativelanguage.googleapis.com/v1beta/";
@@ -906,17 +910,19 @@ async function decObj(e){if(!aesKey||e.salt!==enc.salt)return null;const pt=awai
 function mergeState(r){if(!r)return false;let ch=false;
  if(r.labels&&String(r.labelsAt||"")>String(labelsDoc.updatedAt||"")){labelsDoc={labels:r.labels,updatedAt:r.labelsAt};labels=r.labels;try{localStorage.setItem(LBK,JSON.stringify(labelsDoc))}catch{};ch=true}
  for(const[id,v]of Object.entries(r.items||{})){const l=local[id];if(!l||String(v.updatedAt||"")>String(l.updatedAt||"")){local[id]=v;ch=true}}
+ if(r.ai&&String(r.ai.at||"")>String(aiShared.at||"")){aiShared={key:r.ai.key||"",at:r.ai.at};try{localStorage.setItem(AISK,JSON.stringify(aiShared))}catch{};ch=true}
  if(ch)saveLocal();return ch}
 const ghApi=(p,o={})=>fetch("https://api.github.com/repos/"+REPO+"/contents/"+p,{...o,headers:{Accept:"application/vnd.github+json",Authorization:"Bearer "+ghTok,...(o.headers||{})}});
 async function ghPull(){if(!aesKey)return;let e=null;
  try{if(ghTok){const r=await ghApi("state.enc.json?ref=main");if(r.ok){const j=await r.json();ghSha=j.sha;e=JSON.parse(decodeURIComponent(escape(atob(j.content.replace(/\n/g,"")))))}else if(r.status===401){syncNote("Токен GitHub не подходит — проверьте его в настройках пометок")}}
   else{const r=await fetch("state.enc.json",{cache:"no-store"});if(r.ok)e=await r.json()}}catch{}
- try{if(e&&mergeState(await decObj(e))){rebuild();renderAll()}}catch{}}
+ try{if(e&&mergeState(await decObj(e))){rebuild();renderAll()}}catch{}
+ aiMigrate()}
 function ghQueue(){if(!ghTok||!aesKey)return;clearTimeout(ghTimer);ghTimer=setTimeout(ghPush,1500)}
 async function ghPush(retry){if(ghBusy){ghQueue();return}ghBusy=true;
  try{if(!ghSha||retry)await ghPull();
   const items={};for(const[id,v]of Object.entries(local))if(v&&(v.status||v.note))items[id]={status:v.status,note:v.note,updatedAt:v.updatedAt};
-  const body=await encObj({v:1,labels,labelsAt:labelsDoc.updatedAt||"",items,savedAt:new Date().toISOString()});
+  const body=await encObj({v:1,labels,labelsAt:labelsDoc.updatedAt||"",items,...(aiShared.at?{ai:aiShared}:{}),savedAt:new Date().toISOString()});
   const r=await ghApi("state.enc.json",{method:"PUT",body:JSON.stringify({message:"Пометки закупок",content:btoa(JSON.stringify(body)),branch:"main",...(ghSha?{sha:ghSha}:{})})});
   if(r.ok){ghSha=(await r.json()).content.sha;syncNote("")}
   else if((r.status===409||r.status===422)&&!retry){ghBusy=false;return ghPush(true)}
