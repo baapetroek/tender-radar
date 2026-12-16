@@ -9,6 +9,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Golos+Text:wght@400;500;600;700&family=Unbounded:wght@500;600&display=swap" rel="stylesheet">
 <meta name="theme-color" content="#ffffff">
+<script>try{const th=localStorage.getItem("radar-theme-v1");if(th==="light"||th==="dark")document.documentElement.dataset.theme=th}catch{}</script>
 <style>
 :root{color-scheme:light dark;
 --bg:light-dark(#eef1f4,#0e151c);--panel:light-dark(#ffffff,#141d26);--ink:light-dark(#152230,#e4ebf2);--mute:light-dark(#5b6a7a,#93a2b2);
@@ -87,6 +88,9 @@ a{color:var(--blueink)}
 .tchip.more .f{color:var(--mute);font-size:13px}
 .sfoot{margin-top:auto;display:flex;flex-direction:column;gap:4px;padding-top:10px;border-top:1px solid var(--line)}
 .sfoot .btn{justify-content:flex-start}
+.thsel{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--mute);padding:4px 10px}
+.thsel select,.mapsel select{border:1px solid var(--line);border-radius:8px;background:var(--panel);padding:3px 6px;font-size:13px}
+.mapsel{background:var(--panel);border-radius:8px;box-shadow:0 1px 4px rgba(0,0,0,.25);padding:4px}
 
 /* верх рабочей области */
 .content{min-width:0;padding:22px 28px 56px;max-width:1240px}
@@ -301,7 +305,7 @@ button.stat[data-q=all][aria-pressed=true]{box-shadow:none;border-color:var(--li
  <div class="brand"><svg viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="10" fill="#1f4fe0"/><circle cx="20" cy="20" r="12" fill="none" stroke="#fff" stroke-opacity=".35" stroke-width="1.5"/><circle cx="20" cy="20" r="6.5" fill="none" stroke="#fff" stroke-opacity=".55" stroke-width="1.5"/><path d="M20 20 L29.5 12.5 A12 12 0 0 1 32 20 Z" fill="#fff" fill-opacity=".9"/><circle cx="26.5" cy="23.5" r="2" fill="#f5b748"/></svg><div><h1>Тендерный радар</h1></div></div>
  <nav aria-label="Статус закупок"><div class="navh">Закупки<button type="button" class="lbopen" id="lbOpen" title="Свои пометки и синхронизация">Пометки ⚙</button></div><div class="tabs" id="tabs"></div></nav>
  <nav aria-label="Шаблоны"><div class="navh"><span title="Нажмите на шаблон, чтобы оставить только его закупки; ⋯ открывает настройки">Шаблоны</span></div><div id="tplList" class="tchips"><span class="note">Загружаю шаблоны…</span></div></nav>
- <div class="sfoot"><button class="btn ghost" id="addTpl">+ Новый шаблон</button><button class="btn ghost" id="logout" hidden>Выйти</button></div>
+ <div class="sfoot"><label class="thsel">Тема <select id="themeSel" aria-label="Тема оформления"><option value="">Системная</option><option value="light">Светлая</option><option value="dark">Тёмная</option></select></label><button class="btn ghost" id="addTpl">+ Новый шаблон</button><button class="btn ghost" id="logout" hidden>Выйти</button></div>
 </aside>
 <main class="content">
  <header class="top">
@@ -760,22 +764,32 @@ let vecP=null;
 function loadVector(){if(window.maplibregl&&L.maplibreGL)return Promise.resolve();if(vecP)return vecP;
  const l=document.createElement("link");l.rel="stylesheet";l.href="vendor/maplibre-gl.css";document.head.appendChild(l);
  const js=s=>new Promise((ok,no)=>{const e=document.createElement("script");e.src=s;e.onload=ok;e.onerror=no;document.head.appendChild(e)});
- vecP=js("vendor/maplibre-gl.js").then(()=>js("vendor/leaflet-maplibre-gl.js"));return vecP}
+ vecP=js("vendor/maplibre-gl.js").then(()=>js("vendor/leaflet-maplibre-gl.js")).catch(e=>{vecP=null;throw e});return vecP}
 const OSM_ATTR='&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">участники OpenStreetMap</a>';
-const vecStyle=()=>"https://tiles.openfreemap.org/styles/"+(isDark()?"dark":"positron");
-let baseLayer=null;
-function rasterBase(){if(baseLayer)baseLayer.remove();baseLayer=L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",{maxZoom:19,className:"osm-raster",attribution:OSM_ATTR}).addTo(mapObj)}
+const OFM_ATTR='<a href="https://openfreemap.org" target="_blank" rel="noopener">OpenFreeMap</a> '+OSM_ATTR;
+const MAPS={plain:"Схема",liberty:"Подробная",osm:"OpenStreetMap"},MAPK="radar-map-v1";
+function mapKind(){try{const k=localStorage.getItem(MAPK);return MAPS[k]?k:"plain"}catch{return"plain"}}
+const vecStyle=()=>"https://tiles.openfreemap.org/styles/"+(mapKind()==="liberty"?"liberty":isDark()?"dark":"positron");
+let baseLayer=null,baseAttr="";
+function setBase(layer,attr){if(baseLayer)baseLayer.remove();if(baseAttr)mapObj.attributionControl.removeAttribution(baseAttr);
+ baseLayer=layer.addTo(mapObj);baseAttr=attr;if(attr)mapObj.attributionControl.addAttribution(attr)}
+function rasterBase(){setBase(L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",{maxZoom:19,className:"osm-raster"}),OSM_ATTR)}
 function addBase(){
- // векторная карта OpenFreeMap (чёткая на любом зуме, быстрая); если не загрузилась за 8 с — растровая OpenStreetMap
+ // векторная карта OpenFreeMap (чёткая на любом зуме); если не загрузилась за 8 с — растровая OpenStreetMap
+ if(mapKind()==="osm"){rasterBase();return}
  loadVector().then(()=>{
   const gl=L.maplibreGL({style:vecStyle(),attributionControl:false});
-  const ATTR='<a href="https://openfreemap.org" target="_blank" rel="noopener">OpenFreeMap</a> '+OSM_ATTR;
-  let ok=false;const fail=()=>{if(!ok&&baseLayer===gl){mapObj.attributionControl.removeAttribution(ATTR);rasterBase()}};
-  if(baseLayer)baseLayer.remove();baseLayer=gl.addTo(mapObj);mapObj.attributionControl.addAttribution(ATTR);
+  let ok=false;const fail=()=>{if(!ok&&baseLayer===gl)rasterBase()};
+  setBase(gl,OFM_ATTR);
   const m=gl.getMaplibreMap();m.once("load",()=>{ok=true});m.on("error",e=>{if(!ok&&e&&e.error&&/style|Failed to fetch|WebGL/i.test(String(e.error.message||e.error)))fail()});
   setTimeout(fail,8000);
-  matchMedia("(prefers-color-scheme: dark)").addEventListener("change",()=>{if(baseLayer===gl)m.setStyle(vecStyle())});
  }).catch(rasterBase)}
+function restyleBase(){if(baseLayer&&baseLayer.getMaplibreMap){try{baseLayer.getMaplibreMap().setStyle(vecStyle())}catch{addBase()}}}
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change",()=>{if(!document.documentElement.dataset.theme)restyleBase()});
+function mapSelCtl(){const C=L.Control.extend({options:{position:"topright"},onAdd(){const d=L.DomUtil.create("div","mapsel");
+  d.innerHTML='<select aria-label="Подложка карты">'+Object.entries(MAPS).map(([k,v])=>`<option value="${k}"${k===mapKind()?" selected":""}>${v}</option>`).join("")+"</select>";
+  L.DomEvent.disableClickPropagation(d);L.DomEvent.disableScrollPropagation(d);
+  d.firstChild.onchange=e=>{try{localStorage.setItem(MAPK,e.target.value)}catch{};addBase()};return d}});return new C()}
 function mkIcon(n,r,sel){const s=n>=100?46:n>=10?38:32;return L.divIcon({className:"",html:`<div class="mk ${LV[r]}${sel?" sel":""}" style="width:${s}px;height:${s}px">${n}</div>`,iconSize:[s,s],iconAnchor:[s/2,s/2]})}
 function isDark(){const th=document.documentElement.dataset.theme;return th?th==="dark":matchMedia("(prefers-color-scheme: dark)").matches}
 function renderMap(a){
@@ -785,7 +799,7 @@ function renderMap(a){
  const mn=$("mapNone");mn.hidden=!none;mn.innerHTML=none?`Без региона: ${none} ${plural(none,["закупка","закупки","закупок"])} — <button type="button" class="lnk" data-reg="none">показать списком</button>`:"";
  loadLeaflet().then(()=>{
   if(!mapObj){mapObj=L.map("map",{worldCopyJump:true,minZoom:2,maxZoom:18}).setView([60,80],3);mapObj.attributionControl.setPrefix('<a href="https://leafletjs.com" target="_blank" rel="noopener">Leaflet</a>');
-   addBase()}
+   addBase();mapSelCtl().addTo(mapObj)}
   if(mapLayer)mapLayer.remove();
   mapLayer=L.markerClusterGroup({showCoverageOnHover:false,maxClusterRadius:40,spiderfyOnMaxZoom:true,
    iconCreateFunction:c=>{let n=0,r=3;for(const m of c.getAllChildMarkers()){n+=m.options.n;r=Math.min(r,m.options.r)}return mkIcon(n,r)}});
@@ -824,6 +838,9 @@ $("refresh").onclick=async()=>{if(!aesKey)return;rfrState(true,"Обновляю
  if(!ghTok){rfrState(false);toast((r.changed?(r.n?"Новых закупок: "+r.n:"Список обновлён, новых нет"):"Новых закупок нет")+". Чтобы кнопка запускала робота, включите синхронизацию в «Пометки ⚙»");return}
  if(await requestRun()){toast((r.n?"Загружено новых: "+r.n+". ":"")+"Робот запущен, новые закупки появятся здесь через 5–15 минут");watchRun()}
  else{rfrState(false);toast("Не удалось запустить робота: проверьте токен GitHub в «Пометки ⚙»")}};
+(()=>{const s=$("themeSel");s.value=document.documentElement.dataset.theme||"";
+ s.onchange=()=>{const v=s.value;if(v)document.documentElement.dataset.theme=v;else delete document.documentElement.dataset.theme;
+  try{v?localStorage.setItem("radar-theme-v1",v):localStorage.removeItem("radar-theme-v1")}catch{};if(mapObj)restyleBase()}})();
 $("logout").onclick=()=>{try{localStorage.removeItem(KK);sessionStorage.removeItem(KK)}catch{};location.reload()};
 $("addTpl").hidden=true;
 renderAll();
