@@ -89,87 +89,8 @@ if [ "${VAULT_SETUP:-0}" = 1 ]; then
   [ -z "$OKV" ] && echo "Мастер-пароль не сохранён. Повторите: curl -fsSL https://raw.githubusercontent.com/$REPO_SLUG/main/bot/install.sh | sudo VAULT_SETUP=1 bash"
 fi
 
-cat > /etc/systemd/system/tender-radar.service <<UNIT
-[Unit]
-Description=Тендерный радар — обновление закупок
-Wants=network-online.target
-After=network-online.target
-
-[Service]
-Type=oneshot
-User=radar
-EnvironmentFile=$ENVF
-WorkingDirectory=$BASE
-ExecStart=$BASE/venv/bin/python $BASE/repo/bot/radar_bot.py
-TimeoutStartSec=50min
-Nice=10
-UNIT
-
-cat > /etc/systemd/system/tender-radar.timer <<UNIT
-[Unit]
-Description=Тендерный радар — каждые 2 часа круглосуточно (01:01, 03:01 … 23:01 МСК)
-
-[Timer]
-OnCalendar=*-*-* 01,03,05,07,09,11,13,15,17,19,21,23:01:00 Europe/Moscow
-Persistent=false
-
-[Install]
-WantedBy=timers.target
-UNIT
-
-# Кнопка «Обновить» на сайте: раз в 2 минуты проверяем, не запрошен ли прогон
-cat > /etc/systemd/system/tender-radar-poll.service <<UNIT
-[Unit]
-Description=Тендерный радар — прогон по кнопке «Обновить» с сайта
-Wants=network-online.target
-After=network-online.target
-
-[Service]
-Type=oneshot
-User=radar
-EnvironmentFile=$ENVF
-WorkingDirectory=$BASE
-ExecStart=$BASE/venv/bin/python $BASE/repo/bot/radar_bot.py --if-requested
-TimeoutStartSec=50min
-Nice=10
-UNIT
-
-cat > /etc/systemd/system/tender-radar-poll.timer <<UNIT
-[Unit]
-Description=Тендерный радар — проверка кнопки «Обновить» раз в 2 минуты
-
-[Timer]
-OnBootSec=2min
-OnUnitInactiveSec=2min
-
-[Install]
-WantedBy=timers.target
-UNIT
-
-# Telegram-бот: команды из рабочей группы — проверка каждые 20 секунд (через закрытый репозиторий и скрипт Google)
-cat > /etc/systemd/system/tender-radar-tg.service <<UNIT
-[Unit]
-Description=Тендерный радар — команды Telegram-бота
-Wants=network-online.target
-After=network-online.target
-
-[Service]
-Type=simple
-User=radar
-EnvironmentFile=$ENVF
-WorkingDirectory=$BASE
-ExecStart=$BASE/venv/bin/python $BASE/repo/bot/radar_bot.py --tg-loop
-Restart=always
-RestartSec=30
-
-[Install]
-WantedBy=multi-user.target
-UNIT
-
-systemctl daemon-reload
-systemctl enable --now tender-radar.timer >/dev/null
-systemctl enable --now tender-radar-poll.timer >/dev/null
-systemctl enable tender-radar-tg.service >/dev/null; systemctl restart tender-radar-tg.service
+bash "$BASE/repo/bot/system/apply.sh"
+sudo -u radar git -C "$BASE/repo" rev-parse HEAD > "$BASE/applied"
 
 echo
 echo "== Проверка доступа к площадкам с этого сервера =="
@@ -177,6 +98,7 @@ sudo -u radar RADAR_DIR="$BASE/repo" "$BASE/venv/bin/python" "$BASE/repo/bot/rad
 echo
 echo "Готово. Робот обновляет закупки каждые 2 часа круглосуточно (01:01, 03:01 … 23:01 МСК); ночью (22–08 МСК) сообщения в Telegram без звука."
 echo "Кнопка «Обновить» на сайте запускает робота в любое время (проверка раз в 2 минуты)."
+echo "Обновления ставятся сами: раз в 5 минут сервер забирает новую версию с GitHub (журнал: journalctl -u tender-radar-update)."
 echo "Запустить сейчас:   sudo systemctl start tender-radar"
 echo "Смотреть журнал:    journalctl -u tender-radar -n 50 --no-pager"
 echo "Настроить Telegram заново: curl -fsSL https://raw.githubusercontent.com/$REPO_SLUG/main/bot/install.sh | sudo TG_SETUP=1 bash"
