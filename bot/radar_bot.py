@@ -18,7 +18,7 @@ from radar.crypto import decrypt_file, encrypt_obj, file_salt
 from radar import notify, diag
 from radar.matcher import Matcher, derive_queries
 from radar import sources as S
-from radar.geo import foreign_reason
+from radar.geo import foreign_reason, locate
 
 log = logging.getLogger('radar')
 PREFIX = {'ЕИС': 'eis', 'ТЭК-Торг': 'tek', 'РАД': 'rad', 'B2B-Center': 'b2b', 'Bidzaar': 'bz', 'Tender.Pro': 'tp', 'Фабрикант': 'fb'}
@@ -322,6 +322,15 @@ def run(a, slug, logfile=None):
         log.info('Итоги: проверено %d, отправлено протоколов %d', checked, sent)
 
     tenders = sorted(fresh.values(), key=lambda t: t.get('deadline') or '9999')
+    located = 0
+    for t in tenders:  # регион и город для карты на сайте
+        g = locate(t)
+        if g:
+            t['geo'] = g
+            located += 1
+        else:
+            t.pop('geo', None)
+    log.info('Регион определён у %d из %d закупок', located, len(tenders))
     new_count = sum(1 for t in tenders if t['id'] not in old_by_id)
     data = {'templates': templates, 'tenders': tenders,
             'meta': {'lastRun': stamp, 'source': ', '.join(ok), 'failed': failed, 'stats': stats, 'robot': 'vps'}}
