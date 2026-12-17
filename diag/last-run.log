@@ -1,11 +1,11 @@
-2026-12-17 02:01:09,031 INFO Пометки: отслеживается 0 закупок
-2026-12-17 02:01:09,041 INFO Образцы для поиска похожих: 0
-2026-12-17 02:01:09,043 INFO Обучение на пометках: нужных 0, ненужных 0 (нужно минимум 8 каждого вида)
-2026-12-17 02:01:10,833 INFO Логины площадок: 22 записей: Фабрикант 2, Росэлторг 2, Газпром нефть 1, ТМК 1, ТЭК-Торг 1, Комита 1, МЦУ (tender.mcy-1.ru) 1, Tender.Pro 1, АО Теласи 1, Теласи закупки 1, B2B-Center 1, МТС закупки 1, ЭТП torgi82 1, ЭТП РФ (safe223) 1, ФосАгро 1, Березка (agregatoreat.ru) 1, Bicotender 1, onlinecontract.ru 1, ЭЛТОРГ-ЗАКУПКИ 1, Bidzaar 1
-2026-12-17 02:01:10,838 INFO Шаблонов: 17, запросов: ключевые слова 88, заказчики 63, ИНН 67
-2026-12-17 02:01:15,617 INFO zakupki.gov.ru: проверка браузера пройдена за 4.6 с (fast, сложность 5)
-2026-12-17 02:05:09,850 ERROR ЕИС: ошибка 403 Client Error: Forbidden for url: https://zakupki.gov.ru/epz/order/extendedsearch/results.html?searchString=%D1%82%D1%80%D0%B0%D0%BD%D1%81%D1%84%D0%BE%D1%80%D0%BC%D0%B0%D1%82%D0%BE%D1%80+%D0%BD%D0%B0%D0%BF%D1%80%D1%8F%D0%B6%D0%B5%D0%BD%D0%B8%D1%8F&morphology=on&search-filter=%D0%94%D0%B0%D1%82%D0%B5+%D1%80%D0%B0%D0%B7%D0%BC%D0%B5%D1%89%D0%B5%D0%BD%D0%B8%D1%8F&pageNumber=1&sortDirection=false&recordsPerPage=_50&showLotsInfoHidden=false&sortBy=UPDATE_DATE&fz44=on&fz223=on&ppRf615=on&af=on&currencyIdGeneral=-1
-2026-12-17 02:05:09,855 INFO Traceback (most recent call last):
+2026-12-17 04:01:08,955 INFO Пометки: отслеживается 0 закупок
+2026-12-17 04:01:08,965 INFO Образцы для поиска похожих: 0
+2026-12-17 04:01:08,967 INFO Обучение на пометках: нужных 0, ненужных 0 (нужно минимум 8 каждого вида)
+2026-12-17 04:01:10,819 INFO Логины площадок: 22 записей: Фабрикант 2, Росэлторг 2, Газпром нефть 1, ТМК 1, ТЭК-Торг 1, Комита 1, МЦУ (tender.mcy-1.ru) 1, Tender.Pro 1, АО Теласи 1, Теласи закупки 1, B2B-Center 1, МТС закупки 1, ЭТП torgi82 1, ЭТП РФ (safe223) 1, ФосАгро 1, Березка (agregatoreat.ru) 1, Bicotender 1, onlinecontract.ru 1, ЭЛТОРГ-ЗАКУПКИ 1, Bidzaar 1
+2026-12-17 04:01:10,828 INFO Шаблонов: 17, запросов: ключевые слова 88, заказчики 63, ИНН 67
+2026-12-17 04:01:13,018 INFO zakupki.gov.ru: проверка браузера пройдена за 2.0 с (fast, сложность 5)
+2026-12-17 04:05:54,270 ERROR ЕИС: ошибка 403 Client Error: Forbidden for url: https://zakupki.gov.ru/epz/order/extendedsearch/results.html?searchString=6901067107&morphology=on&search-filter=%D0%94%D0%B0%D1%82%D0%B5+%D1%80%D0%B0%D0%B7%D0%BC%D0%B5%D1%89%D0%B5%D0%BD%D0%B8%D1%8F&pageNumber=1&sortDirection=false&recordsPerPage=_50&showLotsInfoHidden=false&sortBy=UPDATE_DATE&fz44=on&fz223=on&ppRf615=on&af=on&currencyIdGeneral=-1
+2026-12-17 04:05:54,279 INFO Traceback (most recent call last):
   File "/opt/tender-radar/repo/bot/radar_bot.py", line 427, in run
     raw = fn(S.session(), kw, cu, inn)
           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -17,36 +17,52 @@
         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
   File "/opt/tender-radar/repo/bot/radar/sources.py", line 68, in get
     r.raise_for_status()
-requests.exceptions.HTTPError: 403 Client Error: Forbidden for url: https://zakupki.gov.ru/epz/order/extendedsearch/results.html?searchString=%D1%82%D1%80%D0%B0%D0%BD%D1%81%D1%84%D0%BE%D1%80%D0%BC%D0%B0%D1%82%D0%BE%D1%80+%D0%BD%D0%B0%D0%BF%D1%80%D1%8F%D0%B6%D0%B5%D0%BD%D0%B8%D1%8F&morphology=on&search-filter=%D0%94%D0%B0%D1%82%D0%B5+%D1%80%D0%B0%D0%B7%D0%BC%D0%B5%D1%89%D0%B5%D0%BD%D0%B8%D1%8F&pageNumber=1&sortDirection=false&recordsPerPage=_50&showLotsInfoHidden=false&sortBy=UPDATE_DATE&fz44=on&fz223=on&ppRf615=on&af=on&currencyIdGeneral=-1
+requests.exceptions.HTTPError: 403 Client Error: Forbidden for url: https://zakupki.gov.ru/epz/order/extendedsearch/results.html?searchString=6901067107&morphology=on&search-filter=%D0%94%D0%B0%D1%82%D0%B5+%D1%80%D0%B0%D0%B7%D0%BC%D0%B5%D1%89%D0%B5%D0%BD%D0%B8%D1%8F&pageNumber=1&sortDirection=false&recordsPerPage=_50&showLotsInfoHidden=false&sortBy=UPDATE_DATE&fz44=on&fz223=on&ppRf615=on&af=on&currencyIdGeneral=-1
 
-2026-12-17 02:09:27,373 INFO Глубокая проверка ТЭК-Торг:32616677465: HTTPError
-2026-12-17 02:09:28,989 INFO Глубокая проверка ТЭК-Торг:32616625034: HTTPError
-2026-12-17 02:09:30,468 INFO Глубокая проверка ТЭК-Торг:32616624987: HTTPError
-2026-12-17 02:09:31,712 INFO Глубокая проверка ТЭК-Торг:32616641243: HTTPError
-2026-12-17 02:09:32,872 INFO Глубокая проверка ТЭК-Торг:32616681984: HTTPError
-2026-12-17 02:09:34,114 INFO Глубокая проверка ТЭК-Торг:32616683256: HTTPError
-2026-12-17 02:09:35,388 INFO Глубокая проверка ТЭК-Торг:32616668045: HTTPError
-2026-12-17 02:09:36,561 INFO Глубокая проверка ТЭК-Торг:32110461149: HTTPError
-2026-12-17 02:09:38,117 INFO Глубокая проверка ТЭК-Торг:32616186068: HTTPError
-2026-12-17 02:09:39,969 INFO Глубокая проверка ТЭК-Торг:32616630394: HTTPError
-2026-12-17 02:10:11,942 INFO Глубокая проверка ТЭК-Торг:ЗП26121785: HTTPError
-2026-12-17 02:10:13,089 INFO Глубокая проверка ТЭК-Торг:ИР612286: HTTPError
-2026-12-17 02:10:19,570 INFO Глубокая проверка ТЭК-Торг:ЗП2612475: HTTPError
-2026-12-17 02:10:26,103 INFO Глубокая проверка ТЭК-Торг:ЗП26121155: HTTPError
-2026-12-17 02:10:27,308 INFO Глубокая проверка ТЭК-Торг:ЗП26111706: HTTPError
-2026-12-17 02:10:33,903 INFO Глубокая проверка ТЭК-Торг:ЗП2612648: HTTPError
-2026-12-17 02:11:24,749 INFO Глубокая проверка ТЭК-Торг:32616668789: HTTPError
-2026-12-17 02:11:32,112 INFO Глубокая проверка ТЭК-Торг:32616669118: HTTPError
-2026-12-17 02:11:34,523 INFO Глубокая проверка ТЭК-Торг:32616668406: HTTPError
-2026-12-17 02:11:36,674 INFO Глубокая проверка ТЭК-Торг:32616669163: HTTPError
-2026-12-17 02:11:38,177 INFO Глубокая проверка ТЭК-Торг:32616668954: HTTPError
-2026-12-17 02:11:39,484 INFO Глубокая проверка ТЭК-Торг:32616668906: HTTPError
-2026-12-17 02:12:08,802 INFO ТЭК-Торг: получено 7514, подходит 626 (419 с)
-2026-12-17 02:13:50,988 INFO РАД: получено 711, подходит 270 (102 с)
-2026-12-17 02:15:21,041 INFO B2B-Center: получено 433, подходит 80 (90 с)
-2026-12-17 02:15:39,006 INFO Bidzaar: получено 2611, подходит 6 (18 с)
-2026-12-17 02:16:03,151 ERROR Tender.Pro: ошибка HTTP 503
-2026-12-17 02:16:03,156 INFO Traceback (most recent call last):
+2026-12-17 04:13:12,463 INFO Глубокая проверка ТЭК-Торг:32616661436: HTTPError
+2026-12-17 04:13:14,088 INFO Глубокая проверка ТЭК-Торг:32616661443: HTTPError
+2026-12-17 04:13:15,698 INFO Глубокая проверка ТЭК-Торг:32616674799: HTTPError
+2026-12-17 04:13:17,649 INFO Глубокая проверка ТЭК-Торг:32616682980: HTTPError
+2026-12-17 04:13:19,162 INFO Глубокая проверка ТЭК-Торг:32616623364: HTTPError
+2026-12-17 04:13:20,740 INFO Глубокая проверка ТЭК-Торг:32616585196: HTTPError
+2026-12-17 04:13:23,312 INFO Глубокая проверка ТЭК-Торг:32616452760: HTTPError
+2026-12-17 04:13:27,707 INFO Глубокая проверка ТЭК-Торг:32615887876: HTTPError
+2026-12-17 04:13:31,117 INFO Глубокая проверка ТЭК-Торг:32413824193: HTTPError
+2026-12-17 04:13:34,105 INFO Глубокая проверка ТЭК-Торг:32413790767: HTTPError
+2026-12-17 04:13:38,797 INFO Глубокая проверка ТЭК-Торг:32413425611: HTTPError
+2026-12-17 04:13:43,766 INFO Глубокая проверка ТЭК-Торг:32312796135: HTTPError
+2026-12-17 04:13:50,891 INFO Глубокая проверка ТЭК-Торг:0373200082123000766: HTTPError
+2026-12-17 04:13:54,319 INFO Глубокая проверка ТЭК-Торг:32211441271: HTTPError
+2026-12-17 04:13:56,508 INFO Глубокая проверка ТЭК-Торг:32211154166: HTTPError
+2026-12-17 04:13:58,637 INFO Глубокая проверка ТЭК-Торг:32110977124: HTTPError
+2026-12-17 04:14:00,117 INFO Глубокая проверка ТЭК-Торг:0584300000321000030: HTTPError
+2026-12-17 04:14:02,177 INFO Глубокая проверка ТЭК-Торг:0339100009321000015: HTTPError
+2026-12-17 04:14:03,684 INFO Глубокая проверка ТЭК-Торг:0322100008321000013: HTTPError
+2026-12-17 04:14:05,584 INFO Глубокая проверка ТЭК-Торг:0818500000821005366: HTTPError
+2026-12-17 04:14:07,496 INFO Глубокая проверка ТЭК-Торг:0373100001021000650: HTTPError
+2026-12-17 04:14:08,670 INFO Глубокая проверка ТЭК-Торг:0373100001021000622: HTTPError
+2026-12-17 04:14:10,875 INFO Глубокая проверка ТЭК-Торг:32110614967: HTTPError
+2026-12-17 04:14:13,325 INFO Глубокая проверка ТЭК-Торг:32110605358: HTTPError
+2026-12-17 04:14:15,610 INFO Глубокая проверка ТЭК-Торг:32110599645: HTTPError
+2026-12-17 04:14:18,327 INFO Глубокая проверка ТЭК-Торг:0373100001021000606: HTTPError
+2026-12-17 04:14:19,943 INFO Глубокая проверка ТЭК-Торг:0373100001021000591: HTTPError
+2026-12-17 04:14:21,204 INFO Глубокая проверка ТЭК-Торг:0351100010921000034: HTTPError
+2026-12-17 04:14:23,139 INFO Глубокая проверка ТЭК-Торг:0373100001021000548: HTTPError
+2026-12-17 04:14:25,121 INFO Глубокая проверка ТЭК-Торг:0190300000721000666: HTTPError
+2026-12-17 04:14:27,578 INFO Глубокая проверка ТЭК-Торг:32110513758: HTTPError
+2026-12-17 04:14:29,755 INFO Глубокая проверка ТЭК-Торг:0334100009221000016: HTTPError
+2026-12-17 04:14:31,853 INFO Глубокая проверка ТЭК-Торг:32110485028: HTTPError
+2026-12-17 04:14:33,965 INFO Глубокая проверка ТЭК-Торг:32110449261: HTTPError
+2026-12-17 04:14:36,399 INFO Глубокая проверка ТЭК-Торг:32110447152: HTTPError
+2026-12-17 04:14:38,909 INFO Глубокая проверка ТЭК-Торг:32110445896: HTTPError
+2026-12-17 04:14:41,479 INFO Глубокая проверка ТЭК-Торг:32110510985: HTTPError
+2026-12-17 04:14:55,501 INFO Глубокая проверка ТЭК-Торг:ДС-4721-26: HTTPError
+2026-12-17 04:15:27,327 INFO ТЭК-Торг: получено 7512, подходит 625 (573 с)
+2026-12-17 04:17:10,674 INFO РАД: получено 711, подходит 268 (103 с)
+2026-12-17 04:18:41,469 INFO B2B-Center: получено 429, подходит 80 (91 с)
+2026-12-17 04:19:01,706 INFO Bidzaar: получено 2619, подходит 6 (20 с)
+2026-12-17 04:19:25,863 ERROR Tender.Pro: ошибка HTTP 503
+2026-12-17 04:19:25,866 INFO Traceback (most recent call last):
   File "/opt/tender-radar/repo/bot/radar_bot.py", line 427, in run
     raw = fn(S.session(), kw, cu, inn)
           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -57,14 +73,14 @@ requests.exceptions.HTTPError: 403 Client Error: Forbidden for url: https://zaku
     raise requests.HTTPError(f'HTTP {r.status_code}')
 requests.exceptions.HTTPError: HTTP 503
 
-2026-12-17 02:18:38,339 INFO Фабрикант: получено 339, подходит 0 (155 с)
-2026-12-17 02:30:01,285 INFO Росэлторг: получено 2532, подходит 534 (683 с)
-2026-12-17 02:32:52,623 INFO ЭТП ГПБ: получено 2568, подходит 150 (171 с)
-2026-12-17 02:32:52,630 INFO Дилерство_Клод: title=797, deep_checked=40, deep_hit=2, cached=94, skipped_budget=1980, errors=22, service=28, okpd=47, kv_out=7
-2026-12-17 02:32:52,630 INFO Поля ТЭК-Торг: dates{dateBeginRegistration,dateEndFirstPartsReview,dateEndRegistration,datePublished}, etp, geoPoints, id, inn, kpp, okpd2, okved2, organizerName, registryNumber, remoteId, sectionAlias, securityDepositEnabled, smallBiz, statusLots, statusName, subsectionAlias, sumPrice, timeToEndRegistration, title, typeCustomName, typeName
-2026-12-17 02:32:52,631 INFO Поля РАД: currencyCode, customerOkato, customerOkatoCode, demandEndDate{date,time,timezone}, eisNumber, etpNumber, isCloseOffer, isDeposit, isElectronicOffer, isJointOffer, isOnlyForAuthorizedUser, isOnlyForInvitedUser, isOnlyRadMarket, isPurchaseInESSMSP, isQuantityUndefinable, isSmsp, isSubcontractor, lotNumber, offerType, offerUuid, organizationOkatoCode, organizationShortTitle, organizationTitle, price, priceInfo, publicationDate{date,time,timezone}, purchaseCategory, purchaseCategoryCode, purchaseMethod, regionOkato, regionOkatoCode, sectionCode, status, statusGroup, title, titleOffer, uuid
-2026-12-17 02:32:52,631 INFO Поля B2B-Center: additional_stage, date_actual, date_published, description, is_favorite, is_participant, is_recommended, is_simple_purchase, org_name_short, org_name_url, price, region, regions_count, snippet, sphinx_id, tags, tags_list, time_rest, trade_id, url, volume{count,type,units}
-2026-12-17 02:32:52,632 INFO Поля Bidzaar: acceptanceEndDate, companyId, companyName, deliveryAddresses, favorite, finishDate, id, name, number, openType, participantBusinessStatus, procedureType, publishDate, status, tradingType
-2026-12-17 02:32:55,651 INFO Регион определён у 769 из 871 закупок; по адресу из названия — 17 (геокодер: новых запросов 0, из кэша 71)
-2026-12-17 02:32:57,340 INFO Архив завершённых: 214 (новых 189)
-2026-12-17 02:32:57,341 INFO Итого 871 закупок (новых 63, сохранено со старых площадок 243, отброшено не из России 181). Не ответили: ЕИС, Tender.Pro
+2026-12-17 04:22:06,985 INFO Фабрикант: получено 339, подходит 0 (161 с)
+2026-12-17 04:34:01,611 INFO Росэлторг: получено 2523, подходит 539 (715 с)
+2026-12-17 04:37:15,608 INFO ЭТП ГПБ: получено 2708, подходит 175 (194 с)
+2026-12-17 04:37:15,612 INFO Дилерство_Клод: title=822, deep_checked=40, deep_hit=0, cached=223, skipped_budget=1805, errors=38, service=28, okpd=47, kv_out=7
+2026-12-17 04:37:15,613 INFO Поля ТЭК-Торг: dates{dateBeginRegistration,dateEndFirstPartsReview,dateEndRegistration,datePublished}, etp, geoPoints, id, inn, kpp, okpd2, okved2, organizerName, registryNumber, remoteId, sectionAlias, securityDepositEnabled, smallBiz, statusLots, statusName, subsectionAlias, sumPrice, timeToEndRegistration, title, typeCustomName, typeName
+2026-12-17 04:37:15,614 INFO Поля РАД: currencyCode, customerOkato, customerOkatoCode, demandEndDate{date,time,timezone}, eisNumber, etpNumber, isCloseOffer, isDeposit, isElectronicOffer, isJointOffer, isOnlyForAuthorizedUser, isOnlyForInvitedUser, isOnlyRadMarket, isPurchaseInESSMSP, isQuantityUndefinable, isSmsp, isSubcontractor, lotNumber, offerType, offerUuid, organizationOkatoCode, organizationShortTitle, organizationTitle, price, priceInfo, publicationDate{date,time,timezone}, purchaseCategory, purchaseCategoryCode, purchaseMethod, regionOkato, regionOkatoCode, sectionCode, status, statusGroup, title, titleOffer, uuid
+2026-12-17 04:37:15,614 INFO Поля B2B-Center: additional_stage, date_actual, date_published, description, is_favorite, is_participant, is_recommended, is_simple_purchase, org_name_short, org_name_url, price, region, regions_count, snippet, sphinx_id, tags, tags_list, time_rest, trade_id, url, volume{count,type,units}
+2026-12-17 04:37:15,614 INFO Поля Bidzaar: acceptanceEndDate, companyId, companyName, deliveryAddresses, favorite, finishDate, id, name, number, openType, participantBusinessStatus, procedureType, publishDate, status, tradingType
+2026-12-17 04:37:17,495 INFO Регион определён у 774 из 876 закупок; по адресу из названия — 17 (геокодер: новых запросов 0, из кэша 71)
+2026-12-17 04:37:19,232 INFO Архив завершённых: 216 (новых 2)
+2026-12-17 04:37:19,234 INFO Итого 876 закупок (новых 7, сохранено со старых площадок 243, отброшено не из России 183). Не ответили: ЕИС, Tender.Pro
