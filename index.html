@@ -599,7 +599,7 @@ function filtered(o={}){
   if(fr&&(fr==="none"?!!t.geo:(!t.geo||t.geo.rg!==fr)))return false;
   if(fl&&lawGroup(t.law)!==fl)return false;
   if(fti&&(t.tier||(t.score==null||t.score>=3?"exact":"maybe"))!==fti)return false;
-  if(q&&!(t.title+" "+(t.customer||"")+" "+(t.number||"")+" "+(t.region||"")+" "+(t.geo?t.geo.region+" "+t.geo.city:"")).toLowerCase().includes(q))return false;
+  if(q&&!(t.searched&&norm(t.searched)===norm(q))&&!(t.title+" "+(t.customer||"")+" "+(t.number||"")+" "+(t.region||"")+" "+(t.geo?t.geo.region+" "+t.geo.city:"")).toLowerCase().includes(q))return false;
   if(!o.noAi&&aiOnly&&!aiRank.has(t.id))return false;
   return true});
  if(!o.noAi&&aiOnly)return a.sort((x,y)=>aiRank.get(x.id)-aiRank.get(y.id));
@@ -681,8 +681,11 @@ function renderList(){
  const qv=$("q").value.trim(),isNum=/^[\dA-Za-zА-Яа-я\-\/.]*\d{6,}[\dA-Za-zА-Яа-я\-\/.]*$/.test(qv);
  if(qv.length>=3)loadExtra();
  $("list").innerHTML=(a.length?a.slice(0,shown).map(row).join(""):`<div class="empty">Ничего не подходит под фильтры.${extraBusy?" Ищу в архиве завершённых…":""}</div>`)+
-  (isNum&&!a.some(t=>norm(t.number)===norm(qv))?`<div class="empty findbox">${findWait[norm(qv)]?`Робот ищет № ${esc(qv)} сразу на всех площадках (и среди завершённых) — обычно 5–20 секунд.`:findMiss.has(norm(qv))?`№ ${esc(qv)} не найден ни на одной площадке. Проверьте номер.`:`Закупки № ${esc(qv)} нет в радаре и в архиве завершённых. <button type="button" class="btn sm" id="findBtn">Найти на площадках</button>`}</div>`:"");
+  (isNum&&!a.some(t=>norm(t.number)===norm(qv))?`<div class="empty findbox">${findWait[norm(qv)]?`Робот ищет № ${esc(qv)} сразу на всех площадках (и среди завершённых) — обычно 5–20 секунд.`:findMiss.has(norm(qv))?`№ ${esc(qv)} не найден ни на одной площадке. Проверьте номер.`:`Закупки № ${esc(qv)} нет в радаре и в архиве завершённых. <button type="button" class="btn sm" id="findBtn">Найти на площадках</button>`}</div>`:"")+
+  (!isNum&&qv.length>=3?(()=>{const k=norm(qv),n=foundT.filter(t=>t.searched&&norm(t.searched)===k).length;
+   return `<div class="empty findbox">${findWait[k]?`Робот ищет «${esc(qv)}» на всех площадках (ЕИС, ТЭК-Торг, Росэлторг, РАД, B2B-Center и другие, включая завершённые в ЕИС) — до 40 секунд.`:findMiss.has(k)?`По словам «${esc(qv)}» на площадках ничего не найдено. <button type="button" class="btn sm" id="findWBtn">Искать ещё раз</button>`:`${n?`С площадок по этому запросу: ${n} (показаны в списке выше). `:`Выше — только закупки из радара и архива. `}<button type="button" class="btn sm" id="findWBtn">${n?"Обновить поиск":"Искать на всех площадках"}</button>`}</div>`})():"");
  const fb=$("findBtn");if(fb)fb.onclick=()=>findOnPlatforms(qv);
+ const fw=$("findWBtn");if(fw)fw.onclick=()=>findOnPlatforms(qv,true);
  $("more").hidden=a.length<=shown;
 }
 function renderAll(){renderTpls();renderList();renderSide();if(meta.lastRun)$("lastRun").textContent="Обновлено "+new Date(meta.lastRun).toLocaleString("ru-RU",{day:"numeric",month:"long",hour:"2-digit",minute:"2-digit"})+(meta.source?", площадок: "+meta.source.split(",").length:"");$("lastRun").title=meta.source?"Источники: "+meta.source:""}
@@ -937,19 +940,19 @@ async function loadExtra(force,onlyFound){if(extraBusy||(!force&&archT&&Date.now
   if(!skipA)archT=((a&&a.tenders)||[]).map(t=>({...t,arch:1,status:t.status||"new"}));
   foundT=((f&&f.tenders)||[]).map(t=>({...t,arch:1,status:t.status||"new"}));
   if(f){if(f.updated&&f.updated!==foundUpd){for(const n of f.notFound||[])if(findWait[norm(n)]){findMiss.add(norm(n));delete findWait[norm(n)]}
-   for(const t of foundT)delete findWait[norm(t.number)];foundUpd=f.updated}}
+   for(const t of foundT){delete findWait[norm(t.number)];if(t.searched)delete findWait[norm(t.searched)]}foundUpd=f.updated}}
   }catch{}finally{if(!archT)archT=[];extraAt=Date.now();extraBusy=false;if($("q").value.trim().length>=3)renderList()}}
-async function findOnPlatforms(num){
+async function findOnPlatforms(num,words){
  if(!ghTok){toast("Нужна синхронизация пометок (токен GitHub в «Пометки ⚙») — через неё сайт передаёт запрос роботу");return}
  const k=norm(num);findWait[k]=Date.now();findMiss.delete(k);renderList();
- try{let sha=null,nums=[];const g=await ghApi("requests/find.json?ref=main");
-  if(g.ok){const j=await g.json();sha=j.sha;try{nums=JSON.parse(atob(j.content.replace(/\n/g,""))).numbers||[]}catch{}}
-  if(!nums.includes(num))nums.push(num);
-  const r=await ghApi("requests/find.json",{method:"PUT",body:JSON.stringify({message:"Поиск по номеру с сайта",content:btoa(JSON.stringify({numbers:nums,at:new Date().toISOString()})),branch:"main",...(sha?{sha}:{})})});
+ try{let sha=null,nums=[],qs=[];const g=await ghApi("requests/find.json?ref=main");
+  if(g.ok){const j=await g.json();sha=j.sha;try{const o=JSON.parse(decodeURIComponent(escape(atob(j.content.replace(/\n/g,"")))));nums=o.numbers||[];qs=o.queries||[]}catch{}}
+  const L=words?qs:nums;if(!L.includes(num))L.push(num);
+  const r=await ghApi("requests/find.json",{method:"PUT",body:JSON.stringify({message:words?"Поиск по словам с сайта":"Поиск по номеру с сайта",content:btoa(unescape(encodeURIComponent(JSON.stringify({numbers:nums,queries:qs,at:new Date().toISOString()})))),branch:"main",...(sha?{sha}:{})})});
   if(!r.ok)throw new Error(r.status);toast("Запрос отправлен роботу — ищу на площадках")}
  catch(e){delete findWait[k];renderList();toast("Не удалось отправить запрос роботу ("+(e.message||"нет связи")+")");return}
  clearInterval(findTimer);const t0=Date.now();
- findTimer=setInterval(()=>{if(!Object.keys(findWait).length||Date.now()-t0>120000){clearInterval(findTimer);const late=Object.keys(findWait).length;for(const x in findWait)delete findWait[x];renderList();if(late)toast("Робот не ответил за 2 минуты — возможно, сервер перезапускается. Попробуйте ещё раз.");return}loadExtra(true,true)},3000)}
+ findTimer=setInterval(()=>{if(!Object.keys(findWait).length||Date.now()-t0>150000){clearInterval(findTimer);const late=Object.keys(findWait).length;for(const x in findWait)delete findWait[x];renderList();if(late)toast("Робот не ответил за 2 минуты — возможно, сервер перезапускается. Попробуйте ещё раз.");return}loadExtra(true,true)},3000)}
 
 /* логины площадок: шифрованное хранилище vault.enc.json (мастер-пароль, AES-256-GCM, PBKDF2 250 000) */
 let vKey=null,vSalt=null,vRows=[],vExists=null,vSha=null,vDirty=false,vPw="",vAccess=null;

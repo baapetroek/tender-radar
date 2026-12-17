@@ -13,7 +13,7 @@ from .crypto import decrypt_obj, encrypt_obj
 log = logging.getLogger('radar')
 ARCHIVE_DAYS = 400
 ARCHIVE_MAX = 20000
-FOUND_MAX = 500
+FOUND_MAX = 1000
 FIND = 'requests/find.json'
 KEEP = ('id', 'number', 'title', 'customer', 'inn', 'price', 'currency', 'law', 'method', 'platform', 'deadline', 'published',
         'url', 'region', 'geo', 'templateIds', 'foundAt', 'result')
@@ -72,7 +72,8 @@ def pending(slug, conditional=False):
         j = r.json()
         req = json.loads(base64.b64decode(j['content']))
         nums = [str(n).strip() for n in req.get('numbers', []) if str(n).strip()][:10]
-        return (nums, j['sha']) if nums else None
+        qs = [' '.join(str(q).split())[:100] for q in req.get('queries', []) if len(str(q).strip()) >= 3][:3]
+        return (nums, qs, j['sha']) if nums or qs else None
     except Exception:
         return None
 
@@ -119,6 +120,49 @@ def search_number(sources, num, budget=12):
     return hits
 
 
+def search_words(sources, q, budget=30, per_source=40, total=200):
+    """Поиск по словам сразу на всех площадках параллельно (ЕИС — на любом этапе, две страницы).
+    Через budget секунд берём то, что успели вернуть площадки. Возвращает [(площадка, запись)]."""
+    import concurrent.futures as cf
+    q = ' '.join(str(q).split())
+
+    def eis():
+        s = sources.session()
+        out = sources._eis_page(s, q, 1, any_stage=True)
+        if len(out) >= 50:
+            out += sources._eis_page(s, q, 2, any_stage=True)
+        return [('ЕИС', it) for it in out]
+
+    def one(name, fn):
+        return [(name, it) for it in fn(sources.session(), [q], [], [])]
+
+    ex = cf.ThreadPoolExecutor(max_workers=len(sources.SOURCES))
+    futs = {ex.submit(eis): 'ЕИС'}
+    for name, fn in sources.SOURCES.items():
+        if name != 'ЕИС':
+            futs[ex.submit(one, name, fn)] = name
+    hits, seen, per, t0 = [], set(), {}, time.time()
+    try:
+        for f in cf.as_completed(futs, timeout=budget):
+            try:
+                r = f.result()
+            except Exception as e:
+                log.info('Поиск «%s» на %s: %s', q, futs[f], str(e)[:150])
+                continue
+            for name, it in r:
+                key = str(it.get('n') or '').strip()
+                if not key or key in seen or per.get(name, 0) >= per_source:
+                    continue
+                seen.add(key)
+                per[name] = per.get(name, 0) + 1
+                hits.append((name, it))
+    except cf.TimeoutError:
+        log.info('Поиск «%s»: за %d с ответили не все площадки', q, budget)
+    ex.shutdown(wait=False, cancel_futures=True)
+    log.info('Поиск по словам «%s»: %s за %.1f с', q, ', '.join(f'{k} {v}' for k, v in per.items()) or 'не найдено', time.time() - t0)
+    return hits[:total]
+
+
 def load_found(slug, pw):
     """(список, sha, соль) из found.enc.json."""
     r = requests.get(_api(slug, 'found.enc.json'), headers=_hdr(), params={'ref': 'main'}, timeout=30)
@@ -159,14 +203,18 @@ def as_found(name, it, num, to_tender):
     return {k: v for k, v in t.items() if v not in (None, '', [])}
 
 
-def lookup(slug, pw, numbers, sources, to_tender, eis_any_stage=None):
-    """Ищет номера на площадках (параллельно), дописывает найденное в found.enc.json."""
+def lookup(slug, pw, numbers, sources, to_tender, eis_any_stage=None, queries=()):
+    """Ищет номера и слова на площадках (параллельно), дописывает найденное в found.enc.json."""
     found = {}
     for num in numbers:
         for name, it in search_number(sources, num):
             t = as_found(name, it, num, to_tender)
             found[t['id']] = t
-    misses = [n for n in numbers if not any(t.get('searched') == n for t in found.values())]
+    for q in queries:
+        for name, it in search_words(sources, q):
+            t = as_found(name, it, q, to_tender)
+            found.setdefault(t['id'], t)
+    misses = [n for n in list(numbers) + list(queries) if not any(t.get('searched') == n for t in found.values())]
     save_found(slug, pw, list(found.values()), misses)
     return len(found), misses
 
@@ -177,10 +225,10 @@ def serve_site(slug, sources, to_tender, conditional=True):
     pf = pending(slug, conditional) if pw else None
     if not pf:
         return
-    nums, sha = pf
+    nums, qs, sha = pf
     try:
-        n, miss = lookup(slug, pw, nums, sources, to_tender)
-        log.info('Поиск по номеру с сайта %s: найдено %d, не найдено %s', ', '.join(nums), n, ', '.join(miss) or '—')
+        n, miss = lookup(slug, pw, nums, sources, to_tender, queries=qs)
+        log.info('Поиск с сайта %s: найдено %d, не найдено %s', ', '.join(nums + [f'«{q}»' for q in qs]), n, ', '.join(miss) or '—')
     except Exception as e:
         log.warning('Поиск по номеру не удался: %s', str(e)[:300])
     done(slug, sha)

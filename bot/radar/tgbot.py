@@ -374,17 +374,17 @@ def from_platforms(number, pw, ctx):
 
 
 def from_platform_words(q, pw, ctx, limit=5):
-    """Слова, которых нет в радаре: поиск в ЕИС на любом этапе (первая страница)."""
+    """Слова, которых нет в радаре: поиск сразу на всех площадках (ЕИС — на любом этапе), до ~15 с."""
     from . import archive, sources
     to_tender = ctx.get('to_tender') or CTX.get('to_tender')
     if not to_tender:
         return []
     try:
-        items = sources._eis_page(sources.session(), q, 1, any_stage=True)[:limit]
+        found = archive.search_words(sources, q, budget=15, per_source=10, total=30)
     except Exception as e:
-        log.info('Поиск слов в ЕИС: %s', str(e)[:150])
+        log.info('Поиск слов на площадках: %s', str(e)[:150])
         return []
-    hits = [archive.as_found('ЕИС', it, q, to_tender) for it in items]
+    hits = [archive.as_found(n, it, q, to_tender) for n, it in found]
     if hits:
         _d, salt = _data(pw, ctx)
         archive.save_found(_slug(), pw, hits, (), salt)
@@ -435,7 +435,7 @@ def find(q, pw, ctx, mid=None):
         hits = by_words(q, pw, ctx) or from_platform_words(q, pw, ctx)
     if not hits:
         say((f'Закупка № {m[2]} не найдена ни в радаре, ни в архиве, ни на площадках. Проверьте номер.' if is_num else
-             f'По словам «{q[:60]}» ничего не нашёл ни в радаре, ни в архиве, ни в ЕИС.'), mid)
+             f'По словам «{q[:60]}» ничего не нашёл ни в радаре, ни в архиве, ни на площадках.'), mid)
         return
     try:
         st, _sha, _salt = load_state(pw)
