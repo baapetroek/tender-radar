@@ -380,6 +380,7 @@ button.stat[data-q=all][aria-pressed=true]{box-shadow:none;border-color:var(--li
     <select id="fReg" aria-label="Регион"><option value="">Все регионы</option></select>
     <select id="fLaw" aria-label="Тип торгов"><option value="">Любой тип</option><option>44-ФЗ</option><option>223-ФЗ</option><option>Коммерческие</option><option>Другие</option></select>
     <select id="fTier" aria-label="Точность совпадения"><option value="">Любая точность</option><option value="exact">Только «Точно»</option><option value="maybe">Только «Возможно»</option></select>
+    <select id="fKind" aria-label="Вид закупки"><option value="">Любой вид</option><option value="supply">Поставка</option><option value="work">Работы</option><option value="service">Услуги</option><option value="none">Вид не определён</option></select>
     <select id="sort" aria-label="Сортировка"><option value="dl">Срок подачи: сначала ближайшие</option><option value="dlDesc">Срок подачи: сначала дальние</option><option value="priceDesc">Цена: по убыванию</option><option value="priceAsc">Цена: по возрастанию</option><option value="found">Дата объявления: сначала новые</option><option value="upd">Недавно отмеченные</option><option value="rel">По релевантности</option></select>
    </div>
    <div class="per">
@@ -581,7 +582,7 @@ function renderTpls(){
 let hotOnly=false;
 function perRange(){const f=$("fFrom").value,to=$("fTo").value;return{from:f?new Date(f+"T00:00:00").getTime():null,to:to?new Date(to+"T23:59:59.999").getTime():null}}
 function filtered(o={}){
- const q=$("q").value.trim().toLowerCase(),fp=$("fPlat").value,fr=$("fReg").value,ft=$("fTpl").value,fl=$("fLaw").value,fti=$("fTier").value,ex=$("excl").checked,uo=!o.noQuick&&$("unseen").checked,ho=!o.noQuick&&hotOnly;
+ const q=$("q").value.trim().toLowerCase(),fp=$("fPlat").value,fr=$("fReg").value,ft=$("fTpl").value,fl=$("fLaw").value,fti=$("fTier").value,fk=$("fKind").value,ex=$("excl").checked,uo=!o.noQuick&&$("unseen").checked,ho=!o.noQuick&&hotOnly;
  const pr=o.noPeriod?{from:null,to:null}:perRange(),past=$("past").checked;
  const xq=q.length>=3?extraT():[];
  let a=(xq.length?tenders.concat(xq):tenders).filter(t=>{
@@ -598,6 +599,7 @@ function filtered(o={}){
   if(fp&&t.platform!==fp)return false;
   if(fr&&(fr==="none"?!!t.geo:(!t.geo||t.geo.rg!==fr)))return false;
   if(fl&&lawGroup(t.law)!==fl)return false;
+  if(fk&&(fk==="none"?!!t.kind:t.kind!==fk))return false;
   if(fti&&(t.tier||(t.score==null||t.score>=3?"exact":"maybe"))!==fti)return false;
   if(q&&!(t.searched&&norm(t.searched)===norm(q))&&!(t.title+" "+(t.customer||"")+" "+(t.number||"")+" "+(t.region||"")+" "+(t.geo?t.geo.region+" "+t.geo.city:"")).toLowerCase().includes(q))return false;
   if(!o.noAi&&aiOnly&&!aiRank.has(t.id))return false;
@@ -749,7 +751,7 @@ $("dEis").onclick=()=>{const t=editing;if(!t)return;$("links").innerHTML=eisLink
 $("dDup").onclick=async()=>{const t=editing;if(!t||!canEdit())return;const c={...t,id:"t"+Date.now().toString(36),name:t.name+" (копия)",lastRunAt:null,createdAt:new Date().toISOString()};delete c.inheritFrom;delete c.custDropInn;$("ov").hidden=true;await saveTpl(c);openEd(c)};
 
 /* фильтры и статусы */
-for(const id of["q","fTpl","fPlat","fReg","fLaw","fTier","sort","past","excl","unseen","fFrom","fTo"])$(id).addEventListener("input",()=>{shown=40;renderList()});
+for(const id of["q","fTpl","fPlat","fReg","fLaw","fTier","fKind","sort","past","excl","unseen","fFrom","fTo"])$(id).addEventListener("input",()=>{shown=40;renderList()});
 document.querySelector(".stats").addEventListener("click",e=>{const b=e.target.closest("[data-q]");if(!b)return;const q=b.dataset.q;
  if(q==="all"){$("unseen").checked=false;hotOnly=false}else if(q==="new")$("unseen").checked=!$("unseen").checked;else hotOnly=!hotOnly;
  shown=40;renderList()});

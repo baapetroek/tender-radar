@@ -10,7 +10,7 @@
 import io, json, logging, os, re, time, zipfile
 from urllib.parse import urljoin
 
-from . import smart
+from . import smart, anubis
 
 log = logging.getLogger('radar.klod')
 
@@ -172,6 +172,7 @@ class Klod:
         except (OSError, ValueError):
             self.cache = {}
         self.stats = dict(title=0, deep_checked=0, deep_hit=0, cached=0, skipped_budget=0, errors=0)
+        self.hosts = {}  # сайт -> [проверено, страница почти пустая, ссылок на файлы, файлов прочитано, проверка браузера]
 
     def set_priority(self, matcher):
         """Заказчики из других шаблонов — приоритетные: для них глубокая проверка идёт и при очень общем названии."""
@@ -185,6 +186,9 @@ class Klod:
         return bool((it.get('inn') and it['inn'] in self.prio_inn) or any(n in c for n in self.prio_names if len(n) >= 6))
 
     def save(self):
+        if self.hosts:
+            self.stats['hosts'] = '; '.join(f'{h} {v[0]} (пустых {v[1]}, ссылок {v[2]}, файлов {v[3]}' + (f', проверка {v[4]}' if v[4] else '') + ')'
+                                            for h, v in sorted(self.hosts.items(), key=lambda x: -x[1][0]))
         cut = time.time() - 90 * 86400  # храним 90 дней
         self.cache = {k: v for k, v in self.cache.items() if v.get('at', 0) > cut}
         try:
@@ -265,8 +269,15 @@ class Klod:
     def deep(self, url):
         """-> (найденные группы, найденные строки/позиции). Страница лота, затем до 3 файлов ТЗ/спецификаций."""
         from bs4 import BeautifulSoup
+        hs = self.hosts.setdefault(url.split('/')[2] if '//' in url else '?', [0, 0, 0, 0, 0])
+        hs[0] += 1
         r = self.s.get(url, timeout=20)
         time.sleep(1)
+        if anubis.is_challenge(r.text):  # ЕИС и другие сайты с «проверкой браузера»
+            hs[4] += 1
+            ok, _info = anubis.solve(self.s, r)
+            if ok:
+                r = self.s.get(url, timeout=20)
         r.raise_for_status()
         soup = BeautifulSoup(r.text, 'html.parser')
         links = []
@@ -277,6 +288,9 @@ class Klod:
         for sc in soup(['script', 'style', 'nav', 'footer']):
             sc.decompose()
         text = soup.get_text('\n', strip=True)[:300000]
+        hs[2] += len(links)
+        if len(text) < 800:
+            hs[1] += 1
         alltext, hit, pos = [text], set(), []
 
         def scan(t):
@@ -301,6 +315,7 @@ class Klod:
                     continue
                 name = label if label.lower().endswith(DOC_EXT) else h.split('?')[0]
                 doc = extract(name, data)[:400000]
+                hs[3] += 1
                 alltext.append(doc)
                 scan(doc)
                 if hit and not (self.sim and self.sim.ready):
