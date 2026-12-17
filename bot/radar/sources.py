@@ -102,6 +102,24 @@ def post(s, url, tries=3, **kw):
             time.sleep(3 * (i + 1))
 
 
+def post_json(s, url, tries=4, **kw):
+    """POST и разбор JSON. Если площадка вместо JSON отдала страницу (проверка браузера, сбой) — проходим проверку
+    или ждём и повторяем."""
+    for i in range(tries):
+        r = post(s, url, **kw)
+        if anubis.is_challenge(r.text):
+            ok, info = anubis.solve(s, r)
+            log.info('%s: проверка браузера %s', url.split('/')[2], info)
+            continue
+        try:
+            return r.json()
+        except ValueError:
+            if i == tries - 1:
+                raise RuntimeError(f'ответ не JSON (HTTP {r.status_code}, {len(r.text)} байт): ' + ' '.join(r.text[:120].split()))
+            time.sleep(1 if FAST else 10 * (i + 1))
+    raise RuntimeError('проверка браузера не пройдена')
+
+
 def num(x):
     if x is None:
         return None
@@ -238,8 +256,7 @@ def tektorg(s, kw, cu, inn):
     res = []
     for q in kw + cu + inn:
         for page in (1, 2, 3):
-            r = post(s, 'https://www.tektorg.ru/api/getProcedures', json={'params': {'name': q, 'page': page, 'sort': 'actual', 'limit': 50}})
-            j = r.json()
+            j = post_json(s, 'https://www.tektorg.ru/api/getProcedures', json={'params': {'name': q, 'page': page, 'sort': 'actual', 'limit': 50}})
             for x in j.get('data') or []:
                 sample('ТЭК-Торг', x)
                 sec = x.get('sectionAlias') or ''
