@@ -182,6 +182,8 @@ def to_tender(platform, it, tids, found):
 
 
 NO_DEADLINE_DAYS = 60
+RUN_T0 = time.time()
+RUN_BUDGET = int(os.environ.get('RADAR_RUN_BUDGET_MIN', '38')) * 60  # служба: TimeoutStartSec=50min
 
 
 def stale_no_deadline(pub):
@@ -376,6 +378,8 @@ def main():
 
 
 def run(a, slug, logfile=None):
+    global RUN_T0
+    RUN_T0 = time.time()
 
     pw = os.environ.get('RADAR_PASSWORD')
     if not pw:
@@ -430,13 +434,20 @@ def run(a, slug, logfile=None):
     log.info('Шаблонов: %d, запросов: ключевые слова %d, заказчики %d, ИНН %d', len(templates), len(kw), len(cu), len(inn))
 
     want = [x.strip() for x in a.sources.split(',') if x.strip()] or list(S.SOURCES)
+    # площадки, пропущенные в прошлый раз из-за лимита времени, опрашиваем первыми
+    prev_skip = [x for x in ((old.get('meta') or {}).get('skipped') or []) if x in want]
+    want = prev_skip + [x for x in want if x not in prev_skip]
     stamp = now()
     fresh, ok, failed, stats, errors = {}, [], [], {}, {}
+    skipped = []
     foreign = stale = 0
     for name in want:
         fn = S.SOURCES.get(name)
         if not fn:
             log.warning('Неизвестная площадка %s', name)
+            continue
+        if time.time() - RUN_T0 > RUN_BUDGET:  # служба убивает прогон через 50 мин — без сохранения; лучше пропустить площадку
+            skipped.append(name)
             continue
         t0 = time.time()
         try:
@@ -500,6 +511,9 @@ def run(a, slug, logfile=None):
         stats[name] = n
         log.info('%s: получено %d, подходит %d (%.0f с)', name, len(raw), n, time.time() - t0)
 
+    if skipped:
+        log.warning('Лимит времени прогона (%d мин): пропущены %s — их прежние закупки сохранены, в следующий раз пойдут первыми',
+                    RUN_BUDGET // 60, ', '.join(skipped))
     if klod:
         klod.save()
         log.info('Дилерство_Клод: %s', ', '.join(f'{k}={v}' for k, v in klod.stats.items()))
@@ -608,7 +622,7 @@ def run(a, slug, logfile=None):
              located, len(tenders), addressed, gc.new, gc.hits)
     new_count = sum(1 for t in tenders if t['id'] not in old_by_id)
     data = {'templates': templates, 'tenders': tenders,
-            'meta': {'lastRun': stamp, 'source': ', '.join(ok), 'failed': failed, 'stats': stats, 'robot': 'vps'}}
+            'meta': {'lastRun': stamp, 'source': ', '.join(ok), 'failed': failed, 'skipped': skipped, 'stats': stats, 'robot': 'vps'}}
     if not tenders and not ok:
         sys.exit('Ни одна площадка не ответила — данные не трогаю')
     out = os.path.join(repo, 'data.enc.json')
