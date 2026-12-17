@@ -17,7 +17,7 @@
  * Этот файл НЕ вставляется в редактор: его загружает Code.gs (загрузчик) с GitHub, поэтому
  * обновления приходят сами в течение ~15 минут. Функции здесь — обычные; загрузчик вызывает setup/poll/sheetSync.
  */
-var VERSION = '9';
+var VERSION = '10';
 var P = PropertiesService.getScriptProperties();
 var KEEP = 300;            // сколько последних сообщений хранить в in/queue.json
 var HEARTBEAT_MIN = 60;    // как часто обновлять status.json без событий
@@ -181,18 +181,32 @@ function inbound_(wait) {
 }
 
 /** Рабочая группа — первая группа, из которой пришло сообщение (запоминается). Личные сообщения боту принимаются
- *  только от участников этой группы: скрипт проверяет членство (getChatMember) и ставит x.ok = 1. */
+ *  только от участников этой группы: скрипт проверяет членство (getChatMember) и ставит x.ok = 1.
+ *  Другие группы: бот работает в любой группе, куда его добавил участник рабочей группы (или где команду пишет
+ *  участник рабочей группы). Такие группы запоминаются в свойстве GROUPS — id вводить не нужно. */
+function member_(uid) {
+  var gid = P.getProperty('GROUP_ID');
+  if (!gid || !uid) return false;
+  var r = tg_('getChatMember', {chat_id: gid, user_id: uid});
+  return !!(r.ok && ['creator', 'administrator', 'member', 'restricted'].indexOf(r.result.status) >= 0);
+}
 function vouch_(x) {
   if (!x.chat || !x.chat.id) return;
   if (x.chat.type === 'group' || x.chat.type === 'supergroup') {
-    if (!P.getProperty('GROUP_ID')) P.setProperty('GROUP_ID', String(x.chat.id));
+    var id = String(x.chat.id);
+    if (!P.getProperty('GROUP_ID')) P.setProperty('GROUP_ID', id);
+    var groups = (P.getProperty('GROUPS') || '').split(',').filter(String);
+    if (id === P.getProperty('GROUP_ID') || groups.indexOf(id) >= 0) { x.ok = 1; return; }
+    if (!(isCmd_(x) || /^member:(member|administrator)$/.test(x.event || ''))) return;
+    if (member_(x.uid)) {
+      groups.push(id);
+      P.setProperty('GROUPS', groups.join(','));
+      x.ok = 1;
+    }
     return;
   }
   if (x.chat.type !== 'private' || !x.uid) return;
-  var gid = P.getProperty('GROUP_ID');
-  if (!gid) return;
-  var r = tg_('getChatMember', {chat_id: gid, user_id: x.uid});
-  if (r.ok && ['creator', 'administrator', 'member', 'restricted'].indexOf(r.result.status) >= 0) x.ok = 1;
+  if (member_(x.uid)) x.ok = 1;
 }
 
 /** Сообщение, на которое ответит сервер (а не сам скрипт): номер закупки, /find, /tag, /status, «найти …». */

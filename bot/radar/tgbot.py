@@ -510,7 +510,8 @@ def _process_inbox(base):
         pw = os.environ['RADAR_PASSWORD']
         for x in sorted(msgs, key=lambda x: x['id']):
             ch = x.get('chat') or {}
-            in_group = str(ch.get('id')) in chat_ids()
+            # группа из TELEGRAM_CHAT_ID или любая группа, куда бота добавил участник рабочей группы (скрипт Google ставит ok)
+            in_group = str(ch.get('id')) in chat_ids() or (ch.get('type') in ('group', 'supergroup') and x.get('ok'))
             private_ok = ch.get('type') == 'private' and x.get('ok')  # скрипт Google проверил: автор — участник рабочей группы
             if not (in_group or private_ok):
                 # отвечаем один раз на группу, но только на команду (первым из новой группы часто приходит пустое событие)
@@ -519,7 +520,7 @@ def _process_inbox(base):
                     log.warning('Telegram: сообщение из чужой группы %s (%s), а в TELEGRAM_CHAT_ID: %s', ch.get('id'), ch.get('title'), ','.join(chat_ids()))
                     CUR[0] = ch.get('id')
                     try:
-                        say('Эта группа не подключена к радару. Её id: %s. На сервере в TELEGRAM_CHAT_ID: %s.' % (ch.get('id'), ','.join(chat_ids()) or 'пусто'), x.get('mid'))
+                        say('Эта группа не подключена к радару: команду должен написать участник рабочей группы (или он должен добавить бота). Id группы: %s.' % ch.get('id'), x.get('mid'))
                     except Exception:
                         pass
                     finally:
