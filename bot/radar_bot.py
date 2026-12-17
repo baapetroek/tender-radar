@@ -174,6 +174,7 @@ def to_tender(platform, it, tids, found):
         'number': num, 'price': it.get('pr'), 'currency': it.get('cur') or 'RUB', 'platform': platform, 'deadline': it.get('d') or '',
         'region': it.get('reg') or '', 'url': it.get('u') or '', 'templateIds': tids, 'status': 'new', 'foundAt': found,
         'published': it.get('pub') or '',
+        **({'agg': True} if it.get('agg') else {}),
         **({'why': it['why']} if it.get('why') else {}),
         'kind': it.get('kind') or '', **({'ml': it['ml']} if it.get('ml') is not None else {}),
         'score': it.get('score') or 0, 'tier': 'exact' if (it.get('score') or 0) >= 3 else 'maybe',
@@ -486,6 +487,12 @@ def run(a, slug, logfile=None):
         log.info('Дилерство_Клод: %s', ', '.join(f'{k}={v}' for k, v in klod.stats.items()))
     for name, keys in S.SAMPLE_KEYS.items():
         log.info('Поля %s: %s', name, ', '.join(keys)[:1500])
+    if S.TT_SECTIONS:
+        log.info('Разделы ТЭК-Торг: %s', '; '.join(f'{k} {v[0]}' + (f' (etp: {v[1]})' if v[1] else '') for k, v in S.TT_SECTIONS.items())[:1500])
+    # Чужие закупки, которые ТЭК-Торг только показывает (bi_*): если та же закупка есть из ЕИС — оставляем ЕИС
+    eis_numbers = {t['number'] for t in fresh.values() if t['platform'] == 'ЕИС'}
+    for k in [k for k, t in fresh.items() if t.get('agg') and t['number'] in eis_numbers and k not in tracked and k not in marked]:
+        del fresh[k]
     # Дубли 223-ФЗ: одна закупка в ЕИС и на площадке — оставляем ссылку на площадку
     etp_numbers = {t['number'] for t in fresh.values() if t['platform'] != 'ЕИС'}
     for k in [k for k, t in fresh.items() if t['platform'] == 'ЕИС' and t['number'] in etp_numbers]:

@@ -662,7 +662,7 @@ function row(t){
   ${t.deadline?`<div class="dl">до ${esc(fmtDl(t.deadline))}</div>`:""}</div>
   ${resultBox(t,L)}<div class="ctl"><select data-st aria-label="Пометка">${labels.map(l=>`<option value="${esc(l.id)}"${l.id===st?" selected":""}>${esc(l.name)}</option>`).join("")}${labels.some(l=>l.id===st)?"":`<option value="${esc(st)}" selected>${esc(st)}</option>`}</select>
   <input data-note value="${esc(t.note||"")}" placeholder="Добавить заметку" aria-label="Заметка">
-  ${kont?`<a href="${esc(kont)}" target="_blank" rel="noopener">${esc(okUrl(t.url)?(t.platform||"Открыть"):"Контур")} ↗</a>`:""}${eis?`<a href="${esc(eis)}" target="_blank" rel="noopener">ЕИС ↗</a>`:""}${okUrl(t.platformUrl)?`<a href="${esc(t.platformUrl)}" target="_blank" rel="noopener">Площадка ↗</a>`:""}</div>
+  ${kont?`<a href="${esc(kont)}" target="_blank" rel="noopener">${esc(okUrl(t.url)?(/zakupki\.gov\.ru/.test(t.url)?"ЕИС":(t.platform||"Открыть")):"Контур")} ↗</a>`:""}${eis&&!/zakupki\.gov\.ru/.test(t.url||"")?`<a href="${esc(eis)}" target="_blank" rel="noopener">ЕИС ↗</a>`:""}${okUrl(t.platformUrl)?`<a href="${esc(t.platformUrl)}" target="_blank" rel="noopener">Площадка ↗</a>`:""}</div>
  </article>`;
 }
 function renderList(){
@@ -813,7 +813,7 @@ function renderCard(){
  <select id="cSt" aria-label="Пометка">${labels.map(l=>`<option value="${esc(l.id)}"${l.id===st?" selected":""}>${esc(l.name)}</option>`).join("")}${labels.some(l=>l.id===st)?"":`<option value="${esc(st)}" selected>${esc(st)}</option>`}</select>
  <textarea id="cNote" placeholder="Заметка к закупке" aria-label="Заметка">${esc(t.note||"")}</textarea>
  ${resultBox(t,L)}
- <div class="lnks">${u?`<a href="${esc(u)}" target="_blank" rel="noopener">${esc(t.platform||"Площадка")} ↗</a>`:""}${eis&&t.platform!=="ЕИС"?`<a href="${esc(eis)}" target="_blank" rel="noopener">ЕИС ↗</a>`:""}${num?`<a href="https://drive.google.com/drive/search?q=${encodeURIComponent(num)}" target="_blank" rel="noopener" title="Папка закупки в «05_Файлы закупок» (файлы из Telegram)">Файлы на Диске ↗</a><a href="#" id="cCopy">Копировать номер</a>`:""}</div>
+ <div class="lnks">${u?`<a href="${esc(u)}" target="_blank" rel="noopener">${esc(/zakupki\.gov\.ru/.test(u)?"ЕИС":(t.platform||"Площадка"))} ↗</a>`:""}${eis&&t.platform!=="ЕИС"&&!/zakupki\.gov\.ru/.test(u||"")?`<a href="${esc(eis)}" target="_blank" rel="noopener">ЕИС ↗</a>`:""}${num?`<a href="https://drive.google.com/drive/search?q=${encodeURIComponent(num)}" target="_blank" rel="noopener" title="Папка закупки в «05_Файлы закупок» (файлы из Telegram)">Файлы на Диске ↗</a><a href="#" id="cCopy">Копировать номер</a>`:""}</div>
  ${num?`<p class="hint">В Telegram-группе: «${esc(num)} участвуем» — пометка поменяется здесь.</p>`:""}`;
  $("cSt").onchange=async e=>{await patch(t.id,{status:e.target.value});renderAll()};
  $("cNote").onchange=async e=>{await patch(t.id,{note:e.target.value.trim()});renderList()};

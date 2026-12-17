@@ -65,7 +65,14 @@ def get(s, url, tries=4, **kw):
             r = s.get(url, **kw)
             if r.status_code in (429, 502, 503, 504):
                 raise requests.HTTPError(f'HTTP {r.status_code}')
-            r.raise_for_status()
+            if r.status_code == 403 and not anubis.is_challenge(r.text):
+                # 403 без страницы проверки: чаще всего устарел cookie проверки браузера — сбрасываем и пробуем заново
+                host = url.split('/')[2]
+                for c in [c for c in s.cookies if host.endswith(c.domain.lstrip('.'))]:
+                    s.cookies.clear(c.domain, c.path, c.name)
+                raise requests.HTTPError(f'403 Client Error: Forbidden for url: {url}')
+            if not anubis.is_challenge(r.text):
+                r.raise_for_status()
             if anubis.is_challenge(r.text):
                 ok, info = anubis.solve(s, r)
                 log.info('%s: проверка браузера %s', url.split('/')[2], info)
@@ -76,10 +83,10 @@ def get(s, url, tries=4, **kw):
                 if anubis.is_challenge(r.text):
                     raise RuntimeError('проверка браузера: после ответа сайт снова показывает проверку')
             return r
-        except Exception:
+        except Exception as e:
             if i == tries - 1:
                 raise
-            time.sleep(1 if FAST else 4 * (i + 1))
+            time.sleep(1 if FAST else (20 if '403' in str(e) else 4) * (i + 1))
 
 
 def post(s, url, tries=3, **kw):
@@ -221,7 +228,13 @@ def eis(s, kw, cu, inn):
 
 
 # ---------------------------------------------------------------- ТЭК-Торг
+TT_SECTIONS = {}  # раздел ТЭК-Торг → [число закупок, пример поля etp] (для журнала)
+EIS_SEARCH = 'https://zakupki.gov.ru/epz/order/extendedsearch/results.html?searchString='
+
+
 def tektorg(s, kw, cu, inn):
+    """Разделы bi_* — «закупки других площадок», которые ТЭК-Торг только показывает. Их страницы на ТЭК-Торг
+    часто пишут «Эта процедура более недоступна», поэтому ссылка ведёт в ЕИС по реестровому номеру."""
     res = []
     for q in kw + cu + inn:
         for page in (1, 2, 3):
@@ -230,9 +243,16 @@ def tektorg(s, kw, cu, inn):
             for x in j.get('data') or []:
                 sample('ТЭК-Торг', x)
                 sec = x.get('sectionAlias') or ''
-                res.append(dict(n=x.get('registryNumber'), t=x.get('title'), c=re.sub(r'^.*?«(.*)»$', r'\1', x.get('organizerName') or ''),
+                rn = str(x.get('registryNumber') or '').strip()
+                agg = sec.startswith('bi')
+                ts = TT_SECTIONS.setdefault(sec or '?', [0, ''])
+                ts[0] += 1
+                if not ts[1] and x.get('etp'):
+                    ts[1] = str(x.get('etp'))[:120]
+                u = (EIS_SEARCH + rn) if agg and re.fullmatch(r'\d{11,19}', rn) else f'https://www.tektorg.ru/{sec}/procedures/{x.get("id")}'
+                res.append(dict(agg=agg, n=x.get('registryNumber'), t=x.get('title'), c=re.sub(r'^.*?«(.*)»$', r'\1', x.get('organizerName') or ''),
                                 inn=x.get('inn') or '', pr=num(x.get('sumPrice')), cur='RUB', d=(x.get('dates') or {}).get('dateEndRegistration') or '',
-                                u=f'https://www.tektorg.ru/{sec}/procedures/{x.get("id")}', law='44-ФЗ' if '44' in sec else '223-ФЗ / коммерческие',
+                                u=u, law='44-ФЗ' if '44' in sec else '223-ФЗ / коммерческие',
                                 m='ТЭК-Торг · ' + (x.get('typeName') or ''), okpd=x.get('okpd2') or '',
                                 pub=first_date(x, 'datePublished', 'publishedAt', 'dates.datePublished', 'dates.datePublication', 'dates.dateCreate',
                                                'dates.dateStartRegistration', 'dates.dateStart', 'dateStart')))
