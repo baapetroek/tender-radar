@@ -181,6 +181,20 @@ def to_tender(platform, it, tids, found):
     }
 
 
+NO_DEADLINE_DAYS = 60
+
+
+def stale_no_deadline(pub):
+    """Закупка без срока подачи, объявленная больше NO_DEADLINE_DAYS дней назад (или без даты объявления — тогда нет)."""
+    try:
+        dt = datetime.datetime.fromisoformat(str(pub).replace('Z', '+00:00'))
+    except ValueError:
+        return False
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=S.MSK)
+    return dt < datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=NO_DEADLINE_DAYS)
+
+
 def still_relevant(t):
     d = t.get('deadline')
     if not d:
@@ -417,7 +431,7 @@ def run(a, slug, logfile=None):
     want = [x.strip() for x in a.sources.split(',') if x.strip()] or list(S.SOURCES)
     stamp = now()
     fresh, ok, failed, stats, errors = {}, [], [], {}, {}
-    foreign = 0
+    foreign = stale = 0
     for name in want:
         fn = S.SOURCES.get(name)
         if not fn:
@@ -436,6 +450,9 @@ def run(a, slug, logfile=None):
         for it in raw:
             if not it.get('n') or not S.is_open(it.get('d')):
                 continue
+            if not it.get('d') and stale_no_deadline(it.get('pub')):
+                stale += 1
+                continue  # срок подачи не указан, а объявлена давно (у ТЭК-Торг бывают закупки 2013–2025 годов)
             if foreign_reason(it):
                 foreign += 1
                 continue
@@ -604,8 +621,8 @@ def run(a, slug, logfile=None):
     arc, arc_new = archive.update(old_arc, [t for t in old.get('tenders', []) if not foreign_reason(t)], tenders, stamp)
     json.dump(encrypt_obj({'tenders': arc}, pw, file_salt(out)), open(arc_path, 'w'))
     log.info('Архив завершённых: %d (новых %d)', len(arc), arc_new)
-    log.info('Итого %d закупок (новых %d, сохранено со старых площадок %d, отброшено не из России %d). Не ответили: %s',
-             len(tenders), new_count, kept, foreign, ', '.join(failed) or '—')
+    log.info('Итого %d закупок (новых %d, сохранено со старых площадок %d, отброшено не из России %d, старых без срока подачи %d). Не ответили: %s',
+             len(tenders), new_count, kept, foreign, stale, ', '.join(failed) or '—')
     if a.dry_run:
         log.info('dry-run: на GitHub не отправляю')
         return
