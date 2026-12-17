@@ -37,6 +37,9 @@ release() {  # $1 = коммит из $S → releases/<коммит>, указа
   ls -1dt "$BASE"/releases/*/ 2>/dev/null | tail -n +4 | xargs -r rm -rf   # храним 3 последних
 }
 if [ -d "$C/.git" ] && [ ! -L "$C" ]; then mv "$C" "$S"; echo "   перенос папки кода в src"; fi   # со старой схемы
+if [ -e "$C" ] && [ ! -L "$C" ]; then  # обычная папка code (не git) мешает переключить указатель: mv -T не перезапишет папку
+  rm -rf "$C.old"; mv "$C" "$C.old"; echo "   старая папка code перенесена в code.old"
+fi
 if [ ! -d "$S/.git" ]; then
   # клон с GitHub; локальный $R принадлежит radar, и git от root его не читает («dubious ownership»)
   SLUG=$(sed -n 's/^RADAR_REPO=//p' "$ENVF" 2>/dev/null | head -1); SLUG=${SLUG:-baapetroek/tender-radar}
@@ -46,7 +49,16 @@ if [ ! -d "$S/.git" ]; then
 fi
 chown -R root:root "$S"
 if [ ! -L "$C" ]; then
-  release "$(git -c safe.directory='*' -C "$S" rev-parse HEAD)"; echo "   код версии $(cat "$BASE/released" | cut -c1-7): $C → releases"
+  # первый выпуск — только последний коммит, подписанный доверенным ключом (как в update.sh), а не просто HEAD
+  FIRST=""
+  for c in $(git -c safe.directory='*' -C "$S" rev-list --max-count=400 HEAD); do
+    if git -c safe.directory='*' -C "$S" -c gpg.format=ssh -c gpg.ssh.program=ssh-keygen \
+         -c gpg.ssh.allowedSignersFile="$SIGNERS" verify-commit "$c" >/dev/null 2>&1; then FIRST=$c; break; fi
+  done
+  if [ -z "$FIRST" ]; then
+    echo "ОШИБКА: на GitHub нет коммита, подписанного ключом radar-release (или нет ssh-keygen: apt-get install openssh-client)"; exit 1
+  fi
+  release "$FIRST"; echo "   код версии ${FIRST:0:7} (подпись проверена): $C → releases"
 fi
 
 # зависимости Python — только если изменился requirements.txt

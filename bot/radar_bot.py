@@ -198,7 +198,8 @@ def stale_no_deadline(pub):
 def still_relevant(t):
     d = t.get('deadline')
     if not d:
-        return True
+        # без срока подачи: старые (объявлены больше NO_DEADLINE_DAYS назад) не переносим из прошлого прогона
+        return not stale_no_deadline(t.get('published'))
     try:
         dt = datetime.datetime.fromisoformat(d.replace('Z', '+00:00'))
         if dt.tzinfo is None:
