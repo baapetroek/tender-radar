@@ -36,8 +36,14 @@ HELP = ('Команды бота Тендерного радара:\n'
 _UNKNOWN = set()
 
 
+def chat_ids():
+    """Рабочие группы из TELEGRAM_CHAT_ID (можно несколько через запятую). Первая — для уведомлений."""
+    return [c.strip() for c in os.environ.get('TELEGRAM_CHAT_ID', '').split(',') if c.strip()]
+
+
 def chat_id():
-    return os.environ.get('TELEGRAM_CHAT_ID', '')
+    ids = chat_ids()
+    return ids[0] if ids else ''
 
 
 def loop(base, every=3, extra=None, to_tender=None):
@@ -504,24 +510,24 @@ def _process_inbox(base):
         pw = os.environ['RADAR_PASSWORD']
         for x in sorted(msgs, key=lambda x: x['id']):
             ch = x.get('chat') or {}
-            in_group = str(ch.get('id')) == str(chat_id())
+            in_group = str(ch.get('id')) in chat_ids()
             private_ok = ch.get('type') == 'private' and x.get('ok')  # скрипт Google проверил: автор — участник рабочей группы
             if not (in_group or private_ok):
-                if ch.get('type') in ('group', 'supergroup') and ch.get('id') not in _UNKNOWN:
+                # отвечаем один раз на группу, но только на команду (первым из новой группы часто приходит пустое событие)
+                if ch.get('type') in ('group', 'supergroup') and ch.get('id') not in _UNKNOWN and (x.get('text') or '').lstrip().startswith('/'):
                     _UNKNOWN.add(ch.get('id'))
-                    log.warning('Telegram: сообщение из чужой группы %s (%s), а в TELEGRAM_CHAT_ID: %s', ch.get('id'), ch.get('title'), chat_id())
-                    if (x.get('text') or '').lstrip().startswith('/'):
-                        CUR[0] = ch.get('id')
-                        try:
-                            say('Эта группа не подключена к радару. Её id: %s. На сервере в TELEGRAM_CHAT_ID: %s.' % (ch.get('id'), chat_id() or 'пусто'), x.get('mid'))
-                        except Exception:
-                            pass
-                        finally:
-                            CUR[0] = None
+                    log.warning('Telegram: сообщение из чужой группы %s (%s), а в TELEGRAM_CHAT_ID: %s', ch.get('id'), ch.get('title'), ','.join(chat_ids()))
+                    CUR[0] = ch.get('id')
+                    try:
+                        say('Эта группа не подключена к радару. Её id: %s. На сервере в TELEGRAM_CHAT_ID: %s.' % (ch.get('id'), ','.join(chat_ids()) or 'пусто'), x.get('mid'))
+                    except Exception:
+                        pass
+                    finally:
+                        CUR[0] = None
                 after = x['id']
                 json.dump({'after': after}, open(off_file, 'w'))
                 continue
-            CUR[0] = None if in_group else ch.get('id')
+            CUR[0] = None if str(ch.get('id')) == str(chat_id()) else ch.get('id')
             try:
                 handle(x, pw, ctx)
             except Exception as e:

@@ -171,7 +171,7 @@ def _download(sess, url):
 def send(t, r, sess, protos=None, head='Итоги закупки'):
     """Сообщение о протоколах закупки. protos — какие протоколы прислать (по умолчанию все из r)."""
     sent = False
-    chat = os.environ.get('TELEGRAM_CHAT_ID')
+    chat = (os.environ.get('TELEGRAM_CHAT_ID') or '').split(',')[0].strip()
     protos = r.get('protocols', []) if protos is None else protos
     files = [f for f in (_download(sess, p['url']) for p in protos[:2]) if f]
     if tg_ready() and chat:
