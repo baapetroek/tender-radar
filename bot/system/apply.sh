@@ -38,7 +38,10 @@ release() {  # $1 = коммит из $S → releases/<коммит>, указа
 }
 if [ -d "$C/.git" ] && [ ! -L "$C" ]; then mv "$C" "$S"; echo "   перенос папки кода в src"; fi   # со старой схемы
 if [ ! -d "$S/.git" ]; then
-  git -c safe.directory='*' clone -q --no-hardlinks "$R" "$S"
+  # клон с GitHub; локальный $R принадлежит radar, и git от root его не читает («dubious ownership»)
+  SLUG=$(sed -n 's/^RADAR_REPO=//p' "$ENVF" 2>/dev/null | head -1); SLUG=${SLUG:-baapetroek/tender-radar}
+  git -c safe.directory='*' clone -q "https://github.com/$SLUG.git" "$S" 2>/dev/null \
+    || git -c safe.directory='*' clone -q --no-hardlinks -u "git -c safe.directory=* upload-pack" "$R" "$S"
   echo "   создан клон для проверки подписей $S"
 fi
 chown -R root:root "$S"
