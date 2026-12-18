@@ -8,7 +8,7 @@
 Пометки меняются в state.enc.json через GitHub API (как это делает сайт): у пункта ставится updatedAt,
 сайт при синхронизации берёт более позднюю правку — бот и сайт друг друга не затирают.
 """
-import base64, datetime, fcntl, json, logging, os, re, time
+import base64, datetime, fcntl, hashlib, hmac, json, logging, os, re, time
 import requests
 
 from .crypto import decrypt_obj, encrypt_obj
@@ -47,7 +47,7 @@ def chat_id():
 
 
 def loop(base, every=3, extra=None, to_tender=None):
-    """Служба tender-radar-tg: команды из группы и запросы «Найти на площадках» с сайта — каждые 3 секунды.
+    """Служба tender-radar-tg: команды из группы, записи сайта через ретранслятор и запросы «Найти на площадках» — каждые 3 секунды.
     Пока ничего не менялось, GitHub отвечает 304 (лимит API не тратится)."""
     import sys, time, glob
     here = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
@@ -59,7 +59,7 @@ def loop(base, every=3, extra=None, to_tender=None):
         if stamp() != started:
             log.info('Telegram-бот: код обновился — перезапуск')
             sys.exit(0)  # systemd (Restart=always) запустит снова уже с новым кодом
-        for fn in (lambda: process_inbox(base), extra):
+        for fn in (lambda: process_inbox(base), lambda: process_site(base), extra):
             if fn:
                 try:
                     fn()
@@ -538,6 +538,356 @@ def _process_inbox(base):
             after = x['id']
             json.dump({'after': after}, open(off_file, 'w'))
     json.dump({'after': last}, open(off_file, 'w'))  # при первом запуске старые сообщения пропускаем
+
+
+# ---------------------------------------------------------------- ретранслятор записей сайта (задача #26)
+# Сайт не хранит токен GitHub. Запись: сайт → POST в скрипт Google (doPost в radar.gs: проверяет подпись ключом
+# из relay/key.json закрытого TG_REPO, пределы частоты) → site/<мс>-<id>.json в TG_REPO → здесь: подпись, свежесть,
+# повтор, белый список, содержимое (расшифровка паролем сайта) → запись файла в основной репозиторий →
+# итог в публичный relay-status.json (id, ok, st, sha, at — без секретов).
+RELAY_ITER = 600000          # PBKDF2-SHA256, как у data.enc.json
+RELAY_SKEW = 1800            # допустимое расхождение времени запроса, с (±30 мин: сервер мог простаивать)
+RELAY_SEEN = 1000            # сколько последних id помнить (защита от повтора)
+RELAY_KEEP = 50              # сколько последних итогов держать в relay-status.json
+RELAY_MAX = 256 * 1024       # предел запроса в очереди (как в скрипте Google)
+RELAY_LIMITS = {'state.enc.json': 256 * 1024, 'templates.enc.json': 512 * 1024,
+                'requests/run.json': 16 * 1024, 'requests/find.json': 16 * 1024}  # предел самого файла
+RELAY_FORCE = ('requests/run.json', 'requests/find.json')  # baseSha=null — запись без проверки версии
+RELAY_PATH = re.compile(r'state\.enc\.json|templates\.enc\.json|requests/(?:run|find)\.json')  # белый список (fullmatch)
+RELAY_ID = re.compile(r'[A-Za-z0-9_-]{8,64}')
+RELAY_FIELDS = {'v', 'id', 'ts', 'path', 'content', 'baseSha', 'message', 'sig'}
+ENC_FIELDS = {'v', 'kdf', 'iter', 'salt', 'iv', 'ct'}
+RELAY_PER_ROUND = 5          # запросов за круг (3 с)
+RELAY_TRIES = 5              # попыток при сетевых сбоях GitHub
+RELAY_TTL = 15 * 60          # …или не дольше 15 минут от времени в имени файла
+RELAY_PER_HOUR = 120         # записей в час
+RELAY_MIN_RATE = 1000        # меньше стольких запросов к API в запасе — ретранслятор ждёт
+RELAY_SALT_EVERY = 1800      # перечитывать соль data.enc.json (смена пароля) раз в 30 минут
+RELAY_STATUS = 'relay-status.json'
+RELAY_KEYFILE = 'relay/key.json'
+_RELAY = {'salt': None, 'iter': None, 'key': None, 'at': 0.0, 'etag': None, 'pub': None, 'pause': 0.0, 'tries': {}, 'writes': []}
+
+
+class RelayReject(Exception):
+    """Запрос отклонён (файл удаляется). st — код для relay-status.json; None — без статуса (подпись не сошлась, повтор)."""
+    def __init__(self, st, why):
+        super().__init__(why)
+        self.st, self.why = st, why
+
+
+class RelayNet(Exception):
+    """Сбой GitHub: запрос остаётся в очереди (не больше RELAY_TRIES попыток / RELAY_TTL)."""
+
+
+def relay_key(pw, salt):
+    """relayKey = PBKDF2-SHA256(пароль сайта, соль data.enc.json + b'|relay', 600000), 32 байта (ключ HMAC-SHA256)."""
+    return hashlib.pbkdf2_hmac('sha256', pw.encode(), bytes(salt) + b'|relay', RELAY_ITER, 32)
+
+
+def relay_canon(req):
+    """Канонический JSON без sig: ключи по алфавиту, без пробелов, всё вне ASCII — \\uXXXX (так же на сайте и в скрипте Google)."""
+    return json.dumps({k: v for k, v in req.items() if k != 'sig'}, sort_keys=True, separators=(',', ':'), ensure_ascii=True).encode('ascii')
+
+
+def relay_sign(key, req):
+    return base64.b64encode(hmac.new(key, relay_canon(req), hashlib.sha256).digest()).decode()
+
+
+def relay_salt_fp(salt):
+    return hashlib.sha256(bytes(salt)).hexdigest()[:16]
+
+
+def relay_path_ok(path):
+    return isinstance(path, str) and RELAY_PATH.fullmatch(path) is not None
+
+
+def relay_check(req, key, seen, now=None):
+    """None — запрос верный; иначе (st, причина): st для relay-status.json или None (без статуса)."""
+    now = time.time() if now is None else now
+    if not isinstance(req, dict) or set(req) != RELAY_FIELDS or req.get('v') != 1:
+        return None, 'формат'
+    ts, base_sha = req['ts'], req['baseSha']
+    if not (isinstance(req['id'], str) and RELAY_ID.fullmatch(req['id'])) or isinstance(ts, bool) or not isinstance(ts, int):
+        return None, 'формат'
+    if not all(isinstance(req[k], str) for k in ('path', 'content', 'message', 'sig')):
+        return None, 'формат'
+    if base_sha is not None and not (isinstance(base_sha, str) and re.fullmatch(r'[0-9a-f]{40}', base_sha)):
+        return None, 'формат'
+    if not hmac.compare_digest(relay_sign(key, req).encode(), req['sig'].encode('ascii', 'replace')):
+        return None, 'подпись'
+    if req['id'] in seen:
+        return None, 'повтор'
+    if abs(now - ts) > RELAY_SKEW:
+        return 'stale', 'устарел'
+    if not relay_path_ok(req['path']):
+        return 'path', 'путь не разрешён'
+    try:
+        base64.b64decode(req['content'], validate=True)
+    except ValueError:
+        return 'content', 'содержимое не base64'
+    return None
+
+
+def relay_content_ok(path, data, pw, salt, it):
+    """Проверка файла перед записью; при ошибке — RelayReject('content', …)."""
+    bad = lambda why: RelayReject('content', why)
+    if len(data) > RELAY_LIMITS[path]:
+        raise bad(f'больше {RELAY_LIMITS[path] // 1024} КБ')
+    try:
+        obj = json.loads(data)
+    except ValueError:
+        raise bad('не JSON')
+    if not isinstance(obj, dict):
+        raise bad('не объект')
+    if path in RELAY_FORCE:
+        return
+    if set(obj) != ENC_FIELDS or obj['v'] != 1 or obj['kdf'] != 'PBKDF2-SHA256' or obj['iter'] != it:
+        raise bad('поля шифрования')
+    try:
+        if base64.b64decode(obj['salt']) != salt:
+            raise bad('соль не та, что у data.enc.json')
+        plain = decrypt_obj(obj, pw)
+    except RelayReject:
+        raise
+    except Exception:
+        raise bad('не расшифровывается паролем сайта')
+    if not isinstance(plain, dict) or (path == 'templates.enc.json' and not isinstance(plain.get('templates'), list)):
+        raise bad('схема')
+
+
+def relay_apply(req):
+    """Записать файл в основной репозиторий. baseSha — sha, от которого сайт делал правку; null — только для
+    requests/*.json или если файла ещё нет. Сбой GitHub — RelayNet."""
+    path, base_sha = req['path'], req['baseSha']
+    data = base64.b64decode(req['content'])
+    msg = 'Сайт: ' + (' '.join(req['message'].split())[:100] or path)
+    force = base_sha is None and path in RELAY_FORCE
+    for _attempt in range(3):
+        try:
+            _cur, sha = gh_get(path)
+        except requests.RequestException as e:
+            raise RelayNet(str(e)[:200])
+        if (base_sha is None and sha and not force) or (base_sha and base_sha != sha):
+            return {'ok': False, 'st': 'conflict', 'sha': sha}
+        try:
+            r = gh_put(path, data, sha, msg)
+        except requests.RequestException as e:
+            raise RelayNet(str(e)[:200])
+        if r.status_code < 300:
+            return {'ok': True, 'st': 'saved', 'sha': r.json()['content']['sha']}
+        if r.status_code not in (409, 422):
+            raise RelayNet(f'GitHub: HTTP {r.status_code} {r.text[:200]}')
+        if not force:
+            return {'ok': False, 'st': 'conflict', 'sha': sha}
+    return {'ok': False, 'st': 'conflict', 'sha': None}
+
+
+def relay_status(results):
+    """Дописать итоги в публичный relay-status.json (новые — первыми, последние RELAY_KEEP)."""
+    for _attempt in range(3):
+        raw, sha = gh_get(RELAY_STATUS)
+        try:
+            old = json.loads(raw).get('items', []) if raw else []
+        except ValueError:
+            old = []
+        ids = {x['id'] for x in results}
+        items = (list(reversed(results)) + [x for x in old if isinstance(x, dict) and x.get('id') not in ids])[:RELAY_KEEP]
+        r = gh_put(RELAY_STATUS, json.dumps({'v': 1, 'items': items}, ensure_ascii=False).encode(), sha, 'Сайт: подтверждение записи')
+        if r.status_code < 300:
+            return True
+        if r.status_code not in (409, 422):
+            log.warning('Ретранслятор: relay-status.json не записан: HTTP %s', r.status_code)
+            return False
+    return False
+
+
+def _relay_publish():
+    """Ключ проверки подписи для скрипта Google — в закрытый TG_REPO (relay/key.json), если он изменился."""
+    fp, kb = relay_salt_fp(_RELAY['salt']), base64.b64encode(_RELAY['key']).decode()
+    r = notify._gh('GET', RELAY_KEYFILE, timeout=20)
+    sha = None
+    if r.status_code == 200:
+        j = r.json()
+        sha = j.get('sha')
+        try:
+            cur = json.loads(base64.b64decode(j.get('content') or ''))
+            if cur.get('salt_fp') == fp and cur.get('key_b64') == kb:
+                _RELAY['pub'] = fp
+                return
+        except ValueError:
+            pass
+    elif r.status_code != 404:
+        r.raise_for_status()
+    body = json.dumps({'v': 1, 'key_b64': kb, 'salt_fp': fp, 'at': now_iso()}).encode()
+    p = notify._gh('PUT', RELAY_KEYFILE, json={'message': 'Ретранслятор: ключ проверки подписи', 'content': base64.b64encode(body).decode(),
+                                              **({'sha': sha} if sha else {})}, timeout=60)
+    if p.status_code >= 300:
+        raise RuntimeError(f'relay/key.json не записан: HTTP {p.status_code}')
+    _RELAY['pub'] = fp
+    log.info('Ретранслятор: ключ проверки подписи обновлён (соль %s)', fp)
+
+
+RELAY_PAUSE = 600            # пауза после сбоя чтения соли или публикации ключа, с
+
+
+def _relay_salt(pw, force=False):
+    """Ключ из соли data.enc.json (кэш в памяти, перечитывается раз в 30 минут или force) и его публикация.
+    Сбой GitHub — пауза ретранслятора на 10 минут (исключение пробрасывается)."""
+    try:
+        return _relay_salt_(pw, force)
+    except Exception as e:
+        _RELAY['pause'] = time.time() + RELAY_PAUSE
+        log.warning('Ретранслятор: ключ не получен или не выложен (%s) — пауза 10 минут', str(e)[:200])
+        raise
+
+
+def _relay_salt_(pw, force):
+    if _RELAY['key'] is None or force or time.time() - _RELAY['at'] > RELAY_SALT_EVERY:
+        raw, _ = gh_get('data.enc.json')
+        E = json.loads(raw)
+        salt = base64.b64decode(E['salt'])
+        _RELAY['at'], _RELAY['iter'] = time.time(), E['iter']
+        if salt != _RELAY['salt'] or _RELAY['key'] is None:
+            _RELAY['salt'], _RELAY['key'] = salt, relay_key(pw, salt)
+    if _RELAY['pub'] != relay_salt_fp(_RELAY['salt']):
+        _relay_publish()
+    return _RELAY['key']
+
+
+def _site_list():
+    """[(имя, sha)] запросов в site/ закрытого репозитория. Условный запрос: без изменений — 304, лимит не тратится.
+    Если в запасе меньше RELAY_MIN_RATE запросов к API — пауза на минуту."""
+    h = {'If-None-Match': _RELAY['etag']} if _RELAY['etag'] else {}
+    r = notify._gh('GET', 'site', headers_extra=h, timeout=20)
+    try:
+        left = int(r.headers.get('X-RateLimit-Remaining', RELAY_MIN_RATE))
+    except ValueError:
+        left = RELAY_MIN_RATE
+    if left < RELAY_MIN_RATE:
+        _RELAY['pause'] = time.time() + 60
+        log.warning('Ретранслятор: в запасе %d запросов к GitHub — пропускаю минуту', left)
+        return []
+    if r.status_code == 304:
+        return []
+    if r.status_code == 404:  # пустых папок в git нет: держим site/.keep, чтобы работал условный запрос
+        notify._put('site/.keep', b'\n', 'Ретранслятор сайта: папка запросов')
+        return []
+    r.raise_for_status()
+    _RELAY['etag'] = r.headers.get('ETag')
+    return sorted((x['name'], x['sha']) for x in r.json() if x.get('type') == 'file' and x['name'].endswith('.json'))
+
+
+def _seen_load(f):
+    try:
+        v = json.load(open(f))
+        return v if isinstance(v, list) else []
+    except (OSError, ValueError):
+        return []
+
+
+def process_site(base):
+    """Записи сайта через ретранслятор (вызывается из службы tender-radar-tg каждые 3 с)."""
+    if not (os.environ.get('RADAR_PASSWORD') and notify._repo()):
+        return
+    lock = open(os.path.join(base, 'site.lock'), 'w')
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        lock.close()
+        return
+    try:
+        _process_site(base, os.environ['RADAR_PASSWORD'])
+    finally:
+        lock.close()
+
+
+def _relay_rate_ok(now):
+    _RELAY['writes'] = [t for t in _RELAY['writes'] if now - t < 3600]
+    return len(_RELAY['writes']) < RELAY_PER_HOUR
+
+
+def _relay_one(name, pw, seen, results):
+    """Один запрос. True — обработан (удалить из очереди), False — оставить (сбой GitHub, ещё есть попытки)."""
+    req, verified = None, False
+    try:
+        r = notify._gh('GET', 'site/' + name, raw=True, timeout=30)
+        if r.status_code == 404:
+            return True
+        r.raise_for_status()
+        if len(r.content) > RELAY_MAX:
+            raise RelayReject(None, 'больше 256 КБ')
+        try:
+            req = json.loads(r.content)
+        except ValueError:
+            raise RelayReject(None, 'не JSON')
+        rej = relay_check(req, _RELAY['key'], seen)
+        if rej and rej[1] == 'подпись' and _RELAY['at'] < req['ts'] and time.time() - _RELAY['at'] > 60:
+            _relay_salt(pw, force=True)  # соль data.enc.json могла смениться после последнего чтения
+            rej = relay_check(req, _RELAY['key'], seen)
+        if rej:
+            raise RelayReject(*rej)
+        verified = True
+        relay_content_ok(req['path'], base64.b64decode(req['content']), pw, _RELAY['salt'], _RELAY['iter'])
+        now = time.time()
+        if not _relay_rate_ok(now):
+            raise RelayReject('rate', f'больше {RELAY_PER_HOUR} записей в час')
+        _RELAY['writes'].append(now)
+        res = relay_apply(req)
+        seen.append(req['id'])
+        results.append({'id': req['id'], **res, 'at': now_iso()})
+        log.info('Ретранслятор: %s → %s (%s)', req['path'], res['st'], req['id'])
+        return True
+    except RelayReject as e:
+        log.warning('Ретранслятор: запрос %s отклонён (%s)', name, e.why)
+        if e.st:  # код статуса бывает только после верной подписи (см. relay_check)
+            results.append({'id': req['id'], 'ok': False, 'st': e.st, 'sha': None, 'at': now_iso()})
+        return True
+    except (RelayNet, requests.RequestException) as e:
+        tries = _RELAY['tries'][name] = _RELAY['tries'].get(name, 0) + 1
+        try:
+            age = time.time() - int(name.split('-', 1)[0]) / 1000
+        except ValueError:
+            age = RELAY_TTL + 1
+        if tries < RELAY_TRIES and age <= RELAY_TTL:
+            log.warning('Ретранслятор: %s — сбой GitHub, попытка %d: %s', name, tries, str(e)[:200])
+            return False
+        log.warning('Ретранслятор: %s снят с очереди после %d попыток: %s', name, tries, str(e)[:200])
+        if verified:
+            results.append({'id': req['id'], 'ok': False, 'st': 'error', 'sha': None, 'at': now_iso()})
+        return True
+    except Exception as e:  # любая другая ошибка разбора или проверки — запрос удаляется
+        log.warning('Ретранслятор: запрос %s удалён: %s', name, str(e)[:200])
+        return True
+
+
+def _process_site(base, pw):
+    if time.time() < _RELAY['pause']:
+        return
+    try:
+        _relay_salt(pw)
+    except Exception:
+        return  # пауза уже поставлена
+    files = _site_list()
+    if not files:
+        return
+    seen_f = os.path.join(base, 'relay-seen.json')
+    seen = _seen_load(seen_f)
+    results, left = [], len(files) > RELAY_PER_ROUND
+    for name, fsha in files[:RELAY_PER_ROUND]:
+        if not _relay_one(name, pw, seen, results):
+            left = True
+            continue
+        try:
+            notify._gh('DELETE', 'site/' + name, json={'message': 'Ретранслятор: обработано ' + name, 'sha': fsha}, timeout=30)
+            _RELAY['tries'].pop(name, None)
+        except requests.RequestException as e:
+            left = True  # удалим на следующем круге (повтор id уже отсечётся)
+            log.warning('Ретранслятор: %s не удалён: %s', name, str(e)[:200])
+    json.dump(seen[-RELAY_SEEN:], open(seen_f, 'w'))
+    if left:
+        _RELAY['etag'] = None  # повторить на следующем круге, даже если список не менялся
+    if results:
+        relay_status(results)
 
 
 # ---------------------------------------------------------------- напоминания и сбои (из прогона)

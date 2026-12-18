@@ -14,10 +14,20 @@
  * во вкладку «Claude_Шаблоны» таблицы SHEET_ID; столбцы — как во вкладке-образце SHEET_GID.
  * Один раз запустить функцию setup. Подробно — bot/apps-script/README.md.
  *
+ * Ретранслятор записей сайта (doPost, задача #26): сайт не хранит токен GitHub, а шлёт подписанный запрос сюда;
+ * скрипт проверяет размер (≤ 256 КБ), поля, путь по белому списку, подпись HMAC (ключ — relay/key.json в закрытом
+ * репозитории, его выкладывает сервер) и частоту (10 в минуту, 200 в час), и только тогда кладёт запрос
+ * в site/<время>-<id>.json. Сервер проверяет всё ещё раз, пишет файл в tender-radar и итог в relay-status.json.
+ * Включить (один раз, после обновления загрузчика Code.gs):
+ *   в редакторе скрипта «Развернуть» → «Новое развёртывание» → тип «Веб-приложение»,
+ *   «Выполнять от имени»: меня, «У кого есть доступ»: все → «Развернуть» → скопировать URL веб-приложения
+ *   (https://script.google.com/macros/s/…/exec) в константу RELAY_URL в index.html.
+ *   При обновлении кода развёртывание менять не нужно: загрузчик берёт radar.gs с GitHub.
+ *
  * Этот файл НЕ вставляется в редактор: его загружает Code.gs (загрузчик) с GitHub, поэтому
  * обновления приходят сами в течение ~15 минут. Функции здесь — обычные; загрузчик вызывает setup/poll/sheetSync.
  */
-var VERSION = '10';
+var VERSION = '11';
 var P = PropertiesService.getScriptProperties();
 var KEEP = 300;            // сколько последних сообщений хранить в in/queue.json
 var HEARTBEAT_MIN = 60;    // как часто обновлять status.json без событий
@@ -116,7 +126,8 @@ function status_(force, err) {
   }
   if (!force && !changed && now - Number(P.getProperty('STATUS_AT') || 0) < HEARTBEAT_MIN * 60000) return;
   var st = {version: VERSION, time: new Date(now).toISOString(), bot: JSON.parse(P.getProperty('BOT') || '{}'),
-    lastError: P.getProperty('LAST_ERROR') || '', lastErrorAt: P.getProperty('LAST_ERROR_AT') || ''};
+    lastError: P.getProperty('LAST_ERROR') || '', lastErrorAt: P.getProperty('LAST_ERROR_AT') || '',
+    gsWarn: CacheService.getScriptCache().get('gs_warn') || ''}; // предупреждение загрузчика (хеш radar.gs)
   try {
     ghPut_('status.json', JSON.stringify(st, null, 1), 'Состояние бота');
     P.setProperty('STATUS_AT', String(now));
@@ -281,6 +292,115 @@ function outbound_() {
       ghDelete_(f.path, f.sha);
       if (bins[binName]) ghDelete_(bins[binName].path, bins[binName].sha);
     });
+}
+
+/* ---------------------------------------------------------------- ретранслятор записей сайта (doPost) */
+// Скрипт проверяет подпись запроса ключом из relay/key.json закрытого репозитория (его кладёт сервер, ключ выводится
+// из пароля сайта) и только тогда кладёт запрос в очередь site/. Сервер проверяет всё ещё раз и пишет файл.
+var RELAY_MAX = 256 * 1024, RELAY_PER_MIN = 10, RELAY_PER_HOUR = 200;
+
+/*relay-verify*/
+// Чистые функции (без сервисов Google): тест прогоняет их в Chrome на том же векторе, что сайт и сервер.
+var RELAY_SKEW = 1800;
+var RELAY_FIELDS = ['baseSha', 'content', 'id', 'message', 'path', 'sig', 'ts', 'v'];
+var RELAY_PATH = /^(?:state\.enc\.json|templates\.enc\.json|requests\/(?:run|find)\.json)$/;
+
+/** Канонический JSON без sig: ключи по алфавиту, всё вне ASCII — \uXXXX (как на сайте и на сервере). */
+function relayCanon_(q) {
+  var keys = Object.keys(q).filter(function (k) { return k !== 'sig'; }).sort(), o = {};
+  for (var i = 0; i < keys.length; i++) o[keys[i]] = q[keys[i]];
+  return JSON.stringify(o).replace(/[\u007f-\uffff]/g, function (c) { return '\\u' + ('000' + c.charCodeAt(0).toString(16)).slice(-4); });
+}
+
+/** Формат запроса: '' — годится, иначе 'bad'. nowSec — текущее время, с. */
+function relayCheck_(q, nowSec) {
+  if (!q || typeof q !== 'object' || Array.isArray(q)) return 'bad';
+  if (Object.keys(q).sort().join(',') !== RELAY_FIELDS.join(',')) return 'bad';
+  if (q.v !== 1 || typeof q.id !== 'string' || !/^[A-Za-z0-9_-]{8,64}$/.test(q.id)) return 'bad';
+  if (typeof q.ts !== 'number' || Math.floor(q.ts) !== q.ts || Math.abs(nowSec - q.ts) > RELAY_SKEW) return 'bad';
+  if (typeof q.path !== 'string' || !RELAY_PATH.test(q.path)) return 'bad';
+  if (typeof q.content !== 'string' || !/^[A-Za-z0-9+\/]*={0,2}$/.test(q.content)) return 'bad';
+  if (q.baseSha !== null && (typeof q.baseSha !== 'string' || !/^[0-9a-f]{40}$/.test(q.baseSha))) return 'bad';
+  if (typeof q.message !== 'string' || q.message.length > 300) return 'bad';
+  if (typeof q.sig !== 'string' || !/^[A-Za-z0-9+\/]{43}=$/.test(q.sig)) return 'bad';
+  return '';
+}
+
+/** Подпись HMAC-SHA256. U: {bytes(строка)→байты, hmac(байты, ключ)→байты, b64(байты)→строка}. */
+function relayVerify_(q, keyBytes, U) {
+  if (typeof q.sig !== 'string') return false;
+  var sig = U.b64(U.hmac(U.bytes(relayCanon_(q)), keyBytes));
+  if (sig.length !== q.sig.length) return false;
+  var d = 0;
+  for (var i = 0; i < sig.length; i++) d |= sig.charCodeAt(i) ^ q.sig.charCodeAt(i);
+  return d === 0;
+}
+/*/relay-verify*/
+
+var RELAY_U = {
+  bytes: function (s) { return Utilities.newBlob(s).getBytes(); },
+  hmac: function (v, k) { return Utilities.computeHmacSha256Signature(v, k); },
+  b64: function (b) { return Utilities.base64Encode(b); }
+};
+
+function relayOut_(o) { return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON); }
+
+/** Ключ проверки подписи из relay/key.json (кэш 10 минут). refresh — перечитать, не чаще раза в минуту; иначе null. */
+function relayKey_(refresh) {
+  var c = CacheService.getScriptCache(), k = refresh ? null : c.get('relay_key');
+  if (refresh) {
+    if (c.get('relay_key_re')) return null;
+    c.put('relay_key_re', '1', 60);
+  }
+  if (!k) {
+    var r = gh_('get', 'relay/key.json', null, true);
+    if (r.getResponseCode() !== 200) throw new Error('relay/key.json: HTTP ' + r.getResponseCode() + ' (сервер ещё не выложил ключ)');
+    k = JSON.parse(r.getContentText()).key_b64 || '';
+    if (!/^[A-Za-z0-9+\/]{43}=$/.test(k)) throw new Error('relay/key.json: нет ключа');
+    c.put('relay_key', k, 600);
+  }
+  return Utilities.base64Decode(k);
+}
+
+/** Не больше RELAY_PER_MIN в минуту и RELAY_PER_HOUR в час (счётчики в CacheService). */
+function relayRate_() {
+  var c = CacheService.getScriptCache(), now = Date.now();
+  var km = 'relay_m_' + Math.floor(now / 60000), kh = 'relay_h_' + Math.floor(now / 3600000);
+  var lock = LockService.getUserLock(), locked = lock.tryLock(3000);
+  try {
+    var m = Number(c.get(km) || 0), h = Number(c.get(kh) || 0);
+    if (m >= RELAY_PER_MIN || h >= RELAY_PER_HOUR) return false;
+    c.put(km, String(m + 1), 120);
+    c.put(kh, String(h + 1), 7200);
+    return true;
+  } finally { if (locked) lock.releaseLock(); }
+}
+
+/** Новый файл (имя уникальное) — без предварительного чтения. */
+function ghPutNew_(path, text, msg) {
+  var r = gh_('put', path, {message: msg, content: Utilities.base64Encode(text, Utilities.Charset.UTF_8)});
+  if (r.getResponseCode() >= 300) throw new Error('GitHub: запись ' + path + ' — HTTP ' + r.getResponseCode());
+}
+
+/** Веб-приложение: POST с сайта (text/plain, без preflight). Отправителю — только {ok, queued} или общий код ошибки. */
+function doPost(e) {
+  var bad = {ok: false, error: 'bad'};
+  try {
+    var body = (e && e.postData && e.postData.contents) || '';
+    if (!body || body.length > RELAY_MAX) return relayOut_(bad);
+    var q;
+    try { q = JSON.parse(body); } catch (x) { return relayOut_(bad); }
+    if (relayCheck_(q, Date.now() / 1000)) return relayOut_(bad);
+    var ok = relayVerify_(q, relayKey_(false), RELAY_U);
+    if (!ok) { var k2 = relayKey_(true); ok = !!k2 && relayVerify_(q, k2, RELAY_U); } // ключ мог смениться (новый пароль сайта)
+    if (!ok) return relayOut_(bad);
+    if (!relayRate_()) return relayOut_({ok: false, error: 'rate'});
+    ghPutNew_('site/' + Date.now() + '-' + q.id + '.json', body, 'Сайт: запрос ' + q.id);
+    return relayOut_({ok: true, queued: q.id});
+  } catch (err) {
+    Logger.log('doPost: ' + ((err && err.message) || err));
+    return relayOut_({ok: false, error: 'internal'});
+  }
 }
 
 /** Раз в минуту (триггер). После команды — быстрый режим (см. HOT_SEC). */

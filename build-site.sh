@@ -4,7 +4,7 @@ set -euo pipefail
 rm -rf dist && mkdir dist
 cp index.html dist/
 cp *.enc.json dist/ 2>/dev/null || true
-cp server-pub.json vault-access.json dist/ 2>/dev/null || true
+cp server-pub.json vault-access.json relay-status.json dist/ 2>/dev/null || true
 cp -r vendor dist/vendor
 mkdir -p dist && cat > dist/_headers <<'H'
 /*

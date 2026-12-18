@@ -9,7 +9,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Golos+Text:wght@400;500;600;700&family=Unbounded:wght@500;600&display=swap" rel="stylesheet">
 <meta name="theme-color" content="#ffffff">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://tile.openstreetmap.org https://tiles.openfreemap.org; connect-src 'self' https://api.github.com https://generativelanguage.googleapis.com https://tiles.openfreemap.org; worker-src 'self' blob:; child-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://tile.openstreetmap.org https://tiles.openfreemap.org; connect-src 'self' https://api.github.com https://generativelanguage.googleapis.com https://tiles.openfreemap.org https://script.google.com https://script.googleusercontent.com; worker-src 'self' blob:; child-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
 <script>try{const th=localStorage.getItem("radar-theme-v1");if(th==="light"||th==="dark")document.documentElement.dataset.theme=th}catch{}</script>
 <style>
 :root{color-scheme:light dark;
@@ -486,7 +486,7 @@ button.stat[data-q=all][aria-pressed=true]{box-shadow:none;border-color:var(--li
   <button type="button" class="btn sm" id="lbAdd">+ Добавить пометку</button>
   <h3 class="sub">Синхронизация</h3>
   <p class="note" id="ghState"></p>
-  <div class="fg"><label class="w">Токен GitHub (тот же, что для сервера: доступ к репозиторию tender-radar, Contents — чтение и запись). Хранится только в этом браузере.<input type="password" id="ghTok" autocomplete="off" placeholder="github_pat_…"></label></div>
+  <div class="fg"><label class="w">Токен GitHub — запасной способ (обычно не нужен: сайт сохраняет через сервер). Доступ к репозиторию tender-radar, Contents — чтение и запись. Хранится только в этом браузере.<input type="password" id="ghTok" autocomplete="off" placeholder="github_pat_…"></label></div>
   <p class="note warn" id="syncWarn" hidden></p>
   <div class="dacts"><button type="button" class="btn ghost del" id="ghOff">Отключить синхронизацию</button><button type="button" class="btn" id="lbCancel">Отмена</button><button type="button" class="btn pri" id="lbSave">Сохранить</button></div>
  </div>
@@ -784,7 +784,7 @@ let aiShared={key:"",at:""};try{aiShared=JSON.parse(localStorage.getItem(AISK)||
 function aiSharedSet(key){aiShared={key:key||"",at:new Date().toISOString()};try{localStorage.setItem(AISK,JSON.stringify(aiShared))}catch{};ghQueue()}
 function aiCfg(){let c={};try{c=JSON.parse(localStorage.getItem(AIK)||"{}")}catch{};if(aiShared.key&&(!c.key||c.key!==aiShared.key)){c.key=aiShared.key}return c}
 function aiSave(c){try{c?localStorage.setItem(AIK,JSON.stringify(c)):localStorage.removeItem(AIK)}catch{}}
-function aiMigrate(){let c={};try{c=JSON.parse(localStorage.getItem(AIK)||"{}")}catch{};if(c.key&&!aiShared.key&&!aiShared.at&&ghTok&&aesKey)aiSharedSet(c.key)}
+function aiMigrate(){let c={};try{c=JSON.parse(localStorage.getItem(AIK)||"{}")}catch{};if(c.key&&!aiShared.key&&!aiShared.at&&canSync()&&aesKey)aiSharedSet(c.key)}
 const wide=()=>matchMedia("(min-width:1500px)").matches;
 function openInsp(){if(wide())return;$("insp").classList.add("open");$("inspBack").hidden=false}
 function closeInsp(){$("insp").classList.remove("open");$("inspBack").hidden=true}
@@ -934,9 +934,10 @@ function findT(id){return tenders.find(x=>x.id===id)||(archT||[]).find(x=>x.id==
 function extraT(){const ids=new Set(tenders.map(t=>t.id)),m=new Map();
  for(const t of [...foundT,...(archT||[])])if(!ids.has(t.id)&&!m.has(t.id)){const l=local[t.id];m.set(t.id,l?Object.assign(t,{status:l.status||t.status,note:l.note||t.note}):t)}
  return[...m.values()]}
-async function getEnc(name,api){let r;
- if(api&&ghTok){r=await ghApi(name+"?ref=main",{headers:{Accept:"application/vnd.github.raw+json"},cache:"no-store"});if(r.status===404)return null} // сразу после записи роботом, без ожидания публикации сайта
- if(!r||!r.ok)r=await fetch(name+"?t="+Date.now(),{cache:"no-store"});if(!r.ok)return null;return decObj(await r.json())}
+let encApiAt=0;
+async function getEnc(name,api){ // api — сразу после записи роботом, без ожидания публикации сайта (без токена — не чаще раза в 20 с: лимит GitHub 60 запросов в час)
+ const fresh=api&&(ghTok||Date.now()-encApiAt>20000);if(fresh&&!ghTok)encApiAt=Date.now();
+ const g=await repoGet(name,fresh?"api":"site");if(!g.ok)return null;return decObj(JSON.parse(g.text))}
 async function loadExtra(force,onlyFound){if(extraBusy||(!force&&archT&&Date.now()-extraAt<300000)||!aesKey)return;extraBusy=true;
  try{const skipA=onlyFound&&archT;const [a,f]=await Promise.all([skipA?null:getEnc("archive.enc.json").catch(()=>null),getEnc("found.enc.json",Object.keys(findWait).length>0).catch(()=>null)]);
   if(!skipA)archT=((a&&a.tenders)||[]).map(t=>({...t,arch:1,status:t.status||"new"}));
@@ -945,13 +946,13 @@ async function loadExtra(force,onlyFound){if(extraBusy||(!force&&archT&&Date.now
    for(const t of foundT){delete findWait[norm(t.number)];if(t.searched)delete findWait[norm(t.searched)]}foundUpd=f.updated}}
   }catch{}finally{if(!archT)archT=[];extraAt=Date.now();extraBusy=false;if($("q").value.trim().length>=3)renderList()}}
 async function findOnPlatforms(num,words){
- if(!ghTok){toast("Нужна синхронизация пометок (токен GitHub в «Пометки ⚙») — через неё сайт передаёт запрос роботу");return}
+ if(!canSync()){toast(NeedSync()+" — так сайт передаёт запрос роботу");return}
  const k=norm(num);findWait[k]=Date.now();findMiss.delete(k);renderList();
- try{let sha=null,nums=[],qs=[];const g=await ghApi("requests/find.json?ref=main");
-  if(g.ok){const j=await g.json();sha=j.sha;try{const o=JSON.parse(decodeURIComponent(escape(atob(j.content.replace(/\n/g,"")))));nums=o.numbers||[];qs=o.queries||[]}catch{}}
+ try{let sha=null,nums=[],qs=[];const g=await repoGet("requests/find.json","api");
+  if(g.ok){sha=g.sha;try{const o=JSON.parse(g.text);nums=o.numbers||[];qs=o.queries||[]}catch{}}
   const L=words?qs:nums;if(!L.includes(num))L.push(num);
-  const r=await ghApi("requests/find.json",{method:"PUT",body:JSON.stringify({message:words?"Поиск по словам с сайта":"Поиск по номеру с сайта",content:btoa(unescape(encodeURIComponent(JSON.stringify({numbers:nums,queries:qs,at:new Date().toISOString()})))),branch:"main",...(sha?{sha}:{})})});
-  if(!r.ok)throw new Error(r.status);toast("Запрос отправлен роботу — ищу на площадках")}
+  const r=await repoPut("requests/find.json",btoa(unescape(encodeURIComponent(JSON.stringify({numbers:nums,queries:qs,at:new Date().toISOString()})))),sha,words?"Поиск по словам с сайта":"Поиск по номеру с сайта",{force:true,wait:false});
+  if(!r.ok)throw new Error(relayWhy(r));toast("Запрос отправлен роботу — ищу на площадках")}
  catch(e){delete findWait[k];renderList();toast("Не удалось отправить запрос роботу ("+(e.message||"нет связи")+")");return}
  clearInterval(findTimer);const t0=Date.now();
  findTimer=setInterval(()=>{if(!Object.keys(findWait).length||Date.now()-t0>150000){clearInterval(findTimer);const late=Object.keys(findWait).length;for(const x in findWait)delete findWait[x];renderList();if(late)toast("Робот не ответил за 2 минуты — возможно, сервер перезапускается. Попробуйте ещё раз.");return}loadExtra(true,true)},3000)}
@@ -966,8 +967,8 @@ function vPlat(s,url){const x=(s||"")+" "+(url||"");for(const[rx,n,u]of VPLAT)if
 const VITER=600000;let vIter=VITER;
 async function vDerive(pw,salt,it=VITER){const k=await crypto.subtle.importKey("raw",new TextEncoder().encode(pw),"PBKDF2",false,["deriveKey"]);
  return crypto.subtle.deriveKey({name:"PBKDF2",salt,iterations:it,hash:"SHA-256"},k,{name:"AES-GCM",length:256},false,["encrypt","decrypt"])}
-async function vFetch(){try{if(ghTok){const r=await ghApi("vault.enc.json?ref=main");if(r.status===404)return null;if(!r.ok)throw 0;const j=await r.json();vSha=j.sha;return JSON.parse(atob(j.content.replace(/\n/g,"")))}
- const r=await fetch("vault.enc.json?t="+Date.now(),{cache:"no-store"});return r.ok?await r.json():null}catch{return undefined}}
+const VTOK="Для логинов площадок нужен токен GitHub в «Пометки ⚙» (сохранение без токена — позже)";
+async function vFetch(){try{const g=await repoGet("vault.enc.json",ghTok?"api":"site");if(g.status===404)return null;if(!g.ok)throw 0;vSha=g.sha;return JSON.parse(g.text)}catch{return undefined}}
 function vNote(s){const w=$("vWarn");w.textContent=s||"";w.hidden=!s}
 async function vOpen(){$("ovV").hidden=false;vNote("");if(vKey){vRender();return}$("vBody").innerHTML='<p class="note">Проверяю хранилище…</p>';$("vActs").innerHTML="";
  const e=await vFetch();vExists=!!e;
@@ -1003,35 +1004,34 @@ function vRender(){
   if(b.dataset.a==="show")pw.type=pw.type==="password"?"text":"password";
   if(b.dataset.a==="copy")navigator.clipboard?.writeText(vRows[i].password||"").then(()=>toast("Пароль скопирован"),()=>{});
   if(b.dataset.a==="del"&&confirm("Удалить строку «"+(vRows[i].platform||vRows[i].login||"")+"»?")){vRows.splice(i,1);vDirty=true;vRender()}}}
-async function vSave(){if(!ghTok)return vNote("Чтобы сохранить, включите синхронизацию пометок (токен GitHub в «Пометки ⚙»).");
+async function vSave(){if(!ghTok)return vNote(VTOK+".");
  const rows=vRows.map(r=>({platform:(r.platform||"").trim(),url:(r.url||"").trim(),login:(r.login||"").trim(),password:r.password||"",note:(r.note||"").trim()})).filter(r=>r.login||r.password);
  if(vIter!==VITER){vKey=await vDerive(vPw,vSalt,VITER);vIter=VITER} // при сохранении — более стойкое шифрование
  const iv=crypto.getRandomValues(new Uint8Array(12));const ct=await crypto.subtle.encrypt({name:"AES-GCM",iv},vKey,new TextEncoder().encode(JSON.stringify({v:1,rows,savedAt:new Date().toISOString()})));
  const body={v:1,kdf:"PBKDF2-SHA256",iter:VITER,salt:tob64(vSalt),iv:tob64(iv),ct:tob64(ct)};
- const put=()=>ghApi("vault.enc.json",{method:"PUT",body:JSON.stringify({message:"Логины площадок (зашифровано)",content:btoa(JSON.stringify(body)),branch:"main",...(vSha?{sha:vSha}:{})})});
- let r=await put();if(r.status===409||r.status===422){await vFetch();r=await put()}
- if(!r.ok)return vNote("GitHub не принял сохранение ("+r.status+")");vSha=(await r.json()).content.sha;vRows=rows;vDirty=false;vRender();toast("Логины сохранены (зашифрованы)")}
-async function vAccessCheck(){if(!ghTok){vAccess="Робот: чтобы передать доступ, включите синхронизацию пометок (токен GitHub).";vRender();return}
- try{const [p,a]=await Promise.all([ghApi("server-pub.json?ref=main"),ghApi("vault-access.json?ref=main")]);
-  const pub=p.ok?JSON.parse(atob((await p.json()).content.replace(/\n/g,""))):null,acc=a.ok?JSON.parse(atob((await a.json()).content.replace(/\n/g,""))):null;
+ const put=()=>repoPut("vault.enc.json",btoa(JSON.stringify(body)),vSha,"Логины площадок (зашифровано)");
+ let r=await put();if(r.st==="conflict"){await vFetch();r=await put()}
+ if(!r.ok)return vNote(r.st==="conflict"?"Конфликт: логины только что изменили в другом окне — откройте хранилище заново":"Не сохранено: "+relayWhy(r));vNote("");vSha=r.sha;vRows=rows;vDirty=false;vRender();toast("Логины сохранены (зашифрованы)")}
+async function vAccessCheck(){if(!ghTok){vAccess="Робот: "+VTOK[0].toLowerCase()+VTOK.slice(1)+".";vRender();return}
+ try{const [p,a]=await Promise.all([repoGet("server-pub.json","auto"),repoGet("vault-access.json","auto")]);
+  const pub=p.ok?JSON.parse(p.text):null,acc=a.ok?JSON.parse(a.text):null;
   vAccess=!pub?"Робот: сервер ещё не выложил свой ключ (появится сам в течение 15 минут после обновления сервера).":
    acc&&acc.fp===pub.fp?`Робот: доступ передан ${new Date(acc.at).toLocaleString("ru-RU")}. Ключ сервера: ${pub.fp.slice(0,16)}…`:
    `Робот: доступа нет — нажмите «Дать доступ роботу». Ключ сервера: ${pub.fp.slice(0,16)}…`}catch{vAccess="Робот: не удалось проверить (нет связи с GitHub)."}
  if(vKey)vRender()}
-async function vGrant(){if(!ghTok)return vNote("Нужна синхронизация пометок (токен GitHub в «Пометки ⚙»).");if(!vPw)return vNote("Закройте и откройте хранилище заново — нужен мастер-пароль.");
+async function vGrant(){if(!ghTok)return vNote(VTOK+".");if(!vPw)return vNote("Закройте и откройте хранилище заново — нужен мастер-пароль.");
  if(vDirty)return vNote("Сначала сохраните изменения.");
- try{const p=await ghApi("server-pub.json?ref=main");if(!p.ok)return vNote("Сервер ещё не выложил свой ключ — попробуйте через 10–15 минут.");
-  const pub=JSON.parse(atob((await p.json()).content.replace(/\n/g,"")));const spki=b64(pub.spki);
+ try{const p=await repoGet("server-pub.json","auto");if(!p.ok)return vNote("Сервер ещё не выложил свой ключ — попробуйте через 10–15 минут.");
+  const pub=JSON.parse(p.text);const spki=b64(pub.spki);
   const fp=[...new Uint8Array(await crypto.subtle.digest("SHA-256",spki))].map(x=>x.toString(16).padStart(2,"0")).join("");
   if(fp!==pub.fp)return vNote("Ключ сервера повреждён — доступ не передан.");
   let saved="";try{saved=localStorage.getItem("radar-srvfp-v1")||""}catch{}
   if(saved&&saved!==fp&&!confirm("ВНИМАНИЕ: ключ сервера изменился (был "+saved.slice(0,16)+"…, стал "+fp.slice(0,16)+"…). Это нормально только если сервер переустанавливали. Передать мастер-пароль на новый ключ?"))return vNote("Доступ не передан: ключ сервера изменился.");
   const key=await crypto.subtle.importKey("spki",spki,{name:"RSA-OAEP",hash:"SHA-256"},false,["encrypt"]);
   const ct=await crypto.subtle.encrypt({name:"RSA-OAEP"},key,new TextEncoder().encode(vPw));
-  const cur=await ghApi("vault-access.json?ref=main");const sha=cur.ok?(await cur.json()).sha:null;
   const body={v:1,alg:"RSA-OAEP-256",fp,ct:tob64(ct),at:new Date().toISOString()};
-  const r=await ghApi("vault-access.json",{method:"PUT",body:JSON.stringify({message:"Доступ робота к логинам (мастер-пароль зашифрован ключом сервера)",content:btoa(JSON.stringify(body)),branch:"main",...(sha?{sha}:{})})});
-  if(!r.ok)return vNote("GitHub не принял ("+r.status+")");try{localStorage.setItem("radar-srvfp-v1",fp)}catch{}
+  const r=await repoPut("vault-access.json",btoa(JSON.stringify(body)),null,"Доступ робота к логинам (мастер-пароль зашифрован ключом сервера)",{force:true});
+  if(!r.ok)return vNote("Не передано: "+relayWhy(r));try{localStorage.setItem("radar-srvfp-v1",fp)}catch{}
   toast("Доступ передан роботу — расшифровать может только сервер");vNote("");vAccessCheck()}catch(e){vNote("Не удалось передать доступ: "+(e.message||e))}}
 let xlsxP=null;
 function loadXlsx(){if(window.XLSX)return Promise.resolve();return xlsxP||(xlsxP=new Promise((ok,no)=>{const e=document.createElement("script");e.src="vendor/xlsx.full.min.js";e.onload=ok;e.onerror=()=>{xlsxP=null;no(new Error("не загрузилась библиотека Excel"))};document.head.appendChild(e)}))}
@@ -1072,14 +1072,72 @@ async function openWith(key){const pt=await crypto.subtle.decrypt({name:"AES-GCM
 function apply(d){snap=d;base=d.tenders||[];meta={...(d.meta||{})};if(!live){tpls=(d.templates||[]).sort((a,b)=>String(a.createdAt).localeCompare(String(b.createdAt)));$("mode").hidden=false;$("logout").hidden=false}
  $("ovLogin").hidden=true;rebuild();renderAll();showAdd();ghPull();loadTpls()}
 async function tryStored(){let raw=null;try{raw=localStorage.getItem(KK)||sessionStorage.getItem(KK)}catch{}
- if(!raw)return false;try{const st=JSON.parse(raw);if(st.salt!==enc.salt||st.iter!==enc.iter||!(st.exp>Date.now())){localStorage.removeItem(KK);sessionStorage.removeItem(KK);return false}const key=await crypto.subtle.importKey("raw",b64(st.k),{name:"AES-GCM"},true,["encrypt","decrypt"]);aesKey=key;apply(await openWith(key));return true}catch{return false}}
+ if(!raw)return false;try{const st=JSON.parse(raw);if(st.salt!==enc.salt||st.iter!==enc.iter||!(st.exp>Date.now())){localStorage.removeItem(KK);sessionStorage.removeItem(KK);return false}const key=await crypto.subtle.importKey("raw",b64(st.k),{name:"AES-GCM"},true,["encrypt","decrypt"]);
+  if(st.r)relayKey=await crypto.subtle.importKey("raw",b64(st.r),{name:"HMAC",hash:"SHA-256"},false,["sign"]);aesKey=key;apply(await openWith(key));return true}catch{return false}}
 $("loginForm").addEventListener("submit",async e=>{e.preventDefault();const pw=$("pw").value;$("pwErr").textContent="";$("pwBtn").disabled=true;$("pwBtn").textContent="Проверяю…";
- try{const key=await keyFromPw(pw);const d=await openWith(key);aesKey=key;const st=JSON.stringify({salt:enc.salt,iter:enc.iter,exp:Date.now()+7*864e5,k:tob64(await crypto.subtle.exportKey("raw",key))});
+ try{const [key,rk]=await Promise.all([keyFromPw(pw),relayDerive(pw,enc.salt)]);const d=await openWith(key);aesKey=key;relayKey=rk; // второй ключ — подпись записей через сервер; пароль не сохраняется
+  const st=JSON.stringify({salt:enc.salt,iter:enc.iter,exp:Date.now()+7*864e5,k:tob64(await crypto.subtle.exportKey("raw",key)),r:tob64(await crypto.subtle.exportKey("raw",rk))});
   try{($("pwRemember").checked?localStorage:sessionStorage).setItem(KK,st)}catch{};$("pw").value="";apply(d)}
  catch{$("pwErr").textContent="Неверный пароль"}finally{$("pwBtn").disabled=false;$("pwBtn").textContent="Войти"}});
 /* пометки и синхронизация через GitHub */
-const REPO="baapetroek/tender-radar",GHK="radar-gh-v1";let aesKey=null,ghTok="",ghSha=null,ghTimer=null,ghBusy=false;
+const REPO="baapetroek/tender-radar",GHK="radar-gh-v1";let aesKey=null,relayKey=null,ghTok="",ghSha=null,ghTimer=null,ghBusy=false;
 try{ghTok=localStorage.getItem(GHK)||""}catch{}
+/* запись без токена: ретранслятор. Сайт подписывает запрос ключом relayKey (из пароля сайта) и отправляет в веб-приложение
+   Google (bot/apps-script/radar.gs, doPost) → очередь в закрытом репозитории → сервер проверяет подпись, пишет файл в tender-radar
+   и итог в relay-status.json (id, ok, st, sha). RELAY_URL пустой — переходный режим: запись только с токеном GitHub. */
+const RELAY_URL="";
+/*relay-core*/
+const RELAY_ITER=600000;
+async function relayDerive(pw,saltB64){const s=Uint8Array.from(atob(saltB64),c=>c.charCodeAt(0)),t=new TextEncoder().encode("|relay"),salt=new Uint8Array(s.length+t.length);salt.set(s);salt.set(t,s.length);
+ const k=await crypto.subtle.importKey("raw",new TextEncoder().encode(pw),"PBKDF2",false,["deriveKey"]);
+ return crypto.subtle.deriveKey({name:"PBKDF2",salt,iterations:RELAY_ITER,hash:"SHA-256"},k,{name:"HMAC",hash:"SHA-256",length:256},true,["sign"])}
+const relayCanon=o=>JSON.stringify(Object.fromEntries(Object.keys(o).filter(k=>k!=="sig").sort().map(k=>[k,o[k]]))).replace(/[\u007f-\uffff]/g,c=>"\\u"+c.charCodeAt(0).toString(16).padStart(4,"0")); // всё вне ASCII — \uXXXX, как на сервере
+async function relaySign(key,o){const s=new Uint8Array(await crypto.subtle.sign("HMAC",key,new TextEncoder().encode(relayCanon(o))));return btoa(String.fromCharCode(...s))}
+async function blobSha(u8){const h=new TextEncoder().encode("blob "+u8.length+"\0"),b=new Uint8Array(h.length+u8.length);b.set(h);b.set(u8,h.length); // sha файла, как его считает GitHub
+ return[...new Uint8Array(await crypto.subtle.digest("SHA-1",b))].map(x=>x.toString(16).padStart(2,"0")).join("")}
+/*/relay-core*/
+const useRelay=()=>!ghTok&&!!RELAY_URL;
+const canSync=()=>!!ghTok||(!!RELAY_URL&&!!relayKey);
+const needSync=()=>RELAY_URL?"выйдите и войдите по паролю сайта ещё раз (нужен ключ записи)":"нужна синхронизация пометок (токен GitHub в «Пометки ⚙»)";
+const NeedSync=()=>{const t=needSync();return t[0].toUpperCase()+t.slice(1)};
+const GHAPI="https://api.github.com/repos/"+REPO+"/contents/";
+/* чтение файла репозитория → {ok,status,text,sha,src}. mode: "api" — свежий из GitHub (с токеном или без: 60 запросов в час,
+   при отказе — опубликованный сайт); "auto" — с токеном из GitHub, без токена — с сайта; "site" — опубликованный сайт */
+async function repoGet(path,mode){let r=null,src="site";
+ if(mode==="api"||(mode==="auto"&&ghTok)){src="api";
+  r=await fetch(GHAPI+path+"?ref=main",{headers:{Accept:"application/vnd.github.raw+json",...(ghTok?{Authorization:"Bearer "+ghTok}:{})},cache:ghTok?"no-store":"no-cache"}).catch(()=>null);
+  if(r&&r.status===401&&ghTok)syncNote("Токен GitHub не подходит — проверьте его в настройках пометок");
+  if(!r||(!r.ok&&r.status!==404)){r=null;src="site"}}
+ if(!r)r=await fetch(path+"?t="+Date.now(),{cache:"no-store"});
+ if(!r.ok)return{ok:false,status:r.status,src};
+ const u8=new Uint8Array(await r.arrayBuffer());return{ok:true,status:200,text:new TextDecoder().decode(u8),sha:await blobSha(u8),src}}
+/* запись файла → {ok,st:"saved"|"queued"|"conflict"|…,sha}. С токеном — напрямую в GitHub, без токена — через ретранслятор.
+   baseSha — sha, от которого сделана правка (другой sha на сервере — «конфликт»); opt.force — записать поверх любой версии */
+async function repoPut(path,contentB64,baseSha,message,opt={}){
+ if(!useRelay()){if(!ghTok)return{ok:false,st:"nosync"};
+  try{let sha=baseSha;if(opt.force){const g=await ghApi(path+"?ref=main",{cache:"no-store"});sha=g.ok?(await g.json()).sha:null}
+   const r=await ghApi(path,{method:"PUT",body:JSON.stringify({message,content:contentB64,branch:"main",...(sha?{sha}:{})})});
+   if(r.ok)return{ok:true,st:"saved",sha:(await r.json()).content.sha};
+   return{ok:false,st:r.status===409||r.status===422?"conflict":"http",status:r.status}}catch{return{ok:false,st:"net"}}}
+ return relayPut(path,contentB64,opt.force?null:(baseSha||null),message,opt.wait!==false)}
+async function relayPut(path,content,baseSha,message,wait=true){if(!relayKey)return{ok:false,st:"nokey"};
+ const id=[...crypto.getRandomValues(new Uint8Array(16))].map(x=>x.toString(16).padStart(2,"0")).join("");
+ const o={v:1,id,ts:Math.floor(Date.now()/1000),path,content,baseSha,message};o.sig=await relaySign(relayKey,o);
+ let j={};try{const r=await fetch(RELAY_URL,{method:"POST",headers:{"Content-Type":"text/plain;charset=utf-8"},body:JSON.stringify(o)});j=await r.json().catch(()=>({error:"HTTP "+r.status}))}
+ catch{return{ok:false,st:"net"}}
+ if(!j.ok||j.queued!==id)return{ok:false,st:"refused",err:j.error||"нет ответа"};
+ return wait?relayWait(id):{ok:true,st:"queued",id}}
+/* подтверждение от сервера: relay-status.json — первые три раза из GitHub (свежий), дальше — с опубликованного сайта (без лимита) */
+async function relayWait(id){const t0=Date.now();let k=0;
+ while(Date.now()-t0<180000){await new Promise(r=>setTimeout(r,k<3?5000:8000));
+  try{const g=await repoGet("relay-status.json",k++<3?"api":"site");const it=g.ok&&(JSON.parse(g.text).items||[]).find(x=>x&&x.id===id);
+   if(it)return{ok:!!it.ok,st:it.st||(it.ok?"saved":"error"),sha:it.sha||null,relay:true}}catch{}}
+ return{ok:false,st:"timeout"}}
+function relayWhy(r){return{nokey:"выйдите и войдите по паролю ещё раз",nosync:needSync(),net:"нет связи",timeout:"сервер не подтвердил запись за 3 минуты",
+ conflict:"конфликт: файл только что изменили — повторите",http:"GitHub ответил "+r.status,
+ refused:{bad:"сервер-ретранслятор не принял запрос (выйдите и войдите по паролю ещё раз)",rate:"слишком много сохранений подряд — подождите минуту",internal:"сервер-ретранслятор временно не работает"}[r.err]||"сервер-ретранслятор отказал",
+ stale:"часы компьютера сбиты или сервер долго не отвечал — повторите",path:"этот файл через сервер не сохраняется",content:"сервер не принял содержимое (проверьте пароль сайта)",
+ rate:"слишком много сохранений за час — подождите",error:"сервер не смог записать на GitHub — повторите позже"}[r.st]||r.st||"ошибка"}
 function saveLabels(list){labels=list;labelsDoc={labels:list,updatedAt:new Date().toISOString()};try{localStorage.setItem(LBK,JSON.stringify(labelsDoc))}catch{};if(live&&db)db.doc("meta/labels").set(labelsDoc).catch(()=>{});ghQueue();renderAll()}
 async function encObj(o){const iv=crypto.getRandomValues(new Uint8Array(12));const ct=await crypto.subtle.encrypt({name:"AES-GCM",iv},aesKey,new TextEncoder().encode(JSON.stringify(o)));return{v:1,kdf:"PBKDF2-SHA256",iter:enc.iter,salt:enc.salt,iv:tob64(iv),ct:tob64(ct)}}
 async function decObj(e){if(!aesKey||e.salt!==enc.salt)return null;const pt=await crypto.subtle.decrypt({name:"AES-GCM",iv:b64(e.iv)},aesKey,b64(e.ct));return JSON.parse(new TextDecoder().decode(pt))}
@@ -1089,43 +1147,43 @@ function mergeState(r){if(!r)return false;let ch=false;
  if(r.ai&&String(r.ai.at||"")>String(aiShared.at||"")){aiShared={key:r.ai.key||"",at:r.ai.at};try{localStorage.setItem(AISK,JSON.stringify(aiShared))}catch{};ch=true}
  if(ch)saveLocal();return ch}
 const ghApi=(p,o={})=>fetch("https://api.github.com/repos/"+REPO+"/contents/"+p,{...o,headers:{Accept:"application/vnd.github+json",Authorization:"Bearer "+ghTok,...(o.headers||{})}});
-async function ghPull(){if(!aesKey)return;let e=null;
- try{if(ghTok){const r=await ghApi("state.enc.json?ref=main");if(r.ok){const j=await r.json();ghSha=j.sha;e=JSON.parse(decodeURIComponent(escape(atob(j.content.replace(/\n/g,"")))))}else if(r.status===401){syncNote("Токен GitHub не подходит — проверьте его в настройках пометок")}}
-  else{const r=await fetch("state.enc.json",{cache:"no-store"});if(r.ok)e=await r.json()}}catch{}
+async function ghPull(fresh){if(!aesKey)return;let e=null; // fresh — перед записью: нужен точный sha (без токена — запрос к GitHub из лимита 60 в час)
+ try{const g=await repoGet("state.enc.json",fresh?"api":"auto");if(g.ok){e=JSON.parse(g.text);if(fresh||g.src==="api")ghSha=g.sha}else if(g.status===404&&fresh)ghSha=null}catch{}
  try{if(e&&mergeState(await decObj(e))){rebuild();renderAll()}}catch{}
  aiMigrate()}
-function ghQueue(){if(!ghTok||!aesKey)return;clearTimeout(ghTimer);ghTimer=setTimeout(ghPush,1500)}
+function ghQueue(){if(!canSync()||!aesKey)return;clearTimeout(ghTimer);ghTimer=setTimeout(ghPush,1500)}
 async function ghPush(retry){if(ghBusy){ghQueue();return}ghBusy=true;
- try{if(!ghSha||retry)await ghPull();
+ try{if(!ghSha||retry)await ghPull(true);
   const items={};for(const[id,v]of Object.entries(local))if(v&&(v.status||v.note))items[id]={status:v.status,note:v.note,updatedAt:v.updatedAt};
   const body=await encObj({v:1,labels,labelsAt:labelsDoc.updatedAt||"",items,...(aiShared.at?{ai:aiShared}:{}),savedAt:new Date().toISOString()});
-  const r=await ghApi("state.enc.json",{method:"PUT",body:JSON.stringify({message:"Пометки закупок",content:btoa(JSON.stringify(body)),branch:"main",...(ghSha?{sha:ghSha}:{})})});
-  if(r.ok){ghSha=(await r.json()).content.sha;syncNote("")}
-  else if((r.status===409||r.status===422)&&!retry){ghBusy=false;return ghPush(true)}
-  else syncNote(r.status===401||r.status===403?"GitHub не принял токен — пометки сохранены только в этом браузере":"Не удалось сохранить пометки на GitHub ("+r.status+")")}
+  const r=await repoPut("state.enc.json",btoa(JSON.stringify(body)),ghSha,"Пометки закупок");
+  if(r.ok){ghSha=r.sha;syncNote("");if(r.relay)toast("Пометки сохранены")}
+  else if(r.st==="conflict"&&!retry){ghBusy=false;return ghPush(true)}
+  else{const t=r.status===401||r.status===403?"GitHub не принял токен — пометки сохранены только в этом браузере":"Пометки сохранены только в этом браузере: "+relayWhy(r);syncNote(t);if(r.st!=="http")toast(t)}}
  catch{syncNote("Нет связи с GitHub — пометки сохранены в этом браузере")}finally{ghBusy=false}}
-const canEdit=()=>live||!!ghTok;
+const canEdit=()=>live||canSync();
 function showAdd(){$("addTpl").hidden=!canEdit()}
 /* шаблоны: правки сохраняются в templates.enc.json на GitHub (робот берёт их со следующего прогона) */
 async function pushTpls(retry){
- if(!ghTok){toast("Правки сохранены только в этом браузере: включите синхронизацию (Пометки ⚙ → токен GitHub)");return}
+ if(!canSync()){toast("Правки сохранены только в этом браузере: "+needSync());return}
  if(tplBusy){setTimeout(()=>pushTpls(retry),700);return}tplBusy=true;
- try{let sha=null,cur={};const g=await ghApi("templates.enc.json?ref=main");
-  if(g.ok){const j=await g.json();sha=j.sha;try{cur=(await decObj(JSON.parse(decodeURIComponent(escape(atob(j.content.replace(/\n/g,"")))))))||{}}catch{}}
-  else if(g.status===401||g.status===403){toast("GitHub не принял токен — шаблон сохранён только в этом браузере");return}
+ try{let sha=null,cur={};const g=await repoGet("templates.enc.json","api");
+  if(g.ok){sha=g.sha;try{cur=(await decObj(JSON.parse(g.text)))||{}}catch{}}
+  else if(ghTok&&(g.status===401||g.status===403)){toast("GitHub не принял токен — шаблон сохранён только в этом браузере");return}
   const body=await encObj({...cur,templates:tpls,savedAt:new Date().toISOString()});
-  const r=await ghApi("templates.enc.json",{method:"PUT",body:JSON.stringify({message:"Шаблоны (сайт)",content:btoa(JSON.stringify(body)),branch:"main",...(sha?{sha}:{})})});
-  if(r.ok)toast("Шаблоны сохранены на GitHub — робот учтёт их со следующего прогона");
-  else if((r.status===409||r.status===422)&&!retry){tplBusy=false;return pushTpls(true)}
-  else toast("Не удалось сохранить шаблоны на GitHub ("+r.status+")")}
+  if(useRelay())toast("Сохраняю шаблоны через сервер…");
+  const r=await repoPut("templates.enc.json",btoa(JSON.stringify(body)),sha,"Шаблоны (сайт)");
+  if(r.ok)toast("Шаблоны сохранены — робот учтёт их со следующего прогона");
+  else if(r.st==="conflict"&&!retry){tplBusy=false;return pushTpls(true)}
+  else toast("Шаблоны не сохранены на сервере: "+relayWhy(r))}
  catch{toast("Нет связи с GitHub — шаблон сохранён только в этом браузере")}finally{tplBusy=false}}
 async function loadTpls(){ // актуальные шаблоны (правки с сайта новее, чем в data.enc.json)
  if(live||!aesKey)return;
- try{const x=await getEnc("templates.enc.json",true);if(x&&Array.isArray(x.templates)&&x.templates.length){tpls=x.templates.sort((a,b)=>String(a.createdAt).localeCompare(String(b.createdAt)));rebuild();renderAll()}}catch{}}
+ try{const x=await getEnc("templates.enc.json",!!ghTok);if(x&&Array.isArray(x.templates)&&x.templates.length){tpls=x.templates.sort((a,b)=>String(a.createdAt).localeCompare(String(b.createdAt)));rebuild();renderAll()}}catch{}}
 function syncNote(t){const el=$("syncWarn");if(el){el.textContent=t;el.hidden=!t}}
 const LCOL=["#1f4fe0","#c27400","#13804b","#7a3fe0","#0b8597","#d0342c","#8d99a6"];
 let lbDraft=[];
-function openLabels(){lbDraft=labels.map(l=>({...l}));drawLabels();$("ghTok").value=ghTok?"••••••••":"";$("ghState").textContent=ghTok?"Синхронизация включена":"Синхронизация выключена: пометки хранятся только в этом браузере, робот их не видит";$("ovS").hidden=false}
+function openLabels(){lbDraft=labels.map(l=>({...l}));drawLabels();$("ghTok").value=ghTok?"••••••••":"";$("ghState").textContent=ghTok?"Синхронизация включена (токен GitHub)":canSync()?"Синхронизация включена: сайт сохраняет через сервер, токен не нужен":RELAY_URL?"Синхронизация выключена: выйдите и войдите по паролю сайта ещё раз":"Синхронизация выключена: пометки хранятся только в этом браузере, робот их не видит";$("ovS").hidden=false}
 function drawLabels(){$("lbList").innerHTML=lbDraft.map((l,i)=>`<div class="lb" data-i="${i}"><button type="button" class="sw" data-col="${i}" style="background:${esc(l.color)}" aria-label="Сменить цвет" title="Сменить цвет"></button>
  <input type="text" value="${esc(l.name)}" data-name="${i}" aria-label="Название пометки"${l.fixed?" readonly title='Базовая пометка для новых закупок'":""}>
  <label title="Робот будет искать итоговый протокол и пришлёт его"><input type="checkbox" data-track="${i}"${l.track?" checked":""}${l.fixed?" disabled":""}> следить за итогами</label>
@@ -1141,8 +1199,8 @@ $("lbSave").onclick=async()=>{const list=lbDraft.map(l=>({...l,name:l.name.trim(
  const tv=$("ghTok").value.trim();if(tv&&!tv.startsWith("••")){ghTok=tv;try{localStorage.setItem(GHK,tv)}catch{};ghSha=null;showAdd()}
  const gone=new Set(labels.map(l=>l.id).filter(id=>!list.some(l=>l.id===id)));
  for(const t of tenders)if(gone.has(t.status))await patch(t.id,{status:"new"});
- saveLabels(list);$("ovS").hidden=true;toast(ghTok?"Пометки сохранены и отправлены на GitHub":"Пометки сохранены в этом браузере");if(ghTok)ghPull()};
-$("ghOff").onclick=()=>{ghTok="";showAdd();ghSha=null;try{localStorage.removeItem(GHK)}catch{};$("ghTok").value="";$("ghState").textContent="Синхронизация выключена";toast("Токен удалён из этого браузера")};
+ saveLabels(list);$("ovS").hidden=true;toast(canSync()?"Пометки сохранены и отправляются на сервер":"Пометки сохранены в этом браузере");if(canSync())ghPull()};
+$("ghOff").onclick=()=>{ghTok="";showAdd();ghSha=null;try{localStorage.removeItem(GHK)}catch{};$("ghTok").value="";$("ghState").textContent=canSync()?"Токен удалён: сайт сохраняет через сервер":"Синхронизация выключена";toast("Токен удалён из этого браузера")};
 $("lbCancel").onclick=()=>$("ovS").hidden=true;
 $("ovS").addEventListener("click",e=>{if(e.target===$("ovS"))$("ovS").hidden=true});
 $("lbOpen").onclick=openLabels;
@@ -1223,8 +1281,7 @@ async function refreshData(){const before=new Set(base.map(t=>t.id)),lr=meta.las
  const r=await fetch("data.enc.json?t="+Date.now(),{cache:"no-store"});if(!r.ok)throw new Error("http "+r.status);
  const e=await r.json();if(e.salt!==enc.salt){location.reload();return{changed:false,n:0}}
  const d=await decObj(e);apply(d);return{changed:meta.lastRun!==lr,n:base.filter(t=>!before.has(t.id)).length}}
-async function requestRun(){try{let sha=null;const g=await ghApi(REQ+"?ref=main");if(g.ok)sha=(await g.json()).sha;
- const r=await ghApi(REQ,{method:"PUT",body:JSON.stringify({message:"Запрос обновления с сайта",content:btoa(JSON.stringify({at:new Date().toISOString(),by:"site"})),branch:"main",...(sha?{sha}:{})})});return r.ok}catch{return false}}
+async function requestRun(){try{return(await repoPut(REQ,btoa(JSON.stringify({at:new Date().toISOString(),by:"site"})),null,"Запрос обновления с сайта",{force:true,wait:false})).ok}catch{return false}}
 const REQ="requests/run.json";let runWait=null;
 function rfrState(busy,text){const b=$("refresh");b.disabled=busy;b.classList.toggle("spin",busy);$("rfrT").textContent=text||"Обновить"}
 function watchRun(){let k=0;clearInterval(runWait);rfrState(true,"Робот ищет закупки…");
@@ -1232,9 +1289,9 @@ function watchRun(){let k=0;clearInterval(runWait);rfrState(true,"Робот и�
   if(k>=20){clearInterval(runWait);runWait=null;rfrState(false);toast("Робот пока не закончил. Нажмите «Обновить» позже")}},60000)}
 $("refresh").onclick=async()=>{if(!aesKey)return;rfrState(true,"Обновляю…");let r={changed:false,n:0};
  try{r=await refreshData()}catch{rfrState(false);toast("Не удалось загрузить данные");return}
- if(!ghTok){rfrState(false);toast((r.changed?(r.n?"Новых закупок: "+r.n:"Список обновлён, новых нет"):"Новых закупок нет")+". Чтобы кнопка запускала робота, включите синхронизацию в «Пометки ⚙»");return}
+ if(!canSync()){rfrState(false);toast((r.changed?(r.n?"Новых закупок: "+r.n:"Список обновлён, новых нет"):"Новых закупок нет")+". Чтобы кнопка запускала робота: "+needSync());return}
  if(await requestRun()){toast((r.n?"Загружено новых: "+r.n+". ":"")+"Робот запущен, новые закупки появятся здесь через 5–15 минут");watchRun()}
- else{rfrState(false);toast("Не удалось запустить робота: проверьте токен GitHub в «Пометки ⚙»")}};
+ else{rfrState(false);toast(ghTok?"Не удалось запустить робота: проверьте токен GitHub в «Пометки ⚙»":"Не удалось запустить робота: сервер-ретранслятор не ответил")}};
 (()=>{const s=$("themeSel");s.value=document.documentElement.dataset.theme||"";
  s.onchange=()=>{const v=s.value;if(v)document.documentElement.dataset.theme=v;else delete document.documentElement.dataset.theme;
   try{v?localStorage.setItem("radar-theme-v1",v):localStorage.removeItem("radar-theme-v1")}catch{};if(mapObj)restyleBase()}})();
