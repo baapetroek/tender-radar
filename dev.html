@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>Разработка — Тендерный радар</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Golos+Text:wght@400;500;600;700&family=Unbounded:wght@500;600&display=swap" rel="stylesheet">
+<meta name="theme-color" content="#ffffff">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<script>try{const th=localStorage.getItem("radar-theme-v1");if(th==="light"||th==="dark")document.documentElement.dataset.theme=th}catch{}</script>
+<style>
+:root{color-scheme:light dark;
+--bg:light-dark(#eef1f4,#0e151c);--panel:light-dark(#ffffff,#141d26);--ink:light-dark(#152230,#e4ebf2);--mute:light-dark(#5b6a7a,#93a2b2);
+--faint:light-dark(#8d99a6,#64737f);--line:light-dark(#dbe1e7,#24313d);--soft:light-dark(#f5f7f9,#18232e);--zone:light-dark(#e8eef6,#1b2835);
+--blue:#1f4fe0;--blueink:light-dark(#1f4fe0,#86a6ff);--red:light-dark(#c8261d,#ff7468);--amber:light-dark(#a86200,#f5b748);--green:light-dark(#127a45,#53d18f);
+--r:10px;--disp:"Unbounded","Golos Text",system-ui,sans-serif}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 "Golos Text",system-ui,sans-serif;overflow-x:clip;-webkit-font-smoothing:antialiased}
+h1,h2,h3{margin:0;line-height:1.2}
+h2{font:600 17px/1.3 "Golos Text",sans-serif}
+button,input{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:2px solid var(--blueink);outline-offset:2px}
+a{color:var(--blueink)}
+.note{font-size:13px;color:var(--mute)}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+.btn{min-height:40px;padding:0 14px;border-radius:8px;border:1px solid var(--line);background:var(--panel);font-weight:500;font-size:14px;display:inline-flex;align-items:center;gap:6px;text-decoration:none;color:inherit}
+.btn:hover{border-color:var(--faint)}
+.btn.pri{background:var(--blue);border-color:var(--blue);color:#fff}
+.btn.pri:hover{background:#1a43c2}
+.btn.sm{min-height:32px;padding:0 10px;font-size:13px}
+.btn.ghost{background:transparent;border-color:transparent;color:var(--mute)}
+.btn.ghost:hover{color:var(--ink);background:var(--zone)}
+.brand{display:flex;align-items:center;gap:10px}
+.brand svg{flex:none;width:34px;height:34px}
+.brand h1{font:600 15px/1.15 var(--disp);letter-spacing:-.015em;white-space:nowrap}
+/* вход */
+.ov{position:fixed;inset:0;background:rgb(10 18 28/.5);display:flex;align-items:flex-start;justify-content:center;padding:24px 12px;overflow:auto;z-index:9}
+.dlg{background:var(--panel);border-radius:14px;max-width:460px;width:100%;padding:24px;border:1px solid var(--line);box-shadow:0 24px 60px rgb(10 18 28/.25);margin-top:8vh}
+.dlg label{display:block;font-size:13px;font-weight:500;color:var(--mute);margin-top:14px}
+.dlg input{display:block;width:100%;margin-top:5px;border:1px solid var(--line);border-radius:8px;background:var(--soft);padding:9px 10px;font-size:15px;color:var(--ink)}
+.dlg input:focus{background:var(--panel)}
+.dacts{display:flex;justify-content:flex-end;gap:8px;margin-top:6px}
+/* страница */
+.wrap{max-width:1280px;margin:0 auto;padding:18px 20px 40px}
+.top{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px 16px;margin-bottom:18px}
+.top .tl{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+.top h2{font:600 22px/1.2 var(--disp);letter-spacing:-.015em}
+.top .acts{display:flex;align-items:center;gap:6px}
+.stats{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px;margin-bottom:18px}
+.stat{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:12px 14px}
+.stat b{display:block;font:600 24px/1.15 var(--disp);font-variant-numeric:tabular-nums}
+.stat span{font-size:13px;color:var(--mute)}
+.stat.done b{color:var(--green)}.stat.doing b{color:var(--blueink)}.stat.review b{color:var(--amber)}
+.box{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px 18px;margin-bottom:18px}
+.box h3{font:600 16px/1.3 "Golos Text",sans-serif;margin-bottom:12px}
+.ms{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;align-items:baseline;padding:8px 0;border-top:1px solid var(--line)}
+.ms:first-of-type{border-top:0;padding-top:0}
+.ms .n{font-weight:500}.ms .c{font-size:13px;color:var(--mute);font-variant-numeric:tabular-nums}
+.ms i{grid-column:1/-1;display:block;height:8px;border-radius:4px;background:var(--zone);overflow:hidden}
+.ms i::after{content:"";display:block;height:100%;width:calc(var(--p,0)*100%);background:var(--green);border-radius:4px}
+.board{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:18px;align-items:start}
+.col{background:var(--zone);border-radius:12px;padding:10px}
+.col h3{display:flex;justify-content:space-between;align-items:baseline;font:600 14px/1.3 "Golos Text",sans-serif;padding:2px 4px 8px}
+.col h3 span{font-weight:400;color:var(--mute);font-variant-numeric:tabular-nums}
+.cards{display:flex;flex-direction:column;gap:8px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:10px 12px}
+.card .t{font-size:14px;line-height:1.4;text-wrap:pretty}
+.card .t b{font-weight:500;color:var(--faint);margin-right:5px;font-variant-numeric:tabular-nums}
+.card .m{display:flex;flex-wrap:wrap;gap:5px 8px;align-items:center;margin-top:8px;font-size:12.5px;color:var(--mute)}
+.imp{display:inline-flex;align-items:center;gap:5px;padding:1px 8px 1px 6px;border-radius:999px;font-weight:500;font-size:12px;background:color-mix(in srgb,var(--c) 13%,var(--panel));color:var(--c)}
+.imp::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--c)}
+.imp.hi{--c:var(--red)}.imp.mid{--c:var(--amber)}.imp.lo{--c:var(--green)}.imp.na{--c:var(--faint)}
+.col .empty{font-size:13px;color:var(--faint);padding:10px 4px}
+.feed{list-style:none;margin:0;padding:0}
+.feed li{display:grid;grid-template-columns:112px minmax(0,1fr);gap:12px;padding:8px 0;border-top:1px solid var(--line);font-size:14px}
+.feed li:first-child{border-top:0;padding-top:0}
+.feed time{color:var(--mute);font-size:13px;font-variant-numeric:tabular-nums}
+.feed .k{display:inline-block;font-size:11.5px;font-weight:600;border-radius:6px;padding:0 6px;margin-right:6px;background:var(--zone);color:var(--mute)}
+.feed .k.done{background:color-mix(in srgb,var(--green) 15%,var(--panel));color:var(--green)}
+.feed code{font-size:12px;color:var(--faint);margin-left:6px}
+.msg{margin:40px auto;max-width:520px;text-align:center;color:var(--mute)}
+@media(max-width:1000px){.board{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:600px){
+ .wrap{padding:12px 12px 32px}
+ .top h2{font-size:18px}
+ .stats{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+ .stats .stat:first-child{grid-column:1/-1}
+ .stat{padding:10px 12px}.stat b{font-size:20px}
+ .board{grid-template-columns:1fr}
+ .box{padding:14px}
+ .feed li{grid-template-columns:1fr;gap:2px}
+ .dlg{margin-top:4vh;padding:20px}
+}
+</style>
+</head>
+<body>
+<div class="ov" id="ovLogin" hidden>
+ <form class="dlg" id="loginForm">
+  <div class="brand"><svg viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="10" fill="#1f4fe0"/><circle cx="20" cy="20" r="12" fill="none" stroke="#fff" stroke-opacity=".35" stroke-width="1.5"/><circle cx="20" cy="20" r="6.5" fill="none" stroke="#fff" stroke-opacity=".55" stroke-width="1.5"/><path d="M20 20 L29.5 12.5 A12 12 0 0 1 32 20 Z" fill="#fff" fill-opacity=".9"/><circle cx="26.5" cy="23.5" r="2" fill="#f5b748"/></svg><div><h1>Разработка радара</h1></div></div>
+  <p class="note" style="margin:12px 0 0">Ход работ над радаром. Введите пароль страницы «Разработка» (он не совпадает с паролем закупок).</p>
+  <label>Пароль<input type="text" id="pw" autocomplete="current-password" style="-webkit-text-security:disc" required></label>
+  <p id="pwErr" class="note" style="color:var(--red);min-height:1.5em;margin:8px 0 0"></p>
+  <div class="dacts"><a class="btn ghost" href="./">К закупкам</a><button type="submit" class="btn pri" id="pwBtn">Войти</button></div>
+ </form>
+</div>
+
+<div class="wrap" id="page" hidden>
+ <header class="top">
+  <div class="tl">
+   <div class="brand"><svg viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="10" fill="#1f4fe0"/><circle cx="20" cy="20" r="12" fill="none" stroke="#fff" stroke-opacity=".35" stroke-width="1.5"/><circle cx="20" cy="20" r="6.5" fill="none" stroke="#fff" stroke-opacity=".55" stroke-width="1.5"/><path d="M20 20 L29.5 12.5 A12 12 0 0 1 32 20 Z" fill="#fff" fill-opacity=".9"/><circle cx="26.5" cy="23.5" r="2" fill="#f5b748"/></svg></div>
+   <div><h2>Разработка радара</h2><p class="note" style="margin:2px 0 0" id="upd"></p></div>
+  </div>
+  <div class="acts"><a class="btn sm ghost" href="./">К закупкам</a><button type="button" class="btn sm ghost" id="logout">Выйти</button></div>
+ </header>
+ <section class="stats" aria-label="Сводка">
+  <div class="stat"><b id="sAll">0</b><span>всего задач</span></div>
+  <div class="stat done"><b id="sDone">0</b><span>готово</span></div>
+  <div class="stat doing"><b id="sDoing">0</b><span>в работе</span></div>
+  <div class="stat review"><b id="sReview">0</b><span>на проверке</span></div>
+  <div class="stat"><b id="sTodo">0</b><span>сделать</span></div>
+ </section>
+ <section class="box" aria-labelledby="hMs"><h3 id="hMs">Вехи</h3><div id="ms"></div></section>
+ <section class="board" id="board" aria-label="Доска задач"></section>
+ <section class="box" aria-labelledby="hFeed"><h3 id="hFeed">Последние изменения</h3><ol class="feed" id="feed"></ol></section>
+</div>
+<p class="msg" id="msg" hidden></p>
+
+<script>
+"use strict";
+const $=id=>document.getElementById(id);
+const b64=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
+const tob64=u=>btoa(String.fromCharCode(...new Uint8Array(u)));
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const KK="radar-dev-key-v1"; // хранится только производный ключ и только до закрытия вкладки (sessionStorage); сам пароль не сохраняется
+let enc=null;
+async function keyFromPw(pw){const k=await crypto.subtle.importKey("raw",new TextEncoder().encode(pw),"PBKDF2",false,["deriveKey"]);
+ return crypto.subtle.deriveKey({name:"PBKDF2",salt:b64(enc.salt),iterations:enc.iter,hash:"SHA-256"},k,{name:"AES-GCM",length:256},true,["decrypt"])}
+async function openWith(key){const pt=await crypto.subtle.decrypt({name:"AES-GCM",iv:b64(enc.iv)},key,b64(enc.ct));return JSON.parse(new TextDecoder().decode(pt))}
+async function tryStored(){let raw=null;try{raw=sessionStorage.getItem(KK)}catch{}
+ if(!raw)return false;
+ try{const st=JSON.parse(raw);if(st.salt!==enc.salt||st.iter!==enc.iter){sessionStorage.removeItem(KK);return false}
+  const key=await crypto.subtle.importKey("raw",b64(st.k),{name:"AES-GCM"},false,["decrypt"]);render(await openWith(key));return true}
+ catch{try{sessionStorage.removeItem(KK)}catch{};return false}}
+$("loginForm").addEventListener("submit",async e=>{e.preventDefault();const pw=$("pw").value;$("pwErr").textContent="";$("pwBtn").disabled=true;$("pwBtn").textContent="Проверяю…";
+ try{const key=await keyFromPw(pw);const d=await openWith(key);
+  try{sessionStorage.setItem(KK,JSON.stringify({salt:enc.salt,iter:enc.iter,k:tob64(await crypto.subtle.exportKey("raw",key))}))}catch{}
+  $("pw").value="";render(d)}
+ catch{$("pwErr").textContent="Неверный пароль"}finally{$("pwBtn").disabled=false;$("pwBtn").textContent="Войти"}});
+$("logout").onclick=()=>{try{sessionStorage.removeItem(KK)}catch{};location.reload()};
+
+const MSK=new Intl.DateTimeFormat("ru-RU",{timeZone:"Europe/Moscow",day:"2-digit",month:"2-digit",year:"numeric",hour:"2-digit",minute:"2-digit"});
+const MSKs=new Intl.DateTimeFormat("ru-RU",{timeZone:"Europe/Moscow",day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"});
+const fmt=(s,f=MSK)=>{const d=new Date(s);return isNaN(d)?"":f.format(d).replace(",","")};
+const COLS=[["todo","Сделать"],["doing","В работе"],["review","Проверка"],["done","Готово"]];
+const IMP={"высокая":["hi",0],"средняя":["mid",1],"низкая":["lo",2]};
+const plural=(n,a,b,c)=>{const m=n%10,h=n%100;return m===1&&h!==11?a:m>=2&&m<=4&&(h<12||h>14)?b:c};
+function render(d){
+ const T=Array.isArray(d.tasks)?d.tasks:[],E=Array.isArray(d.events)?d.events:[];
+ $("ovLogin").hidden=true;$("page").hidden=false;
+ $("upd").textContent=d.generatedAt?"Обновлено "+fmt(d.generatedAt)+" МСК":"";
+ const cnt=s=>T.filter(t=>t.status===s).length;
+ $("sAll").textContent=T.length;$("sDone").textContent=cnt("done");$("sDoing").textContent=cnt("doing");$("sReview").textContent=cnt("review");$("sTodo").textContent=cnt("todo");
+ const ms=new Map();for(const t of T){const k=t.ms||"Без вехи";const m=ms.get(k)||{n:0,done:0};m.n++;if(t.status==="done")m.done++;ms.set(k,m)}
+ $("ms").innerHTML=[...ms].map(([k,m])=>`<div class="ms"><span class="n">${esc(k)}</span><span class="c">${m.done} из ${m.n} · ${Math.round(m.done/m.n*100)}%</span><i style="--p:${(m.done/m.n).toFixed(3)}" role="progressbar" aria-label="${esc(k)}" aria-valuemin="0" aria-valuemax="${m.n}" aria-valuenow="${m.done}"></i></div>`).join("")||'<p class="note">Вех пока нет.</p>';
+ $("board").innerHTML=COLS.map(([s,name])=>{
+  const L=T.filter(t=>t.status===s).sort((a,b)=>s==="done"?String(b.closedAt||b.updatedAt).localeCompare(String(a.closedAt||a.updatedAt)):((IMP[a.imp]||["",9])[1]-(IMP[b.imp]||["",9])[1])||a.n-b.n);
+  const cards=L.map(t=>{const im=IMP[t.imp];return `<article class="card"><div class="t"><b>#${esc(t.n)}</b>${esc(t.title)}</div><div class="m">${im?`<span class="imp ${im[0]}">${esc(t.imp)}</span>`:`<span class="imp na">без важности</span>`}<span>${esc(t.who||"исполнитель не назначен")}</span></div></article>`}).join("");
+  return `<div class="col"><h3>${name}<span>${L.length}</span></h3><div class="cards">${cards||'<div class="empty">Пусто</div>'}</div></div>`}).join("");
+ $("feed").innerHTML=E.slice(0,15).map(e=>`<li><time datetime="${esc(e.at)}">${esc(fmt(e.at,MSKs))}</time><div>${e.kind==="done"?'<span class="k done">задача</span>':'<span class="k">изменение</span>'}${esc(e.text)}${e.kind==="commit"?`<code>${esc(e.id)}</code>`:""}</div></li>`).join("")||'<li class="note">Изменений пока нет.</li>';
+ document.title="Разработка — "+T.length+" "+plural(T.length,"задача","задачи","задач");
+}
+function fail(t){$("msg").textContent=t;$("msg").hidden=false}
+fetch("dev.enc.json?t="+Date.now(),{cache:"no-store"}).then(r=>r.ok?r.json():null).then(async d=>{
+ if(!d||!d.salt||!d.ct){fail("Данные страницы ещё не опубликованы.");return}enc=d;
+ if(!(await tryStored())){$("ovLogin").hidden=false;setTimeout(()=>$("pw").focus(),50)}}).catch(()=>fail("Не удалось загрузить данные."));
+</script>
+</body>
+</html>
