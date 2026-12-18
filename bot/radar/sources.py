@@ -1,7 +1,7 @@
 """Сборщики закупок с площадок. Каждый возвращает список словарей:
 n — номер, t — название, c — заказчик, inn, pr — цена, cur, d — окончание подачи (ISO, МСК), reg — регион,
 u — ссылка, law — тип торгов, m — способ/площадка, pub — дата объявления (ISO, МСК)."""
-import re, time, html, datetime, logging
+import re, time, html, datetime, logging, threading
 from urllib.parse import urlencode, urljoin
 import requests
 from bs4 import BeautifulSoup
@@ -16,10 +16,16 @@ MSK = datetime.timezone(datetime.timedelta(hours=3))
 RU_CA = ['https://gu-st.ru/content/lending/russian_trusted_root_ca_pem.crt',
          'https://gu-st.ru/content/lending/russian_trusted_sub_ca_pem.crt']
 _bundle = None
+_bundle_lock = threading.Lock()  # площадки опрашиваются в нескольких потоках: файл сертификатов создаёт один из них
 
 
 def ca_bundle():
     """Сертификаты обычные + российского НУЦ Минцифры (ими подписаны ЕИС и ряд госсайтов)."""
+    with _bundle_lock:
+        return _ca_bundle()
+
+
+def _ca_bundle():
     global _bundle
     if _bundle is not None:
         return _bundle
@@ -55,6 +61,109 @@ def session():
 
 FAST = False  # быстрый режим для поиска по запросу (бот, «Найти на площадках»): меньше повторов и короче ожидание
 
+# ---------------------------------------------------------------- параллельный опрос площадок
+PARALLEL = 3                  # сколько площадок опрашивается одновременно
+SOFT_LIMIT = 15 * 60          # мягкий лимит на площадку, с: по нему площадка прекращает перебор слов и отдаёт собранное
+_ctx = threading.local()      # у каждого потока: срок (deadline) и отметка «собрано не всё» (partial)
+
+
+def begin(deadline=None, run_end=None):
+    _ctx.deadline, _ctx.run_end, _ctx.partial, _ctx.run_cut = deadline, run_end, '', False
+
+
+def mark_partial(why):
+    if not getattr(_ctx, 'partial', ''):
+        _ctx.partial = why
+
+
+def partial():
+    return getattr(_ctx, 'partial', '')
+
+
+def run_cut():
+    """Площадку остановил лимит опроса (а не мягкий лимит площадки)."""
+    return getattr(_ctx, 'run_cut', False)
+
+
+def time_up():
+    """Истёк ли срок площадки (мягкий лимит или лимит опроса). Вне collect() всегда False.
+    Сборщики вызывают её только там, где при True прекращают перебор (break), поэтому отметка «собрано не всё»
+    ставится, только если площадка действительно что-то не опросила."""
+    d = getattr(_ctx, 'deadline', None)
+    if d and time.time() > d:
+        re_ = getattr(_ctx, 'run_end', None)
+        if re_ and time.time() > re_:
+            _ctx.run_cut = True
+            mark_partial('лимит опроса')
+        else:
+            mark_partial('мягкий лимит площадки')
+        return True
+    return False
+
+
+GRACE = 60  # сколько ждать площадку после конца лимита опроса, с; дальше она считается пропущенной
+
+
+def collect(names, kw, cu, inn, run_end=None, soft=None, workers=None, sources=None, grace=None):
+    """Опросить площадки names параллельно (workers потоков-демонов, у каждой площадки своя сессия).
+    Возвращает {площадка: результат} в порядке names, где результат — один из:
+      ('ok', закупки, причина неполноты или '', секунды, остановлена_лимитом_опроса)
+      ('err', исключение, traceback, секунды)
+      ('skip', причина) — опрос не начат до конца лимита опроса или не закончился к run_end + grace.
+    Зависшая площадка не держит прогон: её поток — демон, результат не ждём и в данные не берём."""
+    import traceback
+    sources = SOURCES if sources is None else sources
+    soft = SOFT_LIMIT if soft is None else soft
+    grace = GRACE if grace is None else grace
+    names = list(dict.fromkeys(x for x in names if x in sources))
+    if not names:
+        return {}
+
+    def one(name):
+        if run_end and time.time() > run_end:
+            return ('skip', 'лимит опроса истёк до начала')
+        t0 = time.time()
+        dl = t0 + soft if soft else None
+        if run_end:
+            dl = min(dl, run_end) if dl else run_end
+        begin(dl, run_end)
+        try:
+            raw = sources[name](session(), kw, cu, inn)
+            if partial():  # сборщик сам прервал перебор по time_up(); закончившая целиком, но поздно, — не неполная
+                log.warning('%s: %s — перебор остановлен через %.0f с, собранное (%d) сохранено',
+                            name, partial(), time.time() - t0, len(raw))
+            return ('ok', raw, partial(), time.time() - t0, run_cut())
+        except Exception as e:
+            return ('err', e, traceback.format_exc(limit=4), time.time() - t0)
+        finally:
+            begin(None)
+
+    queue, results, lock, all_done = list(names), {}, threading.Lock(), threading.Event()
+
+    def worker():
+        while True:
+            with lock:
+                if not queue:
+                    return
+                name = queue.pop(0)
+            r = one(name)
+            with lock:
+                results[name] = r
+                if len(results) == len(names):
+                    all_done.set()
+
+    for i in range(min(workers or PARALLEL, len(names))):
+        threading.Thread(target=worker, name=f'src-{i}', daemon=True).start()
+    all_done.wait(None if not run_end else max(0.0, run_end + grace - time.time()))
+    with lock:
+        queue.clear()  # не начатые площадки уже не начинать
+        out = {}
+        for name in names:
+            out[name] = results.get(name) or ('skip', 'не уложилась в лимит опроса')
+            if name not in results:
+                log.warning('%s: не уложилась в лимит опроса — пропущена, прежние закупки сохранены', name)
+    return out
+
 
 def get(s, url, tries=4, **kw):
     kw.setdefault('timeout', 40)
@@ -64,13 +173,13 @@ def get(s, url, tries=4, **kw):
         try:
             r = s.get(url, **kw)
             if r.status_code in (429, 502, 503, 504):
-                raise requests.HTTPError(f'HTTP {r.status_code}')
+                raise requests.HTTPError(f'HTTP {r.status_code}', response=r)
             if r.status_code == 403 and not anubis.is_challenge(r.text):
                 # 403 без страницы проверки: чаще всего устарел cookie проверки браузера — сбрасываем и пробуем заново
                 host = url.split('/')[2]
                 for c in [c for c in s.cookies if host.endswith(c.domain.lstrip('.'))]:
                     s.cookies.clear(c.domain, c.path, c.name)
-                raise requests.HTTPError(f'403 Client Error: Forbidden for url: {url}')
+                raise requests.HTTPError(f'403 Client Error: Forbidden for url: {url}', response=r)
             if not anubis.is_challenge(r.text):
                 r.raise_for_status()
             if anubis.is_challenge(r.text):
@@ -86,7 +195,13 @@ def get(s, url, tries=4, **kw):
         except Exception as e:
             if i == tries - 1:
                 raise
-            time.sleep(1 if FAST else (20 if '403' in str(e) else 4) * (i + 1))
+            time.sleep(1 if FAST else (20 if status_of(e) == 403 else 4) * (i + 1))
+
+
+def status_of(e):
+    """Код HTTP-ответа из исключения requests (None для таймаута, обрыва и прочего)."""
+    r = getattr(e, 'response', None)
+    return getattr(r, 'status_code', None)
 
 
 def post(s, url, tries=3, **kw):
@@ -194,13 +309,13 @@ def is_open(d):
 EIS = 'https://zakupki.gov.ru'
 
 
-def _eis_page(s, q, page, any_stage=False):
+def _eis_page(s, q, page, any_stage=False, tries=4):
     p = {'searchString': q, 'morphology': 'on', 'search-filter': 'Дате размещения', 'pageNumber': page,
          'sortDirection': 'false', 'recordsPerPage': '_50', 'showLotsInfoHidden': 'false', 'sortBy': 'UPDATE_DATE',
          'fz44': 'on', 'fz223': 'on', 'ppRf615': 'on', 'af': 'on', 'currencyIdGeneral': '-1'}
     if any_stage:  # поиск по номеру: и завершённые, и отменённые
         p.update({'ca': 'on', 'pc': 'on', 'pa': 'on'})
-    r = get(s, EIS + '/epz/order/extendedsearch/results.html?' + urlencode(p))
+    r = get(s, EIS + '/epz/order/extendedsearch/results.html?' + urlencode(p), tries=tries)
     soup = BeautifulSoup(r.text, 'html.parser')
     out = []
     for b in soup.select('div.search-registry-entry-block'):
@@ -233,15 +348,74 @@ def _eis_page(s, q, page, any_stage=False):
     return out
 
 
+EIS_MAX_403 = 3      # столько 403 подряд — площадка завершается досрочно (собранное возвращается)
+EIS_MAX_ERRORS = 6   # столько любых ошибок подряд — то же самое (сайт лежит, нет смысла перебирать все слова)
+EIS_PAUSE = 1.2      # пауза между запросами, с
+
+
+EIS_REPASS_EVERY = 120  # не проходить проверку браузера заново чаще, с
+_eis_last_repass = 0.0
+
+
+def _eis_repass(s):
+    """После 403: сбросить cookie проверки браузера ЕИС и пройти проверку заново (решатель Anubis — внутри get()).
+    Не чаще раза в EIS_REPASS_EVERY секунд."""
+    global _eis_last_repass
+    if time.time() - _eis_last_repass < EIS_REPASS_EVERY:
+        log.info('ЕИС: проверка браузера проходилась меньше %d с назад — не повторяю', EIS_REPASS_EVERY)
+        return
+    _eis_last_repass = time.time()
+    host = EIS.split('/')[2]
+    for c in [c for c in s.cookies if host.endswith(c.domain.lstrip('.'))]:
+        s.cookies.clear(c.domain, c.path, c.name)
+    try:
+        get(s, EIS + '/epz/main/public/home.html', tries=1)
+        log.info('ЕИС: cookie сброшены, проверка браузера пройдена заново')
+    except Exception as e:
+        log.warning('ЕИС: повторная проверка браузера не удалась: %s', str(e)[:200])
+
+
 def eis(s, kw, cu, inn):
-    res = []
+    """Ошибка отдельного запроса не теряет собранное: запрос пропускается и записывается в журнал. После EIS_MAX_403
+    ответов 403 подряд площадка завершается досрочно и возвращает собранное (площадка отмечается как неполная:
+    прежние закупки ЕИС сохраняются). Если не удался ни один запрос — исключение, как раньше («не ответила»)."""
+    res, done, errors, row403, row_err, last = [], 0, 0, 0, 0, None
+    stop = ''
     for q in kw + inn:
+        if stop or time_up():
+            break
         for page in (1, 2):
-            items = _eis_page(s, q, page)
+            if time_up():
+                break
+            try:
+                items = _eis_page(s, q, page, tries=2)
+            except Exception as e:
+                errors, row_err, last = errors + 1, row_err + 1, e
+                is403 = status_of(e) == 403
+                if is403:
+                    row403 += 1
+                log.warning('ЕИС: запрос «%s», стр. %d не выполнен: %s', q, page, str(e)[:200])
+                if row403 >= EIS_MAX_403:
+                    stop = f'{row403} ответа 403 подряд'
+                elif row_err >= EIS_MAX_ERRORS:
+                    stop = f'{row_err} ошибок подряд'
+                elif is403:
+                    _eis_repass(s)
+                time.sleep(EIS_PAUSE)
+                break
+            done += 1
+            row403 = row_err = 0
             res += items
-            time.sleep(1.2)
+            time.sleep(EIS_PAUSE)
             if len(items) < 50:
                 break
+    if errors and not done:
+        raise last
+    if stop:
+        log.warning('ЕИС: %s — площадка завершена досрочно, собранное (%d) сохранено', stop, len(res))
+    if errors:
+        mark_partial(f'ошибок запросов: {errors}' + (f', {stop}' if stop else ''))
+        log.warning('ЕИС: запросов выполнено %d, с ошибкой %d', done, errors)
     return res
 
 
@@ -255,7 +429,11 @@ def tektorg(s, kw, cu, inn):
     часто пишут «Эта процедура более недоступна», поэтому ссылка ведёт в ЕИС по реестровому номеру."""
     res = []
     for q in kw + cu + inn:
+        if time_up():
+            break
         for page in (1, 2, 3):
+            if time_up():
+                break
             j = post_json(s, 'https://www.tektorg.ru/api/getProcedures', json={'params': {'name': q, 'page': page, 'sort': 'actual', 'limit': 50}})
             for x in j.get('data') or []:
                 sample('ТЭК-Торг', x)
@@ -283,6 +461,8 @@ def tektorg(s, kw, cu, inn):
 def b2b(s, kw, cu, inn):
     res = []
     for q in kw + cu:
+        if time_up():
+            break
         p = {'query': q, 'fz_type': '', 'company_type': '', 'mod_derivatives': '1', 'mod_phrase': '0', 'page': '1', 'page_size': '50',
              'sort': '', 'macro_trade_type': 'buy', 'tab': 'actual', 'is_seo': '0'}
         j = get(s, 'https://www.b2b-center.ru/site/api/v1/market-search/?' + urlencode(p), headers={'Accept': 'application/json'}).json()
@@ -317,7 +497,11 @@ def _rad_hash(s):
 def rad(s, kw, cu, inn):
     res, h = [], None
     for q in kw + inn:
+        if time_up():
+            break
         for page in range(5):
+            if time_up():
+                break
             p = {'limit': '100', 'page': str(page), 'search': q, 'sort': 'publicationDate', 'statusGroup': 'DEMANDS_STARTED'}
             if h:
                 p['hash'] = h
@@ -350,6 +534,8 @@ def rad(s, kw, cu, inn):
 def bidzaar(s, kw, cu, inn):
     res = []
     for page in range(1, 61):
+        if time_up():
+            break
         p = {'paging.page': page, 'paging.size': 100, 'sorting.key': 'publishDate', 'sorting.direction': 'desc', 'logic': 'and',
              'filters[0].operator': 'in', 'filters[0].field': 'status', 'filters[0].value': '[1]',
              'filters[1].operator': 'eq', 'filters[1].field': 'procedureType', 'filters[1].value': '1'}
@@ -370,6 +556,8 @@ def bidzaar(s, kw, cu, inn):
 def tenderpro(s, kw, cu, inn):
     res = []
     for q in kw + cu:
+        if time_up():
+            break
         isc = q in cu
         p = {'sid': '', 'company_id': '', 'face_id': '0', 'order': '3', 'filtered': '1', 'ftext': '', 'tender_id': '',
              'tender_name': '' if isc else q, 'company_name': q if isc else '', 'good_name': '', 'tender_type': '100', 'tender_state': '1',
@@ -387,26 +575,99 @@ def tenderpro(s, kw, cu, inn):
 
 
 # ---------------------------------------------------------------- Фабрикант
+# Ссылки на процедуры: сначала точные (лот, карточка процедуры), запасной вариант — любые /procedure/ кроме поиска
+# (новые 44.fabrikant.ru/44/procedure/ea21/…)
+FB_LINK = 'a[href*="lot/view"], a[href*="procedure/view"], a[href*="ProcedurePurchase"]'
+FB_LINK_WIDE = 'a[href*="/procedure/"]:not([href*="/search"])'
+_FB_TOKEN = re.compile(r'[-A-Za-z0-9./]*\d[-A-Za-z0-9./]*')
+_FB_PUNCT = re.compile(r'^[\s:;,.\-–—]*$')
+
+
+def _fb_number(lines, href):
+    """-> (номер, реестровый номер ЕИС или '').
+    Номер — внутренний номер Фабриканта с номером лота («1275571-1»): у многолотовых процедур лоты не сливаются,
+    и id закупки не меняется, когда у неё появляется реестровый номер. В новой вёрстке «№» и номер — разные
+    текстовые узлы: ['№', '1275571', '-1', '0132200001426000084', …]. Если «№» нет — номер из ссылки."""
+    for i, l in enumerate(lines):
+        if not l.startswith('№'):
+            continue
+        rest = l[1:].strip(' :\u00a0\t')
+        if rest and _FB_TOKEN.fullmatch(rest):
+            return rest, rest if re.fullmatch(r'\d{11,19}', rest) else ''  # «№ 12345» одним узлом — как раньше
+        toks = []
+        for x in lines[i + 1:i + 5]:
+            x = x.strip(' :\u00a0')
+            if not x:
+                continue
+            if not _FB_TOKEN.fullmatch(x):
+                break
+            toks.append(x)
+        if toks:
+            n = toks[0] + (toks[1] if len(toks) > 1 and re.fullmatch(r'-\d{1,4}', toks[1]) else '')
+            reg = next((x for x in toks if re.fullmatch(r'\d{11,19}', x)), '')
+            return n, reg
+        break
+    ids = re.findall(r'[/=](\d{4,})', href or '')
+    return (ids[-1] if ids else ''), ''
+
+
+def _fb_after(lines, prefix):
+    """Значение после заголовка («Организатор», «Дата окончания приёма заявок»): в том же узле после двоеточия
+    или в следующем непустом узле (узлы из одной пунктуации пропускаются)."""
+    for i, l in enumerate(lines):
+        if not l.startswith(prefix):
+            continue
+        tail = l[len(prefix):]
+        if ':' in tail and tail.split(':', 1)[1].strip():
+            return tail.split(':', 1)[1].strip()
+        for x in lines[i + 1:i + 4]:
+            if not _FB_PUNCT.match(x):
+                return x
+        return ''
+    return ''
+
+
+def _fb_price(lines):
+    pr = next((l for l in lines if re.search(r'\d[\d\s]*,\d\d\s*(RUB|₽)', l)), None)
+    if pr:
+        return num(pr)
+    # цена разбита на узлы: «48 758», «,», «40», «RUB»
+    m = re.search(r'(\d{1,3}(?:[ \u00a0]\d{3})*)\s*,\s*(\d\d)\s*(?:RUB|₽|руб)', ' '.join(lines))
+    return num(m[1].replace(' ', '').replace('\u00a0', '') + ',' + m[2]) if m else None
+
+
+def _fabrikant_parse(text):
+    soup = BeautifulSoup(text, 'html.parser')
+    out = []
+    for card in soup.select('div.rounded-lg.border'):
+        a = None
+        for sel in (FB_LINK, FB_LINK_WIDE):
+            links = card.select(sel)
+            a = next((x for x in links if x.get_text(strip=True)), None)
+            if a:
+                break
+        if not a:
+            links = card.select(FB_LINK) or card.select(FB_LINK_WIDE)
+            a = links[0] if links else None
+        if not a:
+            continue
+        lines = [x.strip() for x in card.find_all(string=True) if x.strip()]
+        after = lambda prefix: _fb_after(lines, prefix)
+        n, reg = _fb_number(lines, a.get('href'))
+        out.append(dict(n=n, eis=reg, t=' '.join(a.get_text().split()),  # подсветка слова — отдельный узел, пробелы сохраняем
+                        c=after('Организатор'), pr=_fb_price(lines),
+                        cur='RUB', d=ru_date(after('Дата окончания')), u=urljoin('https://www.fabrikant.ru', a.get('href')),
+                        pub=ru_date(after('Дата публикации') or after('Опубликовано') or after('Дата размещения'), '00:00'),
+                        law=next((l for l in lines if 'ФЗ' in l or 'Коммерч' in l), ''), m='Фабрикант'))
+    return out
+
+
 def fabrikant(s, kw, cu, inn):
     res = []
     for q in kw + cu:
-        soup = BeautifulSoup(get(s, 'https://www.fabrikant.ru/procedure/search/purchases?query=' + requests.utils.quote(q)).text, 'html.parser')
-        for card in soup.select('div.rounded-lg.border'):
-            a = card.select_one('a[href*="procedure/view"], a[href*="ProcedurePurchase"]')
-            if not a:
-                continue
-            lines = [x.strip() for x in card.find_all(string=True) if x.strip()]
-            def after(prefix):
-                for i, l in enumerate(lines):
-                    if l.startswith(prefix) and i + 1 < len(lines):
-                        return lines[i + 1]
-                return ''
-            numl = next((l for l in lines if l.startswith('№')), '')
-            pr = next((l for l in lines if re.search(r'\d[\d\s]*,\d\d\s*(RUB|₽)', l)), None)
-            res.append(dict(n=numl.replace('№', '').strip(), t=a.get_text(strip=True), c=after('Организатор'), pr=num(pr),
-                            cur='RUB', d=ru_date(after('Дата окончания')), u=urljoin('https://www.fabrikant.ru', a.get('href')),
-                            pub=ru_date(after('Дата публикации') or after('Опубликовано') or after('Дата размещения'), '00:00'),
-                            law=next((l for l in lines if 'ФЗ' in l or 'Коммерч' in l), ''), m='Фабрикант'))
+        if time_up():
+            break
+        res += _fabrikant_parse(get(s, 'https://www.fabrikant.ru/procedure/search/purchases?query=' + requests.utils.quote(q)).text)
         time.sleep(0.6)
     return res
 
@@ -441,7 +702,11 @@ def _roseltorg_parse(text):
 def roseltorg(s, kw, cu, inn):
     res = []
     for q in kw + cu + inn:
+        if time_up():
+            break
         for page in range(4):
+            if time_up():
+                break
             r = get(s, 'https://www.roseltorg.ru/procedures/search?' + urlencode({'query_field': q, 'page': page}))
             items = [x for x in _roseltorg_parse(r.text) if is_open(x['d'])]
             res += items
@@ -502,7 +767,11 @@ def _gpb_parse(text):
 def etpgpb(s, kw, cu, inn):
     res = []
     for q in kw + cu + inn:
+        if time_up():
+            break
         for page in range(1, 4):
+            if time_up():
+                break
             p = {'search': q, 'procedure[stage][0]': 'accepting', 'page': page, 'per': 50}
             r = get(s, 'https://etpgpb.ru/procedures/?' + urlencode(p))
             items = [x for x in _gpb_parse(r.text) if is_open(x['d'])]
@@ -539,6 +808,7 @@ PROBE = {
     'ЭТП ГПБ': 'https://etpgpb.ru/procedures/?search=%D1%80%D0%B5%D0%BA%D0%BB%D0%BE%D1%83%D0%B7%D0%B5%D1%80',
     'ЕИС': EIS + '/epz/order/extendedsearch/results.html?searchString=%D1%80%D0%B5%D0%BA%D0%BB%D0%BE%D1%83%D0%B7%D0%B5%D1%80&morphology=on&fz44=on&fz223=on&af=on&recordsPerPage=_10',
     'РусГидро': 'https://zakupki.rushydro.ru/',
+    'Фабрикант': 'https://www.fabrikant.ru/procedure/search/purchases?query=%D1%82%D1%80%D0%B0%D0%BD%D1%81%D1%84%D0%BE%D1%80%D0%BC%D0%B0%D1%82%D0%BE%D1%80',
 }
 
 
@@ -565,10 +835,14 @@ def _proto_links(html_text, base):
     return out[:6]
 
 
-def eis_result(s, number):
+def _past(deadline):
+    return bool(deadline) and time.time() > deadline
+
+
+def eis_result(s, number, deadline=None, tries=4):
     p = {'searchString': number, 'morphology': 'on', 'fz44': 'on', 'fz223': 'on', 'ppRf615': 'on', 'af': 'on', 'ca': 'on', 'pc': 'on',
          'pa': 'on', 'recordsPerPage': '_10', 'showLotsInfoHidden': 'false'}
-    soup = BeautifulSoup(get(s, EIS + '/epz/order/extendedsearch/results.html?' + urlencode(p)).text, 'html.parser')
+    soup = BeautifulSoup(get(s, EIS + '/epz/order/extendedsearch/results.html?' + urlencode(p), tries=tries).text, 'html.parser')
     b = soup.select_one('div.search-registry-entry-block')
     if not b:
         return {'stage': 'не найдена в ЕИС'}
@@ -582,6 +856,8 @@ def eis_result(s, number):
     for u in dict.fromkeys(pages):
         if u == card:
             continue
+        if _past(deadline):
+            break  # крайний срок прогона — отдаём то, что уже есть
         try:
             h = get(s, u, tries=1).text
         except Exception:
@@ -604,24 +880,27 @@ def eis_result(s, number):
     return res
 
 
-def page_result(s, url):
+def page_result(s, url, deadline=None, tries=2):
     """Площадки: ищем ссылки на протоколы на странице процедуры (работает там, где страница отдаётся без JavaScript)."""
-    h = get(s, url, tries=2).text
+    if _past(deadline):
+        return {'stage': '', 'protocols': []}
+    h = get(s, url, tries=tries).text
     return {'stage': '', 'protocols': _proto_links(h, url)}
 
 
-def result_for(s, t):
+def result_for(s, t, deadline=None, tries=4):
+    """Итоги закупки. deadline (time.time()): после него новые страницы не запрашиваются, возвращается собранное."""
     num_ = str(t.get('number') or '')
     if re.fullmatch(r'\d{11,19}', num_):
-        r = eis_result(s, num_)
-        if r.get('protocols') or not t.get('url'):
+        r = eis_result(s, num_, deadline, tries)
+        if r.get('protocols') or not t.get('url') or _past(deadline):
             return r
         try:
-            r2 = page_result(s, t['url'])
+            r2 = page_result(s, t['url'], deadline, min(tries, 2))
             r['protocols'] = r2['protocols']
         except Exception:
             pass
         return r
     if t.get('url'):
-        return page_result(s, t['url'])
+        return page_result(s, t['url'], deadline, min(tries, 2))
     return {'stage': 'нет ссылки на процедуру'}

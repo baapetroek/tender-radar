@@ -183,6 +183,7 @@ class Klod:
         except (OSError, ValueError):
             self.cache = {}
         self.stats = dict(title=0, deep_checked=0, deep_hit=0, cached=0, skipped_budget=0, errors=0)
+        self.deadline = None  # крайний срок (time.time()): после него глубокая проверка не начинается (skipped_budget)
         self.hosts = {}  # сайт -> [проверено, страница почти пустая, ссылок на файлы, файлов прочитано, проверка браузера]
 
     def set_priority(self, matcher):
@@ -259,7 +260,7 @@ class Klod:
         if c and time.time() - c.get('at', 0) < ttl:
             self.stats['cached'] += 1
             return (True, self._why(c['hit'], c.get('pos')), 3 + bonus) if c.get('hit') else (False, '', 0)
-        if self.stats['deep_checked'] >= self.max:
+        if self.stats['deep_checked'] >= self.max or self.late():
             self.stats['skipped_budget'] += 1
             return False, '', 0
         self.stats['deep_checked'] += 1
@@ -276,9 +277,35 @@ class Klod:
             return True, self._why(hit, pos), 3 + bonus
         return False, '', 0
 
+    def late(self):
+        return bool(self.deadline) and time.time() > self.deadline
+
     @staticmethod
     def _why(hit, pos):
         return 'в документации: ' + ', '.join(hit) + ((' · позиция: «' + ' | '.join(pos[:2]) + '»') if pos else '')
+
+    FILE_SECONDS = 30   # скачивание одного файла (вместе с чтением) не дольше, с
+    FILE_MAX = 6_000_000
+
+    def _download(self, url):
+        """Файл документации или None (не 200, больше FILE_MAX, дольше FILE_SECONDS)."""
+        t_end = time.time() + self.FILE_SECONDS
+        fr = self.s.get(url, timeout=(10, 10), stream=True)
+        try:
+            if fr.status_code != 200 or int(fr.headers.get('Content-Length') or 0) > self.FILE_MAX:
+                return None
+            buf = bytearray()
+            while len(buf) <= self.FILE_MAX:
+                if time.time() > t_end:
+                    log.info('Файл %s: скачивание дольше %d с — пропущен', url.split('?')[0][-80:], self.FILE_SECONDS)
+                    return None
+                chunk = fr.raw.read(65536, decode_content=True)
+                if not chunk:
+                    return bytes(buf)
+                buf += chunk
+            return None
+        finally:
+            fr.close()
 
     def deep(self, url):
         """-> (найденные группы, найденные строки/позиции). Страница лота, затем до 3 файлов ТЗ/спецификаций."""
@@ -289,6 +316,8 @@ class Klod:
         time.sleep(1)
         if anubis.is_challenge(r.text):  # ЕИС и другие сайты с «проверкой браузера»
             hs[4] += 1
+            if self.late():
+                raise TimeoutError('крайний срок прогона: проверку браузера не прохожу')
             ok, _info = anubis.solve(self.s, r)
             if ok:
                 r = self.s.get(url, timeout=20)
@@ -318,14 +347,11 @@ class Klod:
         need_docs = not hit or (self.sim and self.sim.ready)
         if need_docs:
             for _, label, h in sorted(links)[:3]:
-                if not h.startswith('https://'):
+                if not h.startswith('https://') or self.late():
                     continue
-                fr = self.s.get(h, timeout=30, stream=True)
+                data = self._download(h)
                 time.sleep(1)
-                if fr.status_code != 200 or int(fr.headers.get('Content-Length') or 0) > 6_000_000:
-                    continue
-                data = fr.raw.read(6_000_001, decode_content=True)
-                if len(data) > 6_000_000:
+                if data is None:
                     continue
                 name = label if label.lower().endswith(DOC_EXT) else h.split('?')[0]
                 doc = extract(name, data)[:400000]

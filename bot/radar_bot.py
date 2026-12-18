@@ -175,6 +175,7 @@ def to_tender(platform, it, tids, found):
         'region': it.get('reg') or '', 'url': it.get('u') or '', 'templateIds': tids, 'status': 'new', 'foundAt': found,
         'published': it.get('pub') or '',
         **({'agg': True} if it.get('agg') else {}),
+        **({'eis': it['eis']} if it.get('eis') else {}),
         **({'why': it['why']} if it.get('why') else {}),
         'kind': it.get('kind') or '', **({'ml': it['ml']} if it.get('ml') is not None else {}),
         'score': it.get('score') or 0, 'tier': 'exact' if (it.get('score') or 0) >= 3 else 'maybe',
@@ -184,6 +185,49 @@ def to_tender(platform, it, tids, found):
 NO_DEADLINE_DAYS = 60
 RUN_T0 = time.time()
 RUN_BUDGET = int(os.environ.get('RADAR_RUN_BUDGET_MIN', '38')) * 60  # служба: TimeoutStartSec=50min
+POLL_BUDGET = int(os.environ.get('RADAR_POLL_MIN', '30')) * 60  # опрос площадок; остальное до 50 мин — на обработку и отправку
+PLATFORM_SOFT_LIMIT = int(os.environ.get('RADAR_PLATFORM_SOFT_MIN', '15')) * 60  # мягкий лимит на площадку: дальше слова не перебираются
+PARALLEL_SOURCES = int(os.environ.get('RADAR_PARALLEL', '3'))  # площадки опрашиваются одновременно, у каждой своя сессия
+DEEP_DEADLINE = int(os.environ.get('RADAR_DEEP_END_MIN', '42')) * 60  # после этого (от старта прогона) Клод не начинает глубокую проверку
+POST_DEADLINE = int(os.environ.get('RADAR_POST_END_MIN', '43')) * 60  # после этого не начинаются проверки итогов и запросы геокодера; сохранение и push — всегда
+DEADLINES_DEFAULT = (30 * 60, 42 * 60, 43 * 60)
+
+
+def check_deadlines():
+    """Сроки должны идти по порядку: опрос < Клод <= итоги < 48 мин (служба убивает прогон на 50-й)."""
+    global POLL_BUDGET, DEEP_DEADLINE, POST_DEADLINE
+    if not (POLL_BUDGET < DEEP_DEADLINE <= POST_DEADLINE < 48 * 60):
+        log.warning('Сроки прогона заданы неверно (опрос %d, Клод %d, итоги %d мин; нужно опрос < Клод <= итоги < 48) — беру 30, 42, 43',
+                    POLL_BUDGET // 60, DEEP_DEADLINE // 60, POST_DEADLINE // 60)
+        POLL_BUDGET, DEEP_DEADLINE, POST_DEADLINE = DEADLINES_DEFAULT
+        return False
+    return True
+
+
+def late(limit):
+    return time.time() - RUN_T0 > limit
+
+
+def dedupe(fresh, tracked=(), marked=()):
+    """Удаление дублей (после того как добавлены прежние закупки не ответивших и неполных площадок):
+    - чужие закупки ТЭК-Торг (bi_*), если та же закупка есть из ЕИС, — оставляем ЕИС;
+    - 223-ФЗ: одна закупка в ЕИС и на площадке (номер или реестровый номер eis) — оставляем ссылку на площадку.
+    Закупки с пометками и отслеживаемые не удаляются. Возвращает число удалённых."""
+    keep = set(tracked) | set(marked)
+    eis_numbers = {t.get('number') for t in fresh.values() if t.get('platform') == 'ЕИС'}
+    gone = [k for k, t in fresh.items() if t.get('agg') and t.get('number') in eis_numbers and k not in keep]
+    for k in gone:
+        del fresh[k]
+    etp_numbers = set()
+    for t in fresh.values():
+        if t.get('platform') != 'ЕИС':
+            etp_numbers |= {t.get('number'), t.get('eis')}
+    etp_numbers.discard(None)
+    etp_numbers.discard('')
+    gone2 = [k for k, t in fresh.items() if t.get('platform') == 'ЕИС' and t.get('number') in etp_numbers and k not in keep]
+    for k in gone2:
+        del fresh[k]
+    return len(gone) + len(gone2)
 
 
 def stale_no_deadline(pub):
@@ -439,25 +483,46 @@ def run(a, slug, logfile=None):
     want = prev_skip + [x for x in want if x not in prev_skip]
     stamp = now()
     fresh, ok, failed, stats, errors = {}, [], [], {}, {}
-    skipped = []
+    skipped, partial = [], []
     foreign = stale = 0
+    # Площадки опрашиваются параллельно (PARALLEL_SOURCES потоков); сопоставление с шаблонами и Клод — после, в этом
+    # потоке и в прежнем порядке want, поэтому порядок и формат итоговых данных прежние.
+    # Служба убивает прогон через 50 мин — без сохранения. Опрос ограничен POLL_BUDGET: площадку, которая не началась
+    # или не закончилась к сроку, пропускаем (в следующий раз она первая); начатая останавливается по мягкому лимиту
+    # площадки (собранное берём, прежние закупки сохраняем) или по лимиту опроса (собранное берём, площадка — в skipped).
     for name in want:
-        fn = S.SOURCES.get(name)
-        if not fn:
+        if name not in S.SOURCES:
             log.warning('Неизвестная площадка %s', name)
+    check_deadlines()
+    got = S.collect([x for x in want if x in S.SOURCES], kw, cu, inn, run_end=RUN_T0 + min(POLL_BUDGET, RUN_BUDGET),
+                    soft=PLATFORM_SOFT_LIMIT, workers=PARALLEL_SOURCES)
+    if klod:
+        klod.deadline = RUN_T0 + DEEP_DEADLINE
+    part_why = {}
+    for name in want:
+        if name not in got:
             continue
-        if time.time() - RUN_T0 > RUN_BUDGET:  # служба убивает прогон через 50 мин — без сохранения; лучше пропустить площадку
-            skipped.append(name)
+        g = got[name]
+        if g[0] == 'skip':
+            if name not in skipped:
+                skipped.append(name)
             continue
-        t0 = time.time()
-        try:
-            raw = fn(S.session(), kw, cu, inn)
-        except Exception as e:
+        if g[0] == 'err':
+            e = g[1]
             log.error('%s: ошибка %s', name, e)
             errors[name] = str(e)
-            log.info(traceback.format_exc(limit=4))
+            log.info(g[2])
             failed.append(name)
             continue
+        raw, why_part, secs, cut = g[1], g[2], g[3], g[4]
+        if cut:
+            skipped.append(name)
+            log.warning('%s: остановлена по лимиту опроса — собранное берём, прежние закупки сохраняются, в следующий раз пойдёт первой', name)
+        elif why_part:
+            partial.append(name)
+            part_why[name] = why_part
+            log.warning('%s: собрано не всё (%s) — прежние закупки площадки сохраняются', name, why_part)
+        t0 = time.time() - secs
         n = 0
         for it in raw:
             if not it.get('n') or not S.is_open(it.get('d')):
@@ -507,38 +572,36 @@ def run(a, slug, logfile=None):
                 t['templateIds'] = sorted(set(t['templateIds']) | set(fresh.get(t['id'], {}).get('templateIds', [])))
             fresh[t['id']] = t
             n += 1
-        ok.append(name)
+        if not cut:
+            ok.append(name)
         stats[name] = n
         log.info('%s: получено %d, подходит %d (%.0f с)', name, len(raw), n, time.time() - t0)
 
     if skipped:
-        log.warning('Лимит времени прогона (%d мин): пропущены %s — их прежние закупки сохранены, в следующий раз пойдут первыми',
-                    RUN_BUDGET // 60, ', '.join(skipped))
+        log.warning('Лимит опроса площадок (%d мин): пропущены %s — их прежние закупки сохранены, в следующий раз пойдут первыми',
+                    min(POLL_BUDGET, RUN_BUDGET) // 60, ', '.join(skipped))
     if klod:
         klod.save()
         log.info('Дилерство_Клод: %s', ', '.join(f'{k}={v}' for k, v in klod.stats.items()))
-    for name, keys in S.SAMPLE_KEYS.items():
-        log.info('Поля %s: %s', name, ', '.join(keys)[:1500])
-    if S.TT_SECTIONS:
-        log.info('Разделы ТЭК-Торг: %s', '; '.join(f'{k} {v[0]}' + (f' (etp: {v[1]})' if v[1] else '') for k, v in S.TT_SECTIONS.items())[:1500])
-    # Чужие закупки, которые ТЭК-Торг только показывает (bi_*): если та же закупка есть из ЕИС — оставляем ЕИС
-    eis_numbers = {t['number'] for t in fresh.values() if t['platform'] == 'ЕИС'}
-    for k in [k for k, t in fresh.items() if t.get('agg') and t['number'] in eis_numbers and k not in tracked and k not in marked]:
-        del fresh[k]
-    # Дубли 223-ФЗ: одна закупка в ЕИС и на площадке — оставляем ссылку на площадку
-    etp_numbers = {t['number'] for t in fresh.values() if t['platform'] != 'ЕИС'}
-    for k in [k for k, t in fresh.items() if t['platform'] == 'ЕИС' and t['number'] in etp_numbers]:
-        del fresh[k]
-
+    try:  # копии словарей: зависший поток площадки может ещё писать в них
+        for name, keys in dict(S.SAMPLE_KEYS).items():
+            log.info('Поля %s: %s', name, ', '.join(keys)[:1500])
+        tts = dict(S.TT_SECTIONS)
+        if tts:
+            log.info('Разделы ТЭК-Торг: %s', '; '.join(f'{k} {v[0]}' + (f' (etp: {v[1]})' if v[1] else '') for k, v in tts.items())[:1500])
+    except Exception as e:
+        log.warning('Журнал полей площадок не записан: %s', e)
     # Площадки, которые сейчас не ответили, — сохраняем их прошлые закупки; отслеживаемые храним всегда
     kept = 0
     for t in old.get('tenders', []):
         if t['id'] not in tracked and t['id'] not in marked and foreign_reason(t):
             foreign += 1
             continue  # только Россия; закупки с пометками пользователя не трогаем
-        if t['id'] not in fresh and (t['id'] in tracked or ((t.get('platform') not in ok) and still_relevant(t))):
+        if t['id'] not in fresh and (t['id'] in tracked or ((t.get('platform') not in ok or t.get('platform') in partial) and still_relevant(t))):
             fresh[t['id']] = t
             kept += 1
+    # дубли — после возврата прежних закупок, иначе у неполной площадки они вернулись бы через kept
+    dedupe(fresh, tracked, marked)
     for t in fresh.values():
         if t['id'] in tracked:
             t['pinned'] = True
@@ -551,6 +614,9 @@ def run(a, slug, logfile=None):
     s_res = S.session()
     for t in sorted((fresh[i] for i in tracked if i in fresh), key=lambda t: t.get('deadline') or ''):
         if checked >= MAX_RESULT_CHECKS:
+            break
+        if late(POST_DEADLINE):
+            log.warning('Итоги: крайний срок прогона (%d мин) — остальные проверю в следующий раз', POST_DEADLINE // 60)
             break
         r = t.get('result') or {}
         if S.is_open(t.get('deadline')):
@@ -572,7 +638,7 @@ def run(a, slug, logfile=None):
                 pass
         checked += 1
         try:
-            nr = S.result_for(s_res, t)
+            nr = S.result_for(s_res, t, deadline=RUN_T0 + POST_DEADLINE, tries=2)
         except Exception as e:
             log.warning('Итоги %s: %s', t['id'], e)
             nr = {'stage': r.get('stage', ''), 'protocols': r.get('protocols', [])}
@@ -593,10 +659,12 @@ def run(a, slug, logfile=None):
         log.info('Итоги: проверено %d, отправлено протоколов %d', checked, sent)
 
     tenders = sorted(fresh.values(), key=lambda t: t.get('deadline') or '9999')
+    notified = (old.get('meta') or {}).get('notified') or {}
     if not a.dry_run:
         try:
             tgbot.remind(tenders, items, stamp)
-            tgbot.report_failures(failed, errors, (old.get('meta') or {}).get('failed'))
+            notified = tgbot.report_failures(failed, errors, (old.get('meta') or {}).get('failed'),
+                                             partial=part_why, old_partial=(old.get('meta') or {}).get('partial'), notified=notified)
         except Exception as e:
             log.warning('Telegram: %s', e)
     located = addressed = 0
@@ -604,6 +672,9 @@ def run(a, slug, logfile=None):
     for t in tenders:  # регион и город для карты на сайте; если в названии есть адрес — точка по адресу
         g = locate(t)
         addr = extract_addr(t.get('title'))
+        if addr and not gc.down and late(POST_DEADLINE):
+            gc.down = True  # после крайнего срока — только кэш геокодера, новых запросов нет
+            log.warning('Геокодер: крайний срок прогона (%d мин) — новые адреса не ищу, беру только из кэша', POST_DEADLINE // 60)
         if addr:
             p = gc.lookup(addr, g['region'] if g else '')
             if p:
@@ -622,7 +693,8 @@ def run(a, slug, logfile=None):
              located, len(tenders), addressed, gc.new, gc.hits)
     new_count = sum(1 for t in tenders if t['id'] not in old_by_id)
     data = {'templates': templates, 'tenders': tenders,
-            'meta': {'lastRun': stamp, 'source': ', '.join(ok), 'failed': failed, 'skipped': skipped, 'stats': stats, 'robot': 'vps'}}
+            'meta': {'lastRun': stamp, 'source': ', '.join(ok), 'failed': failed, 'skipped': skipped, 'partial': partial, 'stats': stats,
+                     'notified': notified, 'robot': 'vps'}}
     if not tenders and not ok:
         sys.exit('Ни одна площадка не ответила — данные не трогаю')
     out = os.path.join(repo, 'data.enc.json')

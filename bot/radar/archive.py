@@ -95,7 +95,8 @@ def search_number(sources, num, budget=12):
         return [('ЕИС', it) for it in sources.eis_any_stage(sources.session(), num) if it.get('n') == num]
 
     def one(name, fn):
-        return [(name, it) for it in fn(sources.session(), [num], [], []) if str(it.get('n') or '').strip() == num]
+        return [(name, it) for it in fn(sources.session(), [num], [], [])
+                if str(it.get('n') or '').strip() == num or str(it.get('eis') or '').strip() == num]
 
     ex = cf.ThreadPoolExecutor(max_workers=len(sources.SOURCES))
     futs = {ex.submit(eis): 'ЕИС'}

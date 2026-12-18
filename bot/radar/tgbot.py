@@ -8,7 +8,7 @@
 Пометки меняются в state.enc.json через GitHub API (как это делает сайт): у пункта ставится updatedAt,
 сайт при синхронизации берёт более позднюю правку — бот и сайт друг друга не затирают.
 """
-import base64, datetime, fcntl, json, logging, os, re
+import base64, datetime, fcntl, json, logging, os, re, time
 import requests
 
 from .crypto import decrypt_obj, encrypt_obj
@@ -574,8 +574,27 @@ def remind(tenders, items, stamp):
         log.info('Напоминания о сроке подачи: %d', sent)
 
 
-def report_failures(failed, errors, old_failed):
-    newly = [f for f in failed if f not in (old_failed or [])]
+NOTIFY_EVERY = 24 * 3600  # по одной площадке — не чаще раза в сутки
+QUIET = ('мягкий лимит площадки',)  # причины неполноты, о которых не пишем
+
+
+def report_failures(failed, errors, old_failed, partial=None, old_partial=None, notified=None, now=None):
+    """Сообщить в служебную группу о новых сбоях: площадки перестали отвечать или собраны не полностью
+    (partial: {площадка: причина}). Площадка «новая», если её не было ни в old_failed, ни в old_partial; по причине
+    «мягкий лимит площадки» не пишем; по одной площадке — не чаще раза в NOTIFY_EVERY.
+    notified — {площадка: время последнего сообщения (с)} из meta; возвращается обновлённый словарь."""
+    now = time.time() if now is None else now
+    notified = {k: v for k, v in (notified or {}).items() if isinstance(v, (int, float)) and now - v < NOTIFY_EVERY}
+    before = set(old_failed or []) | set(old_partial or [])
+    fresh = lambda f: f not in before and f not in notified
+    newly = [f for f in failed if fresh(f)]
+    part = [f for f, why in (partial or {}).items() if fresh(f) and f not in failed and not any(q in why for q in QUIET)]
+    msg = []
     if newly:
-        say('Робот: перестали отвечать площадки — ' + '; '.join(f'{f} ({errors.get(f, "ошибка")[:120]})' for f in newly) +
-            '.\nОстальные площадки обновлены. Если повторится — разберусь по журналу.')
+        msg.append('перестали отвечать площадки — ' + '; '.join(f'{f} ({errors.get(f, "ошибка")[:120]})' for f in newly))
+    if part:
+        msg.append('собрано не полностью: ' + '; '.join(f'{f} ({partial[f][:120]})' for f in part))
+    if msg and say('Робот: ' + '.\n'.join(msg) + '.\nОстальные площадки обновлены. Если повторится — разберусь по журналу.'):
+        for f in newly + part:
+            notified[f] = int(now)
+    return notified

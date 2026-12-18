@@ -5,7 +5,7 @@ SHA-256(randomData + nonce) начинается с нужного числа н
 /.within.website/x/cmd/anubis/api/pass-challenge. Сайт ставит cookie на несколько дней;
 cookie сохраняется в RADAR_BASE/anubis-cookies.json, чтобы не решать проверку на каждом прогоне.
 Ссылки-ловушки (honeypot) со страницы не открываются. Разрешено пользователем 16.12.2026."""
-import hashlib, json, logging, os, re, time
+import hashlib, json, logging, os, re, tempfile, threading, time
 from urllib.parse import urlsplit
 
 log = logging.getLogger('radar')
@@ -37,8 +37,16 @@ def load(s):
         log.warning('Cookie проверки браузера не прочитаны: %s', e)
 
 
+_save_lock = threading.Lock()  # площадки опрашиваются параллельно: файл cookie пишет один поток за раз
+
+
 def save(s, host):
     """Сохранить cookie сайта host (вместе с прежними cookie других сайтов)."""
+    with _save_lock:
+        _save(s, host)
+
+
+def _save(s, host):
     host = host.split(':')[0].lstrip('.')
     old = []
     try:
@@ -48,15 +56,24 @@ def save(s, host):
         pass
     keep = old + [dict(name=c.name, value=c.value, domain=c.domain, path=c.path, expires=c.expires)
                   for c in s.cookies if host.endswith(c.domain.lstrip('.'))]
+    tmp = None
     try:
         path = _cookie_file()
-        tmp = path + '.tmp'
-        with open(tmp, 'w', encoding='utf-8') as f:
+        # уникальное имя: тот же файл пишет и бот (другой процесс)
+        fd, tmp = tempfile.mkstemp(prefix='.anubis-cookies.', suffix='.tmp', dir=os.path.dirname(path) or '.')
+        with os.fdopen(fd, 'w', encoding='utf-8') as f:
             json.dump(keep, f)
         os.chmod(tmp, 0o600)
         os.replace(tmp, path)
+        tmp = None
     except Exception as e:
         log.warning('Cookie проверки браузера не сохранены: %s', e)
+    finally:
+        if tmp:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
 
 
 def pow_solve(data, difficulty, limit=MAX_SECONDS):
