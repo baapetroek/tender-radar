@@ -1,26 +1,38 @@
-2026-12-18 14:01:09,103 INFO Пометки: отслеживается 1 закупок
-2026-12-18 14:01:09,111 INFO Образцы для поиска похожих: 0
-2026-12-18 14:01:09,127 INFO Обучение на пометках: нужных 34, ненужных 26 (включено)
-2026-12-18 14:01:10,926 INFO Логины площадок: 22 записей: Фабрикант 2, Росэлторг 2, Газпром нефть 1, ТМК 1, ТЭК-Торг 1, Комита 1, МЦУ (tender.mcy-1.ru) 1, Tender.Pro 1, АО Теласи 1, Теласи закупки 1, B2B-Center 1, МТС закупки 1, ЭТП torgi82 1, ЭТП РФ (safe223) 1, ФосАгро 1, Березка (agregatoreat.ru) 1, Bicotender 1, onlinecontract.ru 1, ЭЛТОРГ-ЗАКУПКИ 1, Bidzaar 1
-2026-12-18 14:01:10,932 INFO Шаблонов: 17, запросов: ключевые слова 88, заказчики 63, ИНН 67
-2026-12-18 14:04:49,072 INFO Глубокая проверка ЭТП ГПБ:32616727159: ConnectionError
-2026-12-18 14:04:50,834 INFO Глубокая проверка ЭТП ГПБ:32616225321: ConnectionError
-2026-12-18 14:04:52,561 INFO Глубокая проверка ЭТП ГПБ:32616354215: ConnectionError
-2026-12-18 14:06:40,846 INFO Глубокая проверка ЭТП ГПБ:ГП636845: ConnectionError
-2026-12-18 14:06:42,528 INFO Глубокая проверка ЭТП ГПБ:32616666278: ConnectionError
-2026-12-18 14:15:09,752 INFO Глубокая проверка ЭТП ГПБ:32616726106: ConnectionError
-2026-12-18 14:15:11,347 INFO Глубокая проверка ЭТП ГПБ:ГП536846: ConnectionError
-2026-12-18 14:16:26,270 INFO Глубокая проверка ЭТП ГПБ:32616729720: ConnectionError
-2026-12-18 14:16:34,315 INFO ЭТП ГПБ: получено 2881, подходит 159 (923 с)
-2026-12-18 14:16:39,382 INFO zakupki.gov.ru: проверка браузера пройдена за 4.9 с (fast, сложность 5)
-2026-12-18 14:21:39,579 INFO zakupki.gov.ru: проверка браузера пройдена за 0.2 с (fast, сложность 5)
-2026-12-18 14:24:55,551 INFO ЕИС: получено 4988, подходит 863 (501 с)
-2026-12-18 14:30:00,811 INFO ТЭК-Торг: получено 7443, подходит 346 (305 с)
-2026-12-18 14:31:38,833 INFO РАД: получено 684, подходит 253 (98 с)
-2026-12-18 14:33:11,442 INFO B2B-Center: получено 432, подходит 95 (93 с)
-2026-12-18 14:33:30,730 INFO Bidzaar: получено 2412, подходит 8 (19 с)
-2026-12-18 14:33:54,903 ERROR Tender.Pro: ошибка HTTP 503
-2026-12-18 14:33:54,911 INFO Traceback (most recent call last):
+2026-12-18 16:01:09,108 INFO Пометки: отслеживается 1 закупок
+2026-12-18 16:01:09,116 INFO Образцы для поиска похожих: 0
+2026-12-18 16:01:09,126 INFO Обучение на пометках: нужных 32, ненужных 25 (включено)
+2026-12-18 16:01:10,901 INFO Логины площадок: 22 записей: Фабрикант 2, Росэлторг 2, Газпром нефть 1, ТМК 1, ТЭК-Торг 1, Комита 1, МЦУ (tender.mcy-1.ru) 1, Tender.Pro 1, АО Теласи 1, Теласи закупки 1, B2B-Center 1, МТС закупки 1, ЭТП torgi82 1, ЭТП РФ (safe223) 1, ФосАгро 1, Березка (agregatoreat.ru) 1, Bicotender 1, onlinecontract.ru 1, ЭЛТОРГ-ЗАКУПКИ 1, Bidzaar 1
+2026-12-18 16:01:10,906 INFO Шаблонов: 17, запросов: ключевые слова 88, заказчики 63, ИНН 67
+2026-12-18 16:01:13,573 INFO zakupki.gov.ru: проверка браузера пройдена за 2.5 с (fast, сложность 5)
+2026-12-18 16:04:30,344 ERROR ЕИС: ошибка 403 Client Error: Forbidden for url: https://zakupki.gov.ru/epz/order/extendedsearch/results.html?searchString=%D1%82%D1%81%D0%BB&morphology=on&search-filter=%D0%94%D0%B0%D1%82%D0%B5+%D1%80%D0%B0%D0%B7%D0%BC%D0%B5%D1%89%D0%B5%D0%BD%D0%B8%D1%8F&pageNumber=1&sortDirection=false&recordsPerPage=_50&showLotsInfoHidden=false&sortBy=UPDATE_DATE&fz44=on&fz223=on&ppRf615=on&af=on&currencyIdGeneral=-1
+2026-12-18 16:04:30,354 INFO Traceback (most recent call last):
+  File "/opt/tender-radar/code/bot/radar_bot.py", line 454, in run
+    raw = fn(S.session(), kw, cu, inn)
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/tender-radar/releases/23922d386252bfe69ccd4206ef4fa4ca64ffcda5/bot/radar/sources.py", line 240, in eis
+    items = _eis_page(s, q, page)
+            ^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/tender-radar/releases/23922d386252bfe69ccd4206ef4fa4ca64ffcda5/bot/radar/sources.py", line 203, in _eis_page
+    r = get(s, EIS + '/epz/order/extendedsearch/results.html?' + urlencode(p))
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/tender-radar/releases/23922d386252bfe69ccd4206ef4fa4ca64ffcda5/bot/radar/sources.py", line 73, in get
+    raise requests.HTTPError(f'403 Client Error: Forbidden for url: {url}')
+requests.exceptions.HTTPError: 403 Client Error: Forbidden for url: https://zakupki.gov.ru/epz/order/extendedsearch/results.html?searchString=%D1%82%D1%81%D0%BB&morphology=on&search-filter=%D0%94%D0%B0%D1%82%D0%B5+%D1%80%D0%B0%D0%B7%D0%BC%D0%B5%D1%89%D0%B5%D0%BD%D0%B8%D1%8F&pageNumber=1&sortDirection=false&recordsPerPage=_50&showLotsInfoHidden=false&sortBy=UPDATE_DATE&fz44=on&fz223=on&ppRf615=on&af=on&currencyIdGeneral=-1
+
+2026-12-18 16:19:22,563 INFO Глубокая проверка ТЭК-Торг:ЗП26121785: HTTPError
+2026-12-18 16:19:24,226 INFO Глубокая проверка ТЭК-Торг:ИР612286: HTTPError
+2026-12-18 16:19:26,343 INFO Глубокая проверка ТЭК-Торг:ЗП2612475: HTTPError
+2026-12-18 16:19:28,085 INFO Глубокая проверка ТЭК-Торг:ЗП26121155: HTTPError
+2026-12-18 16:19:30,033 INFO Глубокая проверка ТЭК-Торг:ЗП26111706: HTTPError
+2026-12-18 16:19:32,325 INFO Глубокая проверка ТЭК-Торг:ЗП26122359: HTTPError
+2026-12-18 16:19:34,315 INFO Глубокая проверка ТЭК-Торг:ЗП2612648: HTTPError
+2026-12-18 16:19:35,933 INFO Глубокая проверка ТЭК-Торг:ЗП26122384: HTTPError
+2026-12-18 16:20:58,238 INFO ТЭК-Торг: получено 7448, подходит 345 (988 с)
+2026-12-18 16:22:35,836 INFO РАД: получено 684, подходит 253 (98 с)
+2026-12-18 16:24:16,527 INFO B2B-Center: получено 432, подходит 96 (101 с)
+2026-12-18 16:24:33,367 INFO Bidzaar: получено 2383, подходит 8 (17 с)
+2026-12-18 16:24:57,578 ERROR Tender.Pro: ошибка HTTP 503
+2026-12-18 16:24:57,582 INFO Traceback (most recent call last):
   File "/opt/tender-radar/code/bot/radar_bot.py", line 454, in run
     raw = fn(S.session(), kw, cu, inn)
           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -31,15 +43,16 @@
     raise requests.HTTPError(f'HTTP {r.status_code}')
 requests.exceptions.HTTPError: HTTP 503
 
-2026-12-18 14:36:44,804 INFO Фабрикант: получено 338, подходит 0 (170 с)
-2026-12-18 14:48:49,729 INFO Росэлторг: получено 2558, подходит 496 (725 с)
-2026-12-18 14:48:49,742 INFO Дилерство_Клод: title=922, deep_checked=40, deep_hit=10, cached=939, skipped_budget=1685, errors=8, design=609, service=29, okpd=15, kv_out=4, hosts=etpgpb.ru 40 (пустых 0, ссылок 220, файлов 62)
-2026-12-18 14:48:49,742 INFO Поля ТЭК-Торг: dates{dateBeginRegistration,dateEndFirstPartsReview,dateEndRegistration,datePublished}, etp, geoPoints, id, inn, kpp, okpd2, okved2, organizerName, registryNumber, remoteId, sectionAlias, securityDepositEnabled, smallBiz, statusLots, statusName, subsectionAlias, sumPrice, timeToEndRegistration, title, typeCustomName, typeName
-2026-12-18 14:48:49,743 INFO Поля РАД: currencyCode, customerOkato, customerOkatoCode, demandEndDate{date,time,timezone}, eisNumber, etpNumber, isCloseOffer, isDeposit, isElectronicOffer, isJointOffer, isOnlyForAuthorizedUser, isOnlyForInvitedUser, isOnlyRadMarket, isPurchaseInESSMSP, isQuantityUndefinable, isSmsp, isSubcontractor, lotNumber, offerType, offerUuid, organizationOkatoCode, organizationShortTitle, organizationTitle, price, priceInfo, publicationDate{date,time,timezone}, purchaseCategory, purchaseCategoryCode, purchaseMethod, regionOkato, regionOkatoCode, sectionCode, status, statusGroup, title, titleOffer, uuid
-2026-12-18 14:48:49,743 INFO Поля B2B-Center: additional_stage, date_actual, date_published, description, is_favorite, is_participant, is_recommended, is_simple_purchase, org_name_short, org_name_url, price, region, regions_count, snippet, sphinx_id, tags, tags_list, time_rest, trade_id, url, volume{count,type,units}
-2026-12-18 14:48:49,743 INFO Поля Bidzaar: acceptanceEndDate, companyId, companyName, deliveryAddresses, favorite, finishDate, id, name, number, openType, participantBusinessStatus, procedureType, publishDate, status, tradingType
-2026-12-18 14:48:49,745 INFO Разделы ТЭК-Торг: bi_223fz 1235 (etp: АКЦИОНЕРНОЕ ОБЩЕСТВО «РОССИЙСКИЙ АУКЦИОННЫЙ ДОМ»); bi_44fz 258 (etp: BI 44ФЗ); 44fz 306; zakupki 1911; sale_arrest 3; rosnefttkp 98; market 482; nornikel 194 (etp: Норникель); ncm 1686 (etp: НЦМиКЦ); interrao 620; irkutskoil_pko 3 (etp: Иркутская нефтяная компания (ИНК) ПКО); sale 586; irkutskoil 4 (etp: Иркутская нефтяная компания (ИНК)); rosneft 48; sale178 9
-2026-12-18 14:48:49,768 INFO Итоги: проверено 0, отправлено протоколов 0
-2026-12-18 14:48:51,030 INFO Регион определён у 608 из 658 закупок; по адресу из названия — 5 (геокодер: новых запросов 0, из кэша 40)
-2026-12-18 14:48:52,901 INFO Архив завершённых: 866 (новых 23)
-2026-12-18 14:48:52,902 INFO Итого 658 закупок (новых 20, сохранено со старых площадок 21, отброшено не из России 209, старых без срока подачи 1177). Не ответили: Tender.Pro
+2026-12-18 16:27:48,558 INFO Фабрикант: получено 338, подходит 0 (171 с)
+2026-12-18 16:39:50,292 INFO Росэлторг: получено 2567, подходит 496 (722 с)
+2026-12-18 16:39:50,294 WARNING Лимит времени прогона (38 мин): пропущены ЭТП ГПБ — их прежние закупки сохранены, в следующий раз пойдут первыми
+2026-12-18 16:39:50,305 INFO Дилерство_Клод: title=505, deep_checked=40, deep_hit=4, cached=327, skipped_budget=920, errors=8, design=273, okpd=12, kv_out=4, service=13, hosts=zakupki.gov.ru 31 (пустых 0, ссылок 31, файлов 28, проверка 1); www.tektorg.ru 9 (пустых 0, ссылок 7, файлов 3)
+2026-12-18 16:39:50,305 INFO Поля ТЭК-Торг: dates{dateBeginRegistration,dateEndFirstPartsReview,dateEndRegistration,datePublished}, etp, geoPoints, id, inn, kpp, okpd2, okved2, organizerName, registryNumber, remoteId, sectionAlias, securityDepositEnabled, smallBiz, statusLots, statusName, subsectionAlias, sumPrice, timeToEndRegistration, title, typeCustomName, typeName
+2026-12-18 16:39:50,306 INFO Поля РАД: currencyCode, customerOkato, customerOkatoCode, demandEndDate{date,time,timezone}, eisNumber, etpNumber, isCloseOffer, isDeposit, isElectronicOffer, isJointOffer, isOnlyForAuthorizedUser, isOnlyForInvitedUser, isOnlyRadMarket, isPurchaseInESSMSP, isQuantityUndefinable, isSmsp, isSubcontractor, lotNumber, offerType, offerUuid, organizationOkatoCode, organizationShortTitle, organizationTitle, price, priceInfo, publicationDate{date,time,timezone}, purchaseCategory, purchaseCategoryCode, purchaseMethod, regionOkato, regionOkatoCode, sectionCode, status, statusGroup, title, titleOffer, uuid
+2026-12-18 16:39:50,306 INFO Поля B2B-Center: additional_stage, date_actual, date_published, description, is_favorite, is_participant, is_recommended, is_simple_purchase, org_name_short, org_name_url, price, region, regions_count, snippet, sphinx_id, tags, tags_list, time_rest, trade_id, url, volume{count,type,units}
+2026-12-18 16:39:50,307 INFO Поля Bidzaar: acceptanceEndDate, companyId, companyName, deliveryAddresses, favorite, finishDate, id, name, number, openType, participantBusinessStatus, procedureType, publishDate, status, tradingType
+2026-12-18 16:39:50,308 INFO Разделы ТЭК-Торг: bi_223fz 1235 (etp: АКЦИОНЕРНОЕ ОБЩЕСТВО «РОССИЙСКИЙ АУКЦИОННЫЙ ДОМ»); bi_44fz 258 (etp: BI 44ФЗ); 44fz 308; zakupki 1910; sale_arrest 3; rosnefttkp 98; market 482; nornikel 194 (etp: Норникель); ncm 1688 (etp: НЦМиКЦ); interrao 622; irkutskoil_pko 3 (etp: Иркутская нефтяная компания (ИНК) ПКО); sale 585; irkutskoil 4 (etp: Иркутская нефтяная компания (ИНК)); rosneft 48; sale178 10
+2026-12-18 16:39:50,331 INFO Итоги: проверено 0, отправлено протоколов 0
+2026-12-18 16:39:53,176 INFO Регион определён у 637 из 687 закупок; по адресу из названия — 5 (геокодер: новых запросов 0, из кэша 40)
+2026-12-18 16:39:54,926 INFO Архив завершённых: 839 (новых 1)
+2026-12-18 16:39:54,928 INFO Итого 687 закупок (новых 30, сохранено со старых площадок 249, отброшено не из России 199, старых без срока подачи 946). Не ответили: ЕИС, Tender.Pro
