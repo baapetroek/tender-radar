@@ -9,7 +9,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Golos+Text:wght@400;500;600;700&family=Unbounded:wght@500;600&display=swap" rel="stylesheet">
 <meta name="theme-color" content="#ffffff">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://tile.openstreetmap.org https://tiles.openfreemap.org; connect-src 'self' https://api.github.com https://generativelanguage.googleapis.com https://tiles.openfreemap.org https://script.google.com https://script.googleusercontent.com; worker-src 'self' blob:; child-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://tile.openstreetmap.org https://tiles.openfreemap.org; connect-src 'self' https://api.github.com https://generativelanguage.googleapis.com https://tiles.openfreemap.org https://script.google.com/macros/s/AKfycbz93SGgkWJcMuXFEKm8NvJGNnlkhiNOW1eFiElFC4V-_c05Pzw50TDpAIDb9sO5R1CDVA/exec https://script.googleusercontent.com; worker-src 'self' blob:; child-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
 <script>try{const th=localStorage.getItem("radar-theme-v1");if(th==="light"||th==="dark")document.documentElement.dataset.theme=th}catch{}</script>
 <style>
 :root{color-scheme:light dark;
@@ -1085,7 +1085,7 @@ try{ghTok=localStorage.getItem(GHK)||""}catch{}
 /* запись без токена: ретранслятор. Сайт подписывает запрос ключом relayKey (из пароля сайта) и отправляет в веб-приложение
    Google (bot/apps-script/radar.gs, doPost) → очередь в закрытом репозитории → сервер проверяет подпись, пишет файл в tender-radar
    и итог в relay-status.json (id, ok, st, sha). RELAY_URL пустой — переходный режим: запись только с токеном GitHub. */
-const RELAY_URL="";
+const RELAY_URL="https://script.google.com/macros/s/AKfycbz93SGgkWJcMuXFEKm8NvJGNnlkhiNOW1eFiElFC4V-_c05Pzw50TDpAIDb9sO5R1CDVA/exec";
 /*relay-core*/
 const RELAY_ITER=600000;
 async function relayDerive(pw,saltB64){const s=Uint8Array.from(atob(saltB64),c=>c.charCodeAt(0)),t=new TextEncoder().encode("|relay"),salt=new Uint8Array(s.length+t.length);salt.set(s);salt.set(t,s.length);
