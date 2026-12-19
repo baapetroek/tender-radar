@@ -230,6 +230,9 @@ def status_text(data, running):
     if st:
         lines.append('По площадкам: ' + ', '.join(f'{k} {v}' for k, v in st.items()) + '.')
     lines.append('Не ответили: ' + (', '.join(m.get('failed') or []) or 'нет') + '.')
+    off = m.get('disabled') or {}
+    if off:
+        lines.append('Отключены: ' + ', '.join(f'{k} ({v})' for k, v in off.items()) + '.')
     nr = next_run()
     if nr:
         lines.append('Следующий прогон: ' + nr.strftime('%d.%m в %H:%M') + ' МСК.')

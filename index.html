@@ -406,7 +406,7 @@ button.stat[data-q=all][aria-pressed=true]{box-shadow:none;border-color:var(--li
   <div id="mapWrap" class="mapw" hidden><div id="map" role="region" aria-label="Карта закупок"></div><aside id="mapSide" class="mside"></aside></div>
   <p id="mapNone" class="mnone" hidden></p>
  </section>
- <p class="foot">Обновляется каждые 2 часа круглосуточно (01:01, 03:01 … 23:01 по МСК), а также по кнопке «Обновить». Площадки: ЕИС, ТЭК-Торг, РАД, Росэлторг, ЭТП ГПБ, B2B-Center, Bidzaar, Tender.Pro, Фабрикант.</p>
+ <p class="foot">Обновляется каждые 2 часа круглосуточно (01:01, 03:01 … 23:01 по МСК), а также по кнопке «Обновить». Площадки: ЕИС, ТЭК-Торг, РАД, Росэлторг, ЭТП ГПБ, B2B-Center, Bidzaar, Фабрикант. Tender.Pro отключён: его закупки приходят через ЕИС.</p>
 </main>
 <aside class="insp" id="insp" aria-label="ИИ-поиск и карточка закупки">
  <div class="ih"><b>ИИ-поиск и карточка</b><button type="button" class="ix" id="inspX" aria-label="Закрыть панель">×</button></div>
@@ -488,7 +488,7 @@ button.stat[data-q=all][aria-pressed=true]{box-shadow:none;border-color:var(--li
   <p class="note" id="ghState"></p>
   <div class="fg"><label class="w">Токен GitHub — запасной способ (обычно не нужен: сайт сохраняет через сервер). Доступ к репозиторию tender-radar, Contents — чтение и запись. Хранится только в этом браузере.<input type="password" id="ghTok" autocomplete="off" placeholder="github_pat_…"></label></div>
   <p class="note warn" id="syncWarn" hidden></p>
-  <div class="dacts"><button type="button" class="btn ghost del" id="ghOff">Отключить синхронизацию</button><button type="button" class="btn" id="lbCancel">Отмена</button><button type="button" class="btn pri" id="lbSave">Сохранить</button></div>
+  <div class="dacts"><button type="button" class="btn ghost del" id="ghOff" title="Удаляет токен GitHub из этого браузера. Если сайт сохраняет через сервер, синхронизация продолжится без токена">Удалить токен</button><button type="button" class="btn" id="lbCancel">Отмена</button><button type="button" class="btn pri" id="lbSave">Сохранить</button></div>
  </div>
 </div>
 <div class="toast" id="toast" hidden></div>
@@ -690,7 +690,7 @@ function renderList(){
  const fw=$("findWBtn");if(fw)fw.onclick=()=>findOnPlatforms(qv,true);
  $("more").hidden=a.length<=shown;
 }
-function renderAll(){renderTpls();renderList();renderSide();if(meta.lastRun)$("lastRun").textContent="Обновлено "+new Date(meta.lastRun).toLocaleString("ru-RU",{day:"numeric",month:"long",hour:"2-digit",minute:"2-digit"})+(meta.source?", площадок: "+meta.source.split(",").length:"");$("lastRun").title=meta.source?"Источники: "+meta.source:""}
+function renderAll(){renderTpls();renderList();renderSide();if(meta.lastRun)$("lastRun").textContent="Обновлено "+new Date(meta.lastRun).toLocaleString("ru-RU",{day:"numeric",month:"long",hour:"2-digit",minute:"2-digit"})+(meta.source?", площадок: "+meta.source.split(",").length:"");$("lastRun").title=(meta.source?"Источники: "+meta.source:"")+(meta.disabled?Object.keys(meta.disabled).map(function(k){return "\n"+k+": "+meta.disabled[k]}).join(""):"")}
 
 /* редактор */
 $("ckLaw").innerHTML=LAWS.map(([k,l])=>`<label><input type="checkbox" value="${k}">${l}</label>`).join("");
@@ -707,7 +707,7 @@ function openEd(t){
  $("fInd").value=(v.industries||[]).join("\n");$("fKurl").value=v.konturUrl||"";$("fKeep").value=v.keepRules||"";$("fDrop").value=v.dropRules||"";$("fGrp").value=v.group||"main";
  $("fReg").value=(v.regions||[]).join(", ");$("fMin").value=v.priceMin||"";$("fMax").value=v.priceMax||"";$("fDays").value=v.days||"";$("fLead").value=v.lead||"";
  $("fCin").value=(v.customers||[]).map(c=>(c.inn?c.inn+" ":"")+c.name).join("\n");$("fCex").value=(v.custEx||[]).join(", ");$("fExact").checked=!!v.exact;$("fDocs").checked=!!v.docs;$("fOn").checked=v.on!==false;$("fNote").value=v.note||"";
- $("ov").hidden=false;if(!ro)$("fName").focus();else if(!live)toast("Чтобы править шаблоны, включите синхронизацию: Пометки ⚙ → токен GitHub");
+ $("ov").hidden=false;if(!ro)$("fName").focus();else if(!live)toast("Чтобы править шаблоны, "+needSync());
 }
 async function saveTpl(t){
  const i=tpls.findIndex(x=>x.id===t.id);if(i<0)tpls.push(t);else tpls[i]=t;renderAll();
@@ -1183,7 +1183,8 @@ async function loadTpls(){ // актуальные шаблоны (правки 
 function syncNote(t){const el=$("syncWarn");if(el){el.textContent=t;el.hidden=!t}}
 const LCOL=["#1f4fe0","#c27400","#13804b","#7a3fe0","#0b8597","#d0342c","#8d99a6"];
 let lbDraft=[];
-function openLabels(){lbDraft=labels.map(l=>({...l}));drawLabels();$("ghTok").value=ghTok?"••••••••":"";$("ghState").textContent=ghTok?"Синхронизация включена (токен GitHub)":canSync()?"Синхронизация включена: сайт сохраняет через сервер, токен не нужен":RELAY_URL?"Синхронизация выключена: выйдите и войдите по паролю сайта ещё раз":"Синхронизация выключена: пометки хранятся только в этом браузере, робот их не видит";$("ovS").hidden=false}
+function ghStateText(){return ghTok?"Токен GitHub сохранён в этом браузере (в поле — ••••••••): синхронизация идёт через него."+(RELAY_URL?" Без токена сайт сохраняет через сервер — токен можно удалить.":""):canSync()?"Токен GitHub не сохранён (поле пустое). Синхронизация включена: сайт сохраняет через сервер, токен не нужен.":RELAY_URL?"Токен GitHub не сохранён. Синхронизация выключена: выйдите и войдите по паролю сайта ещё раз":"Токен GitHub не сохранён. Синхронизация выключена: пометки хранятся только в этом браузере, робот их не видит"}
+function openLabels(){lbDraft=labels.map(l=>({...l}));drawLabels();$("ghTok").value=ghTok?"••••••••":"";$("ghOff").hidden=!ghTok;$("ghState").textContent=ghStateText();$("ovS").hidden=false}
 function drawLabels(){$("lbList").innerHTML=lbDraft.map((l,i)=>`<div class="lb" data-i="${i}"><button type="button" class="sw" data-col="${i}" style="background:${esc(l.color)}" aria-label="Сменить цвет" title="Сменить цвет"></button>
  <input type="text" value="${esc(l.name)}" data-name="${i}" aria-label="Название пометки"${l.fixed?" readonly title='Базовая пометка для новых закупок'":""}>
  <label title="Робот будет искать итоговый протокол и пришлёт его"><input type="checkbox" data-track="${i}"${l.track?" checked":""}${l.fixed?" disabled":""}> следить за итогами</label>
@@ -1197,10 +1198,11 @@ $("lbList").addEventListener("input",e=>{const t=e.target;if(t.dataset.name)lbDr
 $("lbAdd").onclick=()=>{lbDraft.push({id:"l"+Date.now().toString(36),name:"",color:LCOL[lbDraft.length%LCOL.length]});drawLabels();const ins=$("lbList").querySelectorAll("input[type=text]");ins[ins.length-1].focus()};
 $("lbSave").onclick=async()=>{const list=lbDraft.map(l=>({...l,name:l.name.trim()})).filter(l=>l.name);
  const tv=$("ghTok").value.trim();if(tv&&!tv.startsWith("••")){ghTok=tv;try{localStorage.setItem(GHK,tv)}catch{};ghSha=null;showAdd()}
+ let tokMsg="";if(!tv&&ghTok){ghTok="";ghSha=null;try{localStorage.removeItem(GHK)}catch{};showAdd();tokMsg=". Токен GitHub удалён из этого браузера"}
  const gone=new Set(labels.map(l=>l.id).filter(id=>!list.some(l=>l.id===id)));
  for(const t of tenders)if(gone.has(t.status))await patch(t.id,{status:"new"});
- saveLabels(list);$("ovS").hidden=true;toast(canSync()?"Пометки сохранены и отправляются на сервер":"Пометки сохранены в этом браузере");if(canSync())ghPull()};
-$("ghOff").onclick=()=>{ghTok="";showAdd();ghSha=null;try{localStorage.removeItem(GHK)}catch{};$("ghTok").value="";$("ghState").textContent=canSync()?"Токен удалён: сайт сохраняет через сервер":"Синхронизация выключена";toast("Токен удалён из этого браузера")};
+ saveLabels(list);$("ovS").hidden=true;toast((canSync()?"Пометки сохранены и отправляются на сервер":"Пометки сохранены в этом браузере")+tokMsg);if(canSync())ghPull()};
+$("ghOff").onclick=()=>{ghTok="";showAdd();ghSha=null;try{localStorage.removeItem(GHK)}catch{};$("ghTok").value="";$("ghOff").hidden=true;$("ghState").textContent=ghStateText();toast(canSync()?"Токен удалён из этого браузера. Синхронизация продолжается через сервер":"Токен удалён из этого браузера. Синхронизация выключена")};
 $("lbCancel").onclick=()=>$("ovS").hidden=true;
 $("ovS").addEventListener("click",e=>{if(e.target===$("ovS"))$("ovS").hidden=true});
 $("lbOpen").onclick=openLabels;

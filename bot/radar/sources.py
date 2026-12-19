@@ -106,6 +106,7 @@ GRACE = 60  # сколько ждать площадку после конца �
 
 def collect(names, kw, cu, inn, run_end=None, soft=None, workers=None, sources=None, grace=None):
     """Опросить площадки names параллельно (workers потоков-демонов, у каждой площадки своя сессия).
+    soft — мягкий лимит площадки, с: одно число для всех или словарь {площадка: с} (кого нет в словаре — SOFT_LIMIT).
     Возвращает {площадка: результат} в порядке names, где результат — один из:
       ('ok', закупки, причина неполноты или '', секунды, остановлена_лимитом_опроса)
       ('err', исключение, traceback, секунды)
@@ -114,8 +115,9 @@ def collect(names, kw, cu, inn, run_end=None, soft=None, workers=None, sources=N
     import traceback
     sources = SOURCES if sources is None else sources
     soft = SOFT_LIMIT if soft is None else soft
+    soft_of = (lambda n: soft.get(n, SOFT_LIMIT)) if isinstance(soft, dict) else (lambda n: soft)  # число или {площадка: с}
     grace = GRACE if grace is None else grace
-    names = list(dict.fromkeys(x for x in names if x in sources))
+    names = list(dict.fromkeys(x for x in names if x in sources and x not in DISABLED))
     if not names:
         return {}
 
@@ -123,7 +125,8 @@ def collect(names, kw, cu, inn, run_end=None, soft=None, workers=None, sources=N
         if run_end and time.time() > run_end:
             return ('skip', 'лимит опроса истёк до начала')
         t0 = time.time()
-        dl = t0 + soft if soft else None
+        sl = soft_of(name)
+        dl = t0 + sl if sl else None
         if run_end:
             dl = min(dl, run_end) if dl else run_end
         begin(dl, run_end)
@@ -798,6 +801,13 @@ SOURCES = {
     'Фабрикант': fabrikant,
     'Росэлторг': roseltorg,
     'ЭТП ГПБ': etpgpb,
+}
+
+# Отключённые площадки: сборщик не вызывается (collect их пропускает), в meta.disabled пишется причина.
+# Tender.Pro (решение пользователя 19.12.2026): сайт закрыт проверкой браузера, обходить её нельзя;
+# закупки Tender.Pro по 223-ФЗ приходят из ЕИС. Чтобы включить обратно — убрать площадку из словаря.
+DISABLED = {
+    'Tender.Pro': 'отключено: закупки через ЕИС',
 }
 
 # Площадки, для которых парсер ещё не написан: probe сохраняет пример страницы для разработки

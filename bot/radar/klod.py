@@ -5,10 +5,15 @@
  2. Кандидат на глубокую проверку: название не совпало, но оно «общее» (оборудование, комплектующие, ЗИП, подстанция,
     трансформатор без напряжения…) и это не явный нерелевант. Остальные закупки не проверяются вообще.
  3. Глубокая проверка: страница лота (текст) -> при необходимости до 3 файлов ТЗ/спецификаций (docx/pdf/xlsx, до 6 МБ).
-    Каждая закупка проверяется один раз (кэш deep-cache.json), за прогон не больше maxPerRun загрузок, пауза между запросами.
+    Каждая закупка проверяется один раз (кэш deep-cache.json), за прогон не больше maxPerRun уникальных закупок (по
+    умолчанию 100) и не позже крайнего срока Klod.deadline, пауза между запросами.
+ 4. Очередь (prefetch): сначала ближайший срок подачи (по дням, МСК), затем частичное совпадение по названию, затем
+    приоритетный заказчик. Закупки без ссылки лимит не тратят.
+ 5. Статистика сайтов (в deep-cache.json, ключ __hosts__): сайт, у которого за последние 3 прогона 10+ проверок и ни
+    одной находки, пропускается 3 дня («пустой»), потом пробуется снова с чистой историей.
 """
-import io, json, logging, os, re, time, zipfile
-from urllib.parse import urljoin
+import datetime, io, json, logging, os, re, time, zipfile
+from urllib.parse import urljoin, urlparse
 
 from . import smart, anubis
 
@@ -165,13 +170,39 @@ DOC_EXT = ('.docx', '.xlsx', '.pdf')
 DOC_PRIO = re.compile(r'тз|техническ|специфик|задани|описани|опросн|приложени|характеристик|ведомост', re.I)
 
 
+MSK = datetime.timezone(datetime.timedelta(hours=3))
+ELECTRO_T = _n(r'электро|подстанц|энерг|кру|ксо|ктп')
+
+
+def host_of(url):
+    return (urlparse(url).netloc or '?').lower() if '//' in (url or '') else '?'
+
+
 class Klod:
+    DEFAULT_MAX = 100        # если в шаблоне maxPerRun не задан; он же верхний предел для значения из шаблона
+    HOST_KEY = '__hosts__'   # статистика сайтов в deep-cache.json (старый код этот ключ просто не использует)
+    HOST_RUNS = 3            # окно: последние 3 прогона (включая текущий)
+    HOST_MIN_CHECKS = 10     # столько проверок подряд с признаками пустоты (почти пустая страница или проверка браузера,
+                             # ни ссылок на файлы, ни файлов) и без находок — сайт «пустой»
+    HOST_MIN_PLAIN = 30      # запасное правило: столько проверок за окно без находок и без единой ссылки/файла
+    HOST_PAUSE = 3 * 86400   # на сколько пропускаем пустой сайт
+
+    @classmethod
+    def tpl_max(cls, v):
+        """maxPerRun из шаблона соблюдается как есть (40 значит 40), но не больше DEFAULT_MAX;
+        не задан, ноль или мусор — DEFAULT_MAX. Переменная RADAR_DEEP_MAX (администратор) предел обходит."""
+        try:
+            v = int(v)
+        except (TypeError, ValueError):
+            return cls.DEFAULT_MAX
+        return min(v, cls.DEFAULT_MAX) if v > 0 else cls.DEFAULT_MAX
+
     def __init__(self, tpl, base, session, max_per_run=None, similar=None):
         self.tpl = tpl
         self.extra_ex = tpl.get('exclude') or []
         d = tpl.get('deep') or {}
         self.deep_on = d.get('enabled', True)
-        self.max = int(os.environ.get('RADAR_DEEP_MAX') or max_per_run or d.get('maxPerRun') or 40)
+        self.max = int(os.environ.get('RADAR_DEEP_MAX') or max_per_run or self.tpl_max(d.get('maxPerRun')))
         self.pmin = tpl.get('priceMin') or 0
         self.okpd = tpl.get('okpd') or []
         self.prio_inn, self.prio_names = set(), []
@@ -179,12 +210,75 @@ class Klod:
         self.sim = similar
         self.path = os.path.join(base, 'deep-cache.json')
         try:
-            self.cache = json.load(open(self.path, encoding='utf-8'))
+            raw = json.load(open(self.path, encoding='utf-8'))
         except (OSError, ValueError):
-            self.cache = {}
+            raw = {}
+        if not isinstance(raw, dict):
+            raw = {}
+        hs = raw.pop(self.HOST_KEY, None)
+        self.hstat = hs['hosts'] if isinstance(hs, dict) and isinstance(hs.get('hosts'), dict) else {}
+        self.cache = {k: v for k, v in raw.items() if isinstance(v, dict)}
         self.stats = dict(title=0, deep_checked=0, deep_hit=0, cached=0, skipped_budget=0, errors=0)
         self.deadline = None  # крайний срок (time.time()): после него глубокая проверка не начинается (skipped_budget)
-        self.hosts = {}  # сайт -> [проверено, страница почти пустая, ссылок на файлы, файлов прочитано, проверка браузера]
+        # сайт -> [проверено (успешно), страница почти пустая, ссылок на файлы, файлов прочитано, проверка браузера,
+        #          найдено, пропущено как пустой, ошибок (сеть/таймаут — не проверки), проверок с признаками пустоты]
+        self.hosts = {}
+        self.planned = None    # True после prefetch: дальше глубокая проверка не запускается, только кэш
+        self.checked = set()   # закупки, загруженные в этом прогоне (уникальные, по ним считается лимит)
+        self.run_keys = set()  # закупки, результат которых получен в этом прогоне (не считаются как «из кэша»)
+        self.skip_keys = {}    # закупка -> 'budget' | 'empty' (уникальные пропуски)
+        self._saved = False
+        now = time.time()
+        for h, st in list(self.hstat.items()):
+            if not isinstance(st, dict):
+                self.hstat.pop(h)
+                continue
+            u = st.get('until')
+            st['until'] = u if isinstance(u, (int, float)) and not isinstance(u, bool) else 0  # порченый кэш не роняет
+            if not isinstance(st.get('runs'), list):
+                st['runs'] = []
+            if st['until'] and st['until'] <= now:  # пауза кончилась: пробуем снова с чистой историей
+                st['until'], st['runs'], st['probation'] = 0, [], 1
+                log.info('Клод: сайт %s снова проверяется после паузы', h)
+
+    def _h(self, host):
+        return self.hosts.setdefault(host, [0] * 9)
+
+    @staticmethod
+    def _run_row(v):
+        """Итог прогона по сайту для истории: [проверено, найдено, с признаками пустоты, ссылок + файлов]."""
+        return [v[0], v[5], v[8], v[2] + v[3]]
+
+    def host_paused(self, host):
+        """Сайт пропускается как пустой: пауза ещё идёт или по окну (прошлые прогоны + текущий) он пустой (см. _judge).
+        Первый прогон после паузы сайт не судится до конца прогона (решение — в save())."""
+        st = self.hstat.setdefault(host, {'runs': [], 'until': 0})
+        if st.get('until', 0) > time.time():
+            return True
+        if st.get('probation') or self._saved:
+            return False
+        cur = self.hosts.get(host)
+        return self._judge(host, st, [self._run_row(cur)] if cur else [])
+
+    def _judge(self, host, st, cur):
+        """Окно = последние прогоны из истории + cur. Пустой сайт: без находок и либо 10+ проверок, и все с признаками
+        пустоты (почти пустая страница или проверка браузера, ни ссылок, ни файлов), либо 30+ проверок без единой
+        ссылки/файла. Ошибки сети проверками не считаются. -> пауза 3 дня и предупреждение в журнал."""
+        runs = [r for r in st.get('runs', []) if isinstance(r, list) and len(r) >= 4
+                and all(isinstance(x, (int, float)) for x in r[:4])]  # прогоны старого формата [проверено, найдено] не судят
+        win = (runs[-(self.HOST_RUNS - len(cur)):] if self.HOST_RUNS > len(cur) else []) + cur
+        checked, hits, empty, docs = (sum(r[i] for r in win) for i in range(4))
+        if hits or not checked:
+            return False
+        if checked >= self.HOST_MIN_CHECKS and empty == checked:
+            why = f'{checked} проверок подряд — пустая страница или проверка браузера, без файлов'
+        elif checked >= self.HOST_MIN_PLAIN and docs == 0:
+            why = f'{checked} проверок без находок и без единой ссылки на файл'
+        else:
+            return False
+        st['until'] = time.time() + self.HOST_PAUSE
+        log.warning('Клод: сайт %s на паузе 3 дня (%s)', host, why)
+        return True
 
     def set_priority(self, matcher):
         """Заказчики из других шаблонов — приоритетные: для них глубокая проверка идёт и при очень общем названии."""
@@ -198,13 +292,32 @@ class Klod:
         return bool((it.get('inn') and it['inn'] in self.prio_inn) or any(n in c for n in self.prio_names if len(n) >= 6))
 
     def save(self):
+        now = time.time()
+        if not self._saved:  # итоги прогона по сайтам -> история (последние 3 прогона)
+            self._saved = True
+            for h, v in self.hosts.items():
+                if v[0]:
+                    st = self.hstat.setdefault(h, {'runs': [], 'until': 0})
+                    st['runs'] = (st.get('runs', []) + [self._run_row(v)])[-self.HOST_RUNS:]
+                    st.pop('probation', None)
+                    if v[5] == 0 and st.get('until', 0) <= now:
+                        self._judge(h, st, [])
         if self.hosts:
-            self.stats['hosts'] = '; '.join(f'{h} {v[0]} (пустых {v[1]}, ссылок {v[2]}, файлов {v[3]}' + (f', проверка {v[4]}' if v[4] else '') + ')'
-                                            for h, v in sorted(self.hosts.items(), key=lambda x: -x[1][0]))
-        cut = time.time() - 90 * 86400  # храним 90 дней
+            self.stats['hosts'] = '; '.join(
+                f'{h}: проверено {v[0]}, найдено {v[5]}, пропущено как пустой {v[6]} (пустых страниц {v[1]}, ссылок {v[2]}, '
+                f'файлов {v[3]}' + (f', проверка браузера {v[4]}' if v[4] else '') + (f', ошибок {v[7]}' if v[7] else '') + ')'
+                for h, v in sorted(self.hosts.items(), key=lambda x: (-x[1][0], -x[1][6])))
+        paused = sorted((h, st['until']) for h, st in self.hstat.items() if st.get('until', 0) > now)
+        if paused:
+            self.stats['empty_hosts'] = ', '.join(
+                h + ' до ' + datetime.datetime.fromtimestamp(u, MSK).strftime('%d.%m %H:%M') for h, u in paused)
+        cut = now - 90 * 86400  # храним 90 дней
         self.cache = {k: v for k, v in self.cache.items() if v.get('at', 0) > cut}
+        self.hstat = {h: st for h, st in self.hstat.items() if st.get('runs') or st.get('until', 0) > now}
+        out = dict(self.cache)
+        out[self.HOST_KEY] = {'at': now, 'hosts': self.hstat}
         try:
-            json.dump(self.cache, open(self.path, 'w', encoding='utf-8'), ensure_ascii=False)
+            json.dump(out, open(self.path, 'w', encoding='utf-8'), ensure_ascii=False)
         except OSError as e:
             log.warning('Кэш глубокой проверки не сохранён: %s', e)
 
@@ -219,63 +332,163 @@ class Klod:
         if weak_transformer(title):
             return True
         return bool(GENERIC.search(t)) and (bool(ENERGY_CUST.search(cust)) or self.is_priority(it) or
-                                            bool(re.search(norm(r'электро|подстанц|энерг|кру|ксо|ктп'), t)))
+                                            bool(ELECTRO_T.search(t)))
 
-    def match(self, key, it):
-        """-> (подходит?, пояснение, баллы). Баллы: название 4–6, документация 3, ОКПД2 2 (+1 приоритетный заказчик)."""
+    def _stage(self, it, count=True):
+        """Дешёвая часть: -> (результат или None, если нужна глубокая проверка; бонус приоритетного заказчика)."""
+        def inc(n):
+            if count:
+                self.stats[n] = self.stats.get(n, 0) + 1
         title = it.get('t') or ''
         if SALE.search(title) or excluded(title, self.extra_ex):
-            return False, '', 0
+            return (False, '', 0), 0
         if design_only(title):
-            self.stats['design'] = self.stats.get('design', 0) + 1
-            return False, '', 0
+            inc('design')
+            return (False, '', 0), 0
         if self.pmin and it.get('pr') is not None and it['pr'] < self.pmin:
-            return False, '', 0
+            return (False, '', 0), 0
         bonus = 1 if (self.prio_inn or self.prio_names) and self.is_priority(it) else 0
         kd = smart.kind(title)
         hits = title_hits(title)
         if hits:
             soft = {'ретрофит', 'модернизация ПС'}
             if kd == 'service' and not (set(hits) & soft):
-                self.stats['service'] = self.stats.get('service', 0) + 1
-                return False, '', 0  # услуги (обслуживание, аренда, проектирование…) не поставка
+                inc('service')
+                return (False, '', 0), 0  # услуги (обслуживание, аренда, проектирование…) не поставка
             if not smart.kv_ok(title) and not set(hits) <= (soft | {'терминал РЗА'}):
-                self.stats['kv_out'] = self.stats.get('kv_out', 0) + 1
-                return False, '', 0  # названо напряжение вне 6–110 кВ
+                inc('kv_out')
+                return (False, '', 0), 0  # названо напряжение вне 6–110 кВ
             if hits == ['модернизация ПС'] and any(w in norm(title) for w in CIVIL):
                 pass  # строительная часть: сначала проверим содержимое
             else:
-                self.stats['title'] += 1
+                inc('title')
                 par = smart.params(title)
                 sc = min(6, 3 + len(hits)) + bonus - (1 if kd == 'work' and not (set(hits) & soft) else 0)
-                return True, 'в названии: ' + ', '.join(hits) + ((' · ' + par) if par else ''), sc
+                return (True, 'в названии: ' + ', '.join(hits) + ((' · ' + par) if par else ''), sc), bonus
         okp = okpd_hits(okpd_codes(it.get('okpd')), self.okpd)
         if okp and not any(w in norm(title) for w in NOT_EE):
-            self.stats['okpd'] = self.stats.get('okpd', 0) + 1
-            return True, 'ОКПД2 ' + ', '.join(okp[:3]), 2 + bonus
+            inc('okpd')
+            return (True, 'ОКПД2 ' + ', '.join(okp[:3]), 2 + bonus), bonus
         if not self.deep_on or not it.get('u') or not self.is_candidate(it):
-            return False, '', 0
+            return (False, '', 0), bonus  # без ссылки на лот лимит не тратим
+        return None, bonus
+
+    def _fresh(self, key):
         c = self.cache.get(key)
         ttl = 86400 if c and c.get('err') else 14 * 86400
-        if c and time.time() - c.get('at', 0) < ttl:
-            self.stats['cached'] += 1
+        return c if c and time.time() - c.get('at', 0) < ttl else None
+
+    def match(self, key, it):
+        """-> (подходит?, пояснение, баллы). Баллы: название 4–6, документация 3, ОКПД2 2 (+1 приоритетный заказчик)."""
+        res, bonus = self._stage(it)
+        if res is not None:
+            return res
+        c = self._fresh(key)
+        if c:
+            if key not in self.run_keys:
+                self.stats['cached'] += 1
             return (True, self._why(c['hit'], c.get('pos')), 3 + bonus) if c.get('hit') else (False, '', 0)
-        if self.stats['deep_checked'] >= self.max or self.late():
-            self.stats['skipped_budget'] += 1
+        if self.planned:  # очередь уже отработана в prefetch: не проверенная там закупка пропущена
+            self._skip(key, self.skip_keys.get(key, 'budget'), host_of(it['u']))
             return False, '', 0
+        hit = self._try_deep(key, it)
+        return (True, self._why(*hit), 3 + bonus) if hit else (False, '', 0)
+
+    def _skip(self, key, why, host):
+        if key in self.skip_keys:  # одна закупка из разных запросов считается один раз
+            return
+        self.skip_keys[key] = why
+        if why == 'empty':
+            self.stats['skipped_empty'] = self.stats.get('skipped_empty', 0) + 1
+            self._h(host)[6] += 1
+        else:
+            self.stats['skipped_budget'] += 1
+
+    def _try_deep(self, key, it):
+        """Глубокая проверка одной закупки с учётом лимита, срока и пустых сайтов. -> (hit, pos) или None."""
+        host = host_of(it['u'])
+        if self.host_paused(host):
+            self._skip(key, 'empty', host)
+            return None
+        if len(self.checked) >= self.max or self.late():
+            self._skip(key, 'budget', host)
+            return None
+        self.checked.add(key)
+        self.run_keys.add(key)
         self.stats['deep_checked'] += 1
+        hs = self._h(host)
+        before = list(hs)
         try:
             hit, pos = self.deep(it['u'])
             self.cache[key] = {'at': time.time(), 'hit': hit, 'pos': pos}
         except Exception as e:
             self.stats['errors'] += 1
+            hs[1:5] = before[1:5]  # неудачная попытка в статистику сайта не идёт (кроме счётчика ошибок)
+            hs[7] += 1
             self.cache[key] = {'at': time.time(), 'hit': [], 'err': type(e).__name__}
             log.info('Глубокая проверка %s: %s', key, type(e).__name__)
-            return False, '', 0
+            return None
+        hs[0] += 1  # проверка состоялась
+        if not hit and (hs[1] > before[1] or hs[4] > before[4]) and hs[2] == before[2] and hs[3] == before[3]:
+            hs[8] += 1  # признаки пустоты: почти пустая страница или проверка браузера, ни ссылок, ни файлов
         if hit:
             self.stats['deep_hit'] += 1
-            return True, self._why(hit, pos), 3 + bonus
-        return False, '', 0
+            hs[5] += 1
+            return hit, pos
+        return None
+
+    @staticmethod
+    def due_day(it):
+        """День окончания подачи (МСК, порядковый номер) — для очереди; без срока — в конец."""
+        d = it.get('d')
+        if not d:
+            return 10 ** 9
+        try:
+            dt = datetime.datetime.fromisoformat(str(d).replace('Z', '+00:00'))
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=MSK)
+            return dt.astimezone(MSK).date().toordinal()
+        except ValueError:
+            return 10 ** 9
+
+    def partial(self, it):
+        """Насколько название похоже на шаблон, хотя полностью не совпало (больше — раньше в очереди)."""
+        title = it.get('t') or ''
+        p = 0
+        if title_hits(title):
+            p += 2  # группа есть, но отложена (строительная часть и т. п.)
+        if weak_transformer(title):
+            p += 2  # трансформатор без напряжения
+        if ELECTRO_T.search(norm(title)):
+            p += 1
+        return p
+
+    def prefetch(self, entries):
+        """Глубокая проверка по очереди приоритета до основного прохода. entries: (ключ, закупка).
+        Порядок: ближайший срок подачи (день) -> частичное совпадение по названию -> приоритетный заказчик -> как пришли.
+        Дубли (ключ или ссылка) проверяются один раз."""
+        queue, seen, urls = [], set(), {}
+        for key, it in entries:
+            if key in seen:
+                continue
+            seen.add(key)
+            res, _ = self._stage(it, count=False)
+            if res is not None or self._fresh(key):
+                continue
+            queue.append((self.due_day(it), -self.partial(it), -int(self.is_priority(it)), len(queue), key, it))
+        queue.sort(key=lambda q: q[:4])
+        for *_, key, it in queue:
+            u = it['u']
+            if u in urls:  # та же закупка под другим ключом: берём готовый результат, лимит не тратим
+                if urls[u] in self.cache:
+                    self.cache[key] = dict(self.cache[urls[u]])
+                    self.run_keys.add(key)
+                continue
+            self._try_deep(key, it)
+            if key in self.checked:
+                urls[u] = key
+        self.planned = True
+        log.info('Клод: в очереди %d, проверено %d, лимит %d', len(queue), len(self.checked), self.max)
 
     def late(self):
         return bool(self.deadline) and time.time() > self.deadline
@@ -310,8 +523,7 @@ class Klod:
     def deep(self, url):
         """-> (найденные группы, найденные строки/позиции). Страница лота, затем до 3 файлов ТЗ/спецификаций."""
         from bs4 import BeautifulSoup
-        hs = self.hosts.setdefault(url.split('/')[2] if '//' in url else '?', [0, 0, 0, 0, 0])
-        hs[0] += 1
+        hs = self._h(host_of(url))  # счётчик проверок (hs[0]) ведёт _try_deep: ошибка сети проверкой не считается
         r = self.s.get(url, timeout=20)
         time.sleep(1)
         if anubis.is_challenge(r.text):  # ЕИС и другие сайты с «проверкой браузера»

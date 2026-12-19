@@ -187,6 +187,43 @@ RUN_T0 = time.time()
 RUN_BUDGET = int(os.environ.get('RADAR_RUN_BUDGET_MIN', '38')) * 60  # служба: TimeoutStartSec=50min
 POLL_BUDGET = int(os.environ.get('RADAR_POLL_MIN', '30')) * 60  # опрос площадок; остальное до 50 мин — на обработку и отправку
 PLATFORM_SOFT_LIMIT = int(os.environ.get('RADAR_PLATFORM_SOFT_MIN', '15')) * 60  # мягкий лимит на площадку: дальше слова не перебираются
+# Свои мягкие лимиты площадок, мин. ТЭК-Торг: 18.12 упёрся в 15 мин (901 с), полный перебор ~988 с — даём 22 мин.
+PLATFORM_SOFT_DEFAULT = {'ТЭК-Торг': 22}
+
+
+def parse_soft_limits(text, default=None):
+    """Словарь {площадка: секунды} из PLATFORM_SOFT_DEFAULT и строки вида «ТЭК-Торг=22, ЕИС=10» (минуты;
+    переменная RADAR_PLATFORM_SOFT_BY). Неверные элементы пропускаются с предупреждением."""
+    out = {k: v * 60 for k, v in (PLATFORM_SOFT_DEFAULT if default is None else default).items()}
+    for part in (text or '').split(','):
+        if not part.strip():
+            continue
+        name, _, val = part.partition('=')
+        try:
+            m = int(val.strip())
+            if m <= 0 or not name.strip():
+                raise ValueError
+            out[name.strip()] = m * 60
+        except ValueError:
+            log.warning('RADAR_PLATFORM_SOFT_BY: не понял «%s» (нужно Площадка=минуты) — пропускаю', part.strip())
+    return out
+
+
+PLATFORM_SOFT_LIMITS = parse_soft_limits(os.environ.get('RADAR_PLATFORM_SOFT_BY', ''))
+
+
+def soft_limits(names):
+    """Мягкий лимит каждой площадки, с (не больше лимита опроса — дальше всё равно остановит он)."""
+    cap = min(POLL_BUDGET, RUN_BUDGET)
+    return {n: min(PLATFORM_SOFT_LIMITS.get(n, PLATFORM_SOFT_LIMIT), cap) for n in names}
+
+
+def poll_order(want, prev_skip):
+    """Порядок опроса: пропущенные в прошлый раз — первыми, затем площадки с увеличенным мягким лимитом
+    (чтобы они стартовали в первой волне и успели свой лимит до конца опроса), затем остальные в прежнем порядке."""
+    head = [x for x in prev_skip if x in want]
+    long_ = [x for x in want if x not in head and PLATFORM_SOFT_LIMITS.get(x, 0) > PLATFORM_SOFT_LIMIT]
+    return head + long_ + [x for x in want if x not in head and x not in long_]
 PARALLEL_SOURCES = int(os.environ.get('RADAR_PARALLEL', '3'))  # площадки опрашиваются одновременно, у каждой своя сессия
 DEEP_DEADLINE = int(os.environ.get('RADAR_DEEP_END_MIN', '42')) * 60  # после этого (от старта прогона) Клод не начинает глубокую проверку
 POST_DEADLINE = int(os.environ.get('RADAR_POST_END_MIN', '43')) * 60  # после этого не начинаются проверки итогов и запросы геокодера; сохранение и push — всегда
@@ -239,6 +276,33 @@ def stale_no_deadline(pub):
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=S.MSK)
     return dt < datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=NO_DEADLINE_DAYS)
+
+
+def carry_over(old_tenders, fresh, ok, partial, tracked=(), marked=()):
+    """Перенос прежних закупок в fresh: площадка не ответила или собрала не всё — её закупки, ещё актуальные, сохраняются;
+    отслеживаемые — всегда. Отключённые площадки (S.DISABLED) не опрашиваются, поэтому «не ответившими» не считаются:
+    их прежние закупки без пометок убираются, с пометкой — живут до срока подачи (+KEEP_DAYS_AFTER_DEADLINE),
+    отслеживаемые — как раньше. Возвращает (сохранено, отброшено не из России, убрано с отключённых)."""
+    kept = foreign = off_dropped = 0
+    for t in old_tenders:
+        if t['id'] not in tracked and t['id'] not in marked and foreign_reason(t):
+            foreign += 1
+            continue  # только Россия; закупки с пометками пользователя не трогаем
+        if t.get('platform') in S.DISABLED and t['id'] not in tracked and t['id'] not in marked:
+            off_dropped += 1  # их берём через ЕИС
+            continue
+        if t['id'] not in fresh and (t['id'] in tracked or ((t.get('platform') not in ok or t.get('platform') in partial) and still_relevant(t))):
+            fresh[t['id']] = t
+            kept += 1
+    return kept, foreign, off_dropped
+
+
+def archive_input(old_tenders, fresh):
+    """Прежние закупки для архива завершённых (archive.update помечает «завершённой» каждую, которой нет в новом списке).
+    Не берём: не из России; закупки отключённой площадки, убранные carry_over до окончания подачи (+3 дня), — они
+    не завершены, просто больше не показываются (их берём через ЕИС)."""
+    return [t for t in old_tenders if not foreign_reason(t)
+            and not (t.get('platform') in S.DISABLED and t['id'] not in fresh and still_relevant(t))]
 
 
 def still_relevant(t):
@@ -480,7 +544,7 @@ def run(a, slug, logfile=None):
     want = [x.strip() for x in a.sources.split(',') if x.strip()] or list(S.SOURCES)
     # площадки, пропущенные в прошлый раз из-за лимита времени, опрашиваем первыми
     prev_skip = [x for x in ((old.get('meta') or {}).get('skipped') or []) if x in want]
-    want = prev_skip + [x for x in want if x not in prev_skip]
+    want = poll_order(want, prev_skip)
     stamp = now()
     fresh, ok, failed, stats, errors = {}, [], [], {}, {}
     skipped, partial = [], []
@@ -490,14 +554,38 @@ def run(a, slug, logfile=None):
     # Служба убивает прогон через 50 мин — без сохранения. Опрос ограничен POLL_BUDGET: площадку, которая не началась
     # или не закончилась к сроку, пропускаем (в следующий раз она первая); начатая останавливается по мягкому лимиту
     # площадки (собранное берём, прежние закупки сохраняем) или по лимиту опроса (собранное берём, площадка — в skipped).
+    disabled = {x: S.DISABLED[x] for x in want if x in S.DISABLED}
+    want = [x for x in want if x not in S.DISABLED]
+    for name, why_off in disabled.items():
+        log.info('%s: %s — площадка не опрашивается', name, why_off)
     for name in want:
         if name not in S.SOURCES:
             log.warning('Неизвестная площадка %s', name)
     check_deadlines()
+    soft = soft_limits([x for x in want if x in S.SOURCES])
+    longer = {k: v for k, v in soft.items() if v != PLATFORM_SOFT_LIMIT}
+    if longer:
+        log.info('Мягкий лимит площадки: %d мин, свои: %s', PLATFORM_SOFT_LIMIT // 60, ', '.join(f'{k} {v // 60} мин' for k, v in longer.items()))
     got = S.collect([x for x in want if x in S.SOURCES], kw, cu, inn, run_end=RUN_T0 + min(POLL_BUDGET, RUN_BUDGET),
-                    soft=PLATFORM_SOFT_LIMIT, workers=PARALLEL_SOURCES)
+                    soft=soft, workers=PARALLEL_SOURCES)
     if klod:
         klod.deadline = RUN_T0 + DEEP_DEADLINE
+
+        def klod_entries():  # те же отборы, что в основном проходе ниже
+            for name in want:
+                g = got.get(name)
+                if not g or g[0] != 'ok':
+                    continue
+                for it in g[1]:
+                    if not it.get('n') or not S.is_open(it.get('d')):
+                        continue
+                    if (not it.get('d') and stale_no_deadline(it.get('pub'))) or foreign_reason(it):
+                        continue
+                    yield name + ':' + str(it.get('n')), it
+        try:  # глубокая проверка по очереди приоритета; при сбое — прежний порядок (проверка в основном проходе)
+            klod.prefetch(klod_entries())
+        except Exception as e:
+            log.warning('Клод: очередь глубокой проверки не сработала (%s) — проверяю в порядке опроса', type(e).__name__)
     part_why = {}
     for name in want:
         if name not in got:
@@ -592,14 +680,10 @@ def run(a, slug, logfile=None):
     except Exception as e:
         log.warning('Журнал полей площадок не записан: %s', e)
     # Площадки, которые сейчас не ответили, — сохраняем их прошлые закупки; отслеживаемые храним всегда
-    kept = 0
-    for t in old.get('tenders', []):
-        if t['id'] not in tracked and t['id'] not in marked and foreign_reason(t):
-            foreign += 1
-            continue  # только Россия; закупки с пометками пользователя не трогаем
-        if t['id'] not in fresh and (t['id'] in tracked or ((t.get('platform') not in ok or t.get('platform') in partial) and still_relevant(t))):
-            fresh[t['id']] = t
-            kept += 1
+    kept, fr, off_dropped = carry_over(old.get('tenders', []), fresh, ok, partial, tracked, marked)
+    foreign += fr
+    if off_dropped:
+        log.info('Отключённые площадки (%s): прежних закупок без пометок убрано %d', ', '.join(S.DISABLED), off_dropped)
     # дубли — после возврата прежних закупок, иначе у неполной площадки они вернулись бы через kept
     dedupe(fresh, tracked, marked)
     for t in fresh.values():
@@ -621,6 +705,8 @@ def run(a, slug, logfile=None):
         r = t.get('result') or {}
         if S.is_open(t.get('deadline')):
             continue  # подача ещё идёт — протоколов нет
+        if t.get('platform') in S.DISABLED:
+            continue  # площадка отключена (Tender.Pro: проверка браузера) — страницу не запрашиваем
         try:
             dl = datetime.datetime.fromisoformat((t.get('deadline') or '').replace('Z', '+00:00'))
             if dl.tzinfo is None:
@@ -694,6 +780,7 @@ def run(a, slug, logfile=None):
     new_count = sum(1 for t in tenders if t['id'] not in old_by_id)
     data = {'templates': templates, 'tenders': tenders,
             'meta': {'lastRun': stamp, 'source': ', '.join(ok), 'failed': failed, 'skipped': skipped, 'partial': partial, 'stats': stats,
+                     **({'disabled': disabled} if disabled else {}),
                      'notified': notified, 'robot': 'vps'}}
     if not tenders and not ok:
         sys.exit('Ни одна площадка не ответила — данные не трогаю')
@@ -705,11 +792,11 @@ def run(a, slug, logfile=None):
         old_arc = decrypt_file(arc_path, pw).get('tenders', []) if os.path.exists(arc_path) else []
     except Exception:
         old_arc = []
-    arc, arc_new = archive.update(old_arc, [t for t in old.get('tenders', []) if not foreign_reason(t)], tenders, stamp)
+    arc, arc_new = archive.update(old_arc, archive_input(old.get('tenders', []), fresh), tenders, stamp)
     json.dump(encrypt_obj({'tenders': arc}, pw, file_salt(out)), open(arc_path, 'w'))
     log.info('Архив завершённых: %d (новых %d)', len(arc), arc_new)
-    log.info('Итого %d закупок (новых %d, сохранено со старых площадок %d, отброшено не из России %d, старых без срока подачи %d). Не ответили: %s',
-             len(tenders), new_count, kept, foreign, stale, ', '.join(failed) or '—')
+    log.info('Итого %d закупок (новых %d, сохранено со старых площадок %d, убрано с отключённых %d, отброшено не из России %d, старых без срока подачи %d). Не ответили: %s',
+             len(tenders), new_count, kept, off_dropped, foreign, stale, ', '.join(failed) or '—')
     if a.dry_run:
         log.info('dry-run: на GitHub не отправляю')
         return
