@@ -257,6 +257,7 @@ button.stat[data-q=all][aria-pressed=true]{box-shadow:none;border-color:var(--li
 .rbox.ok{background:color-mix(in srgb,var(--green) 10%,var(--panel));border:1px solid color-mix(in srgb,var(--green) 35%,var(--panel))}
 .rbox.ok b{color:var(--green)}
 .rbox a{font-weight:500;text-decoration:none}.rbox a:hover{text-decoration:underline}
+.rbox .pr{display:inline-flex;align-items:baseline;gap:8px}.rbox .pdl{border:1px solid var(--line);border-radius:6px;background:var(--panel);color:inherit;font:inherit;font-size:12.5px;padding:1px 8px;cursor:pointer}.rbox .pdl:disabled{opacity:.6;cursor:wait}
 .btn.more{display:flex;margin:14px auto 18px}.btn.more[hidden]{display:none}
 .empty{margin:18px 12px;border:1px dashed var(--line);border-radius:var(--r);padding:22px;color:var(--mute);font-size:14px}
 .foot{margin-top:18px;font-size:13px;color:var(--mute)}
@@ -640,12 +641,26 @@ function dlCell(dl){
  if(dl<1){const h=Math.max(1,Math.floor(dl*24));return `<div class="dlc hot" title="Осталось меньше суток"><b>${h}</b><span>${plural(h,["час","часа","часов"])}</span><i style="--p:${p.toFixed(3)}"></i></div>`}
  const d=Math.floor(dl);return `<div class="dlc ${lvl}"><b>${d}</b><span>${plural(d,["день","дня","дней"])}</span><i style="--p:${p.toFixed(3)}"></i></div>`;
 }
+// файл протокола, сохранённый роботом (protocols/<hash>.enc.json, зашифрован ключом сайта)
+function pFile(p){return!!p&&typeof p.file==="string"&&/^protocols\/[0-9a-f]{20}\.enc\.json$/.test(p.file)}
+async function dlProto(btn){const f=btn.dataset.pf;if(btn.disabled||!pFile({file:f}))return;
+ const txt=btn.textContent;btn.disabled=true;btn.textContent="Скачиваю…";
+ try{let o=await getEnc(f);if(!o)o=await getEnc(f,true); // только что записан роботом — сайт мог ещё не обновиться
+  if(!o||typeof o.b64!=="string")throw new Error("нет файла");
+  const url=URL.createObjectURL(new Blob([b64(o.b64)],{type:o.type||"application/octet-stream"}));
+  const a=document.createElement("a");a.href=url;a.download=String(o.name||"protocol").replace(/[\\/:*?"<>|\x00-\x1f]/g,"_").slice(0,150)||"protocol";
+  document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);
+  const r=btn.closest(".row");if(r){markSeen(["res:"+r.dataset.id]);renderTabs()}}
+ catch{toast("Не удалось скачать протокол — откройте его по ссылке на площадке")}
+ finally{btn.disabled=false;btn.textContent=txt}}
+document.addEventListener("click",e=>{const b=e.target.closest&&e.target.closest("button[data-pf]");if(!b)return;e.preventDefault();e.stopPropagation();dlProto(b)});
 function resultBox(t,L){
  if(!L.track&&!t.result)return "";
  const r=t.result||{},pr=r.protocols||[];
  const when=r.checkedAt?new Date(r.checkedAt).toLocaleString("ru-RU",{day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"}):"";
  if(!pr.length&&!r.winner)return `<div class="rbox wait">Ждём итоговый протокол. ${when?"Последняя проверка: "+esc(when)+(r.stage?", этап: "+esc(r.stage):"")+".":"Робот проверит при следующем обновлении."}</div>`;
- return `<div class="rbox ok"><b>Итоги${r.stage?": "+esc(r.stage):""}</b>${r.winner?`<span>Победитель: ${esc(r.winner)}${r.winPrice?", "+money(r.winPrice,t.currency):""}</span>`:""}${pr.map(p=>`<a href="${esc(okUrl(p.url))}" target="_blank" rel="noopener">${esc(p.name||"Протокол")}${p.date?" от "+esc(p.date):""} ↗</a>`).join("")}${when?`<span class="note">проверено ${esc(when)}</span>`:""}</div>`;
+ return `<div class="rbox ok"><b>Итоги${r.stage?": "+esc(r.stage):""}</b>${r.winner?`<span>Победитель: ${esc(r.winner)}${r.winPrice?", "+money(r.winPrice,t.currency):""}</span>`:""}${pr.map(p=>{const a=`<a href="${esc(okUrl(p.url))}" target="_blank" rel="noopener">${esc(p.name||"Протокол")}${p.date?" от "+esc(p.date):""} ↗</a>`;
+  return pFile(p)?`<span class="pr">${a}<button type="button" class="pdl" data-pf="${esc(p.file)}" title="Скачать файл протокола с сайта${p.size?" ("+Math.max(1,Math.round(p.size/1024))+" КБ)":""}">Скачать</button></span>`:a}).join("")}${when?`<span class="note">проверено ${esc(when)}</span>`:""}</div>`;
 }
 function row(t){
  const dl=daysLeft(t.deadline),st=t.status||"new";

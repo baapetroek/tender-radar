@@ -26,6 +26,9 @@ class FakeGH:
     def read(self, path, ref):
         return self.commits[ref][1].get(path)
 
+    def list(self, path, ref):
+        return sorted(k[len(path) + 1:] for k in self.commits[ref][1] if k.startswith(path + '/') and '/' not in k[len(path) + 1:])
+
     def commit(self, base, files, msg):
         self.n += 1
         sha = f'c{self.n}' + '0' * 39
@@ -55,9 +58,15 @@ PLAIN = {'data.enc.json': {'tenders': [{'id': 'eis-1'}], 'meta': {}}, 'archive.e
 OTHERS = {'vault.enc.json': b'{"vault":1}', 'dev.enc.json': b'{"dev":1}', 'vault-access.json': b'{"va":1}', 'index.html': b'<html>'}
 
 
-def make_gh():
+PROTOS = {'protocols/aaaaaaaaaaaaaaaaaaaa.enc.json': {'name': 'Протокол.pdf', 'type': 'application/pdf', 'b64': base64.b64encode(b'%PDF-1').decode()},
+          'protocols/bbbbbbbbbbbbbbbbbbbb.enc.json': {'name': 'итоги.docx', 'type': 'application/octet-stream', 'b64': 'AAEC'}}
+
+
+def make_gh(protos=False):
     s = os.urandom(16)
     files = {k: enc(v, OLD, s) for k, v in PLAIN.items()}
+    if protos:
+        files.update({k: enc(v, OLD, s) for k, v in PROTOS.items()})
     files.update(OTHERS)
     return FakeGH(files)
 
@@ -190,6 +199,36 @@ class TestRekey(Base):
         with mock.patch.object(FakeGH, 'move_main', lost):
             self.assertEqual(self.run_rekey(gh), 0)
         self.assertIn('RADAR_PASSWORD=' + NEW + '\n', self.env())
+
+    def test_protocols_rekeyed(self):
+        """Файлы протоколов (protocols/*.enc.json) перешифровываются тем же коммитом и той же новой солью."""
+        gh = make_gh(protos=True)
+        self.assertEqual(self.run_rekey(gh), 0)
+        tip = gh.tip()
+        self.assertEqual(gh.n, 1, 'один коммит')
+        salt = json.loads(tip['data.enc.json'])['salt']
+        for name, obj in PROTOS.items():
+            E = json.loads(tip[name])
+            self.assertEqual(crypto.decrypt_obj(E, NEW), obj)
+            self.assertEqual(E['salt'], salt, name + ': соль как у data.enc.json')
+        self.assertIn('7 файла(ов)', self.out.getvalue())  # 5 файлов сайта + 2 протокола
+
+    def test_protocols_dry_run(self):
+        gh = make_gh(protos=True)
+        self.pw = iter([])
+        self.assertEqual(self.run_rekey(gh, dry_run=True), 0)
+        self.assertIn('файлы протоколов (2)', self.out.getvalue())
+        self.assertEqual(gh.n, 0)
+
+    def test_bad_protocol_aborts(self):
+        gh = make_gh(protos=True)
+        gh.commits['c0'][1]['protocols/cccccccccccccccccccc.enc.json'] = enc({'b64': ''}, 'чужой-пароль', OTHER_SALT)
+        before = dict(gh.tip())
+        with self.assertRaisesRegex(rekey.Abort, 'protocols/cccc'):
+            self.run_rekey(gh)
+        self.assertEqual(gh.n, 0)
+        self.assertEqual(gh.tip(), before)
+        self.assertEqual(self.env(), ENV_TEXT)
 
     def test_bad_file_aborts(self):
         gh = make_gh()
@@ -484,6 +523,8 @@ class TestGitHubApi(unittest.TestCase):
                     return R(200, {'tree': {'sha': 'T0'}})
                 if u.endswith('contents/found.enc.json'):
                     return R(404)
+                if u.endswith('contents/protocols'):
+                    return R(200, [{'name': 'a.enc.json', 'type': 'file'}, {'name': 'sub', 'type': 'dir'}])
                 return R(200, content=b'raw')
             def post(s, u, json=None, **k):
                 log.append(('POST', u, json))
@@ -495,6 +536,8 @@ class TestGitHubApi(unittest.TestCase):
         self.assertEqual(g.head(), 'B')
         self.assertIsNone(g.read('found.enc.json', 'B'))
         self.assertEqual(g.read('data.enc.json', 'B'), b'raw')
+        self.assertEqual(g.list('protocols', 'B'), ['a.enc.json'])
+        self.assertEqual(log[-1][2], {'ref': 'B'})
         sha = g.commit('B', {'data.enc.json': b'{"x":1}'}, 'm')
         blob = [x for x in log if x[1].endswith('git/blobs')][0][2]
         self.assertEqual(base64.b64decode(blob['content']), b'{"x":1}')

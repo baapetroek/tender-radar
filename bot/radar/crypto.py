@@ -1,5 +1,5 @@
 """Шифрование файлов радара: AES-256-GCM, ключ PBKDF2-SHA256 (совместимо со страницей сайта)."""
-import base64, json, os
+import base64, functools, json, os
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
 from cryptography.hazmat.primitives import hashes
@@ -7,6 +7,7 @@ from cryptography.hazmat.primitives import hashes
 ITER = 600000  # PBKDF2-SHA256: рекомендация OWASP 2023+ (было 250000; старые файлы читаются по своему iter)
 
 
+@functools.lru_cache(maxsize=8)  # PBKDF2 600000 — ~0,5 с; файлы протоколов шифруются тем же ключом, что и данные
 def _key(pw, salt, it):
     return PBKDF2HMAC(algorithm=hashes.SHA256(), length=32, salt=salt, iterations=it).derive(pw.encode())
 

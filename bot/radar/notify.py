@@ -142,38 +142,72 @@ def _text(t, r, plain=False, protos=None, head='Итоги закупки'):
     return '\n'.join(lines)
 
 
-def _download(sess, url):
+def _fname(r, url, ctype):
+    """Имя файла: из Content-Disposition (filename* или filename), иначе из адреса; без папок, с расширением."""
+    name = ''
+    cd = r.headers.get('content-disposition', '')
+    m = re.search(r"filename\*\s*=\s*(?:UTF-8|utf-8)''([^;]+)", cd) or re.search(r'filename\s*=\s*"?([^";]+)', cd)
+    if m:
+        name = requests.utils.unquote(m[1].strip())
+        try:  # requests читает заголовки как latin-1: имя в UTF-8 (так отдаёт ЕИС) превращается в «кракозябры»
+            name = name.encode('latin-1').decode('utf-8')
+        except (UnicodeEncodeError, UnicodeDecodeError):
+            pass
+    elif '.' in url.rsplit('/', 1)[-1]:
+        name = requests.utils.unquote(url.rsplit('/', 1)[-1].split('?')[0])
+    name = re.sub(r'[\x00-\x1f]', '', name.replace('\\', '/').rsplit('/', 1)[-1]).strip(' .')[:150] or 'protocol'
+    if '.' not in name:
+        name += mimetypes.guess_extension(ctype or '') or '.bin'
+    return name
+
+
+def fetch(sess, url, max_bytes=MAX_FILE, until=None):
+    """Скачать файл протокола. {'name', 'type', 'data'} или {'err': причина}: 'html' (страница вместо файла: вход,
+    проверка браузера), 'size' (больше max_bytes), 'http' (ответ 4xx/5xx), 'net' (сеть, время вышло).
+    until — time.time(), после которого скачивание прерывается (у requests timeout — только на паузу между пакетами)."""
     try:
         r = sess.get(url, timeout=60, stream=True)
-        r.raise_for_status()
-        data = b''
-        for ch in r.iter_content(65536):
-            data += ch
-            if len(data) > MAX_FILE:
-                return None
-        name = 'protocol'
-        cd = r.headers.get('content-disposition', '')
-        m = re.search(r"filename\*?=(?:UTF-8'')?\"?([^\";]+)", cd)
-        if m:
-            name = requests.utils.unquote(m[1])
-        elif '.' in url.rsplit('/', 1)[-1]:
-            name = url.rsplit('/', 1)[-1].split('?')[0]
-        ctype = r.headers.get('content-type', '').split(';')[0]
-        if 'html' in ctype:
-            return None
-        if '.' not in name:
-            name += mimetypes.guess_extension(ctype or '') or '.bin'
-        return name, data
+        try:
+            if r.status_code >= 400:
+                return {'err': 'http'}
+            ctype = r.headers.get('content-type', '').split(';')[0].strip().lower()
+            if 'html' in ctype:
+                return {'err': 'html'}
+            try:
+                if int(r.headers.get('content-length') or 0) > max_bytes:
+                    return {'err': 'size'}
+            except ValueError:
+                pass
+            data = bytearray()
+            for ch in r.iter_content(65536):
+                data += ch
+                if len(data) > max_bytes:
+                    return {'err': 'size'}
+                if until and time.time() > until:
+                    return {'err': 'net'}
+            head = bytes(data[:512]).lstrip().lower()
+            if head.startswith((b'<!doctype html', b'<html')):
+                return {'err': 'html'}  # страница входа под видом файла
+            return {'name': _fname(r, url, ctype), 'type': ctype or 'application/octet-stream', 'data': bytes(data)}
+        finally:
+            r.close()
     except Exception:
-        return None
+        return {'err': 'net'}
 
 
-def send(t, r, sess, protos=None, head='Итоги закупки'):
-    """Сообщение о протоколах закупки. protos — какие протоколы прислать (по умолчанию все из r)."""
+def _download(sess, url):
+    f = fetch(sess, url)
+    return None if 'err' in f else (f['name'], f['data'])
+
+
+def send(t, r, sess, protos=None, head='Итоги закупки', files=None):
+    """Сообщение о протоколах закупки. protos — какие протоколы прислать (по умолчанию все из r).
+    files — уже скачанные файлы [(имя, байты)] (робот качает их сам и сохраняет для сайта); None — скачать первые два здесь."""
     sent = False
     chat = (os.environ.get('TELEGRAM_CHAT_ID') or '').split(',')[0].strip()
     protos = r.get('protocols', []) if protos is None else protos
-    files = [f for f in (_download(sess, p['url']) for p in protos[:2]) if f]
+    if files is None:
+        files = [f for f in (_download(sess, p['url']) for p in protos[:2]) if f]
     if tg_ready() and chat:
         try:
             tg_call('sendMessage', {'chat_id': chat, 'text': _text(t, r, protos=protos, head=head), 'parse_mode': 'HTML', 'disable_web_page_preview': True})
