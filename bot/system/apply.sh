@@ -8,7 +8,7 @@ R="$BASE/repo"          # данные (робот обновляет сам, б
 C="$BASE/code"          # код, который запускается: меняет только root после проверки подписи (update.sh)
 SIGNERS=/etc/tender-radar/allowed_signers
 CHANGED=0
-. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/var.sh"   # права на папку установки: base_secured, secure_base, move_to_var
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/var.sh"   # права на папку установки: base_secured, secure_base, move_to_var, reverify_base
 unit() {  # записать юнит, если текст изменился
   local f="/etc/systemd/system/$1" tmp; tmp=$(mktemp)
   cat > "$tmp"
@@ -94,6 +94,18 @@ if [ ! -L "$C" ]; then
     echo "ОШИБКА: на GitHub нет коммита, подписанного ключом radar-release (или нет ssh-keygen: apt-get install openssh-client)"; exit 1
   fi
   release "$FIRST"; echo "   код версии ${FIRST:0:7} (подпись проверена): $C → releases"
+fi
+
+# --- перепроверка (один раз после перевода $BASE под root, задача #29): пока папка была роботу, он мог подменить src,
+# releases и venv. Клон src проверяется (подозрительный — заново с GitHub), выпуск пересобирается из src по подписи,
+# venv создаётся с нуля в venv.new и встаёт на место. Таймеры к этому моменту уже включены: прогон до замены идёт
+# на прежних файлах. Не вышло (нет GitHub) — apply.sh завершается с ошибкой, update.sh повторит через 5 минут.
+# Идёт прогон — откладываем (прежние выпуски удаляются, а прогон может работать на одном из них); update.sh повторит.
+if base_secured "$BASE" && [ ! -f "$BASE/$VERIFIED_MARK" ] && BUSY=$(radar_busy "$RUN_UNITS"); then
+  echo "   перепроверка папки $BASE отложена: идёт $BUSY (повторю при следующей проверке обновлений)"
+elif base_secured "$BASE" && [ ! -f "$BASE/$VERIFIED_MARK" ]; then
+  SLUG=$(sed -n 's/^RADAR_REPO=//p' "$ENVF" 2>/dev/null | head -1); SLUG=${SLUG:-baapetroek/tender-radar}
+  reverify_base "$BASE" "https://github.com/$SLUG.git" "$SIGNERS" || { echo "ОШИБКА: перепроверка папки $BASE не завершена"; exit 1; }
 fi
 
 # зависимости Python — только если изменился requirements.txt

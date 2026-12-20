@@ -10,12 +10,18 @@ set -uo pipefail
 BASE=/opt/tender-radar
 R="$BASE/repo"; C="$BASE/code"; S="$BASE/src"
 SIGNERS=/etc/tender-radar/allowed_signers
-. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/var.sh"   # base_secured (права на папку установки)
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/var.sh"   # base_secured, src_suspicious (права на папку установки, #28, #29)
 # $BASE принадлежит root (apply.sh, задача #28), поэтому подменить update.lock ссылкой робот не может. Подмену, оставшуюся
 # со старой схемы (папка принадлежала radar), удаляем, а файл открываем без обрезки. Ту же блокировку берёт bot/rekey.py.
 L="$BASE/update.lock"
 if [ -L "$L" ] || { [ -e "$L" ] && { [ ! -f "$L" ] || [ "$(stat -c %u "$L")" != 0 ]; }; }; then rm -rf "$L"; fi
 exec 9>>"$L"; flock -n 9 || exit 0
+if [ -L "$C" ] && [ -s "$SIGNERS" ] && [ -f "$C/bot/system/apply.sh" ] && { [ ! -d "$S/.git" ] || \
+     { [ ! -f "$BASE/$VERIFIED_MARK" ] && base_secured "$BASE" && src_suspicious "$S" >/dev/null; }; }; then
+  # клон src убран в карантин или ещё не перепроверен и подозрителен (задача #29): git от root его не трогает,
+  # apply.sh склонирует заново и перепроверит
+  bash "$C/bot/system/apply.sh"; exit $?
+fi
 [ -d "$S/.git" ] && [ -L "$C" ] && [ -s "$SIGNERS" ] || { echo "Нет папки кода или ключа подписи — запустите установщик"; exit 1; }
 SLUG=$(sed -n 's/^RADAR_REPO=//p' /etc/tender-radar.env 2>/dev/null | head -1); SLUG=${SLUG:-baapetroek/tender-radar}
 gc() { git -c safe.directory='*' -C "$S" "$@"; }
@@ -30,8 +36,9 @@ gc remote set-url origin "https://github.com/$SLUG.git"
 gc fetch -q --no-tags origin main 2>/dev/null || { echo "GitHub недоступен — попробую позже"; exit 0; }
 CUR=$(cat "$BASE/released" 2>/dev/null || gc rev-parse HEAD); NEW=$(gc rev-parse FETCH_HEAD)
 if [ "$(gc rev-parse "$CUR:bot" 2>/dev/null)" = "$(gc rev-parse "$NEW:bot")" ]; then   # код не менялся (робот публикует только данные)
-  # повторяем apply.sh, пока $BASE не принадлежит root с папкой var робота: перенос откладывается, если идёт прогон
-  [ "$(cat "$BASE/applied" 2>/dev/null)" = "$CUR" ] && base_secured "$BASE" && exit 0
+  # повторяем apply.sh, пока $BASE не принадлежит root с папкой var робота и не перепроверен: перенос и перепроверка
+  # откладываются, если идёт прогон
+  [ "$(cat "$BASE/applied" 2>/dev/null)" = "$CUR" ] && base_secured "$BASE" && [ -f "$BASE/$VERIFIED_MARK" ] && exit 0
   bash "$C/bot/system/apply.sh" && echo "$CUR" > "$BASE/applied" && echo "Применено (повтор)"; exit 0
 fi
 

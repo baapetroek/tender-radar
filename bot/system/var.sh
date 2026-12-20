@@ -44,6 +44,8 @@ make_var() {  # $1=BASE $2=пользователь: папка рабочих �
 secure_base() {  # $1=BASE: папка установки и всё, что использует root, — root:root, без записи для других
   local B="$1" n p
   chown root:root "$B"; chmod 755 "$B"
+  # метку перепроверки мог оставить робот (папка была его) — содержимое ещё не проверено (reverify_base)
+  rm -rf "$B/$VERIFIED_MARK"
   for n in $ROOT_FILES; do
     p="$B/$n"
     if [ -L "$p" ] || { [ -e "$p" ] && [ ! -f "$p" ]; }; then
@@ -94,4 +96,129 @@ move_to_var() {  # $1=BASE $2=пользователь: перенести пр�
   rm -f "$B"/.anubis-cookies.*.tmp
   [ -n "$moved" ] && echo "   рабочие файлы робота перенесены в $V:$moved"
   return 0
+}
+
+# --- перепроверка содержимого при переводе $BASE под root (один раз, задача #29).
+# Пока $BASE принадлежал radar, робот мог подменить src (настройки и хуки git, объекты), releases и venv: их владелец
+# root, но папку-родителя робот переименовывал. После перевода под root (secure_base) всё это перепроверяется:
+# подозрительный src клонируется заново с GitHub, выпуск пересобирается из src по подписи, venv создаётся с нуля.
+# Сделано — метка $BASE/.verified-v1 (только root; secure_base удаляет метку, оставленную роботом).
+VERIFIED_MARK=.verified-v1
+# ключи настроек git, через которые git от root выполнит чужую команду, возьмёт настройки/объекты извне
+# или подменит проверку подписи (сравнение без учёта регистра)
+GIT_BAD_KEYS='^(core\.(fsmonitor|hookspath|sshcommand|pager|editor|askpass|gitproxy|worktree|attributesfile)$|filter\.|include\.|includeif\.|credential\.|alias\.|url\..*\.(insteadof|pushinsteadof)$|diff\..*\.(command|textconv)$|merge\..*\.driver$|gpg\.|http\.|protocol\.|uploadpack\.|remote\..*\.(uploadpack|receivepack|vcs|proxy)$|sequence\.editor$|pager\.|ssh\.)'
+
+# git от root по клону src: хуки и fsmonitor выключены поверх любых настроек репозитория
+git_root() { git -c safe.directory='*' -c core.fsmonitor=false -c core.hooksPath=/dev/null "$@"; }
+
+src_suspicious() {  # $1=папка клона. Код 0 и причина — если клону нельзя доверять. Сам git в клоне не запускает,
+  # пока не проверены настройки (git config --file читает файл, ничего не выполняя)
+  local S="$1" G="$1/.git" k keys bad
+  { [ -L "$S" ] || [ ! -d "$G" ] || [ -L "$G" ]; } && { echo "нет папки .git"; return 0; }
+  { [ ! -f "$G/config" ] || [ -L "$G/config" ]; } && { echo "нет файла настроек"; return 0; }
+  for k in commondir config.worktree objects/info/alternates objects/info/http-alternates; do
+    if [ -e "$G/$k" ] || [ -L "$G/$k" ]; then echo ".git/$k"; return 0; fi
+  done
+  [ -n "$(find "$G" -type l -print -quit 2>/dev/null)" ] && { echo "ссылки внутри .git"; return 0; }
+  if [ -e "$G/hooks" ] || [ -L "$G/hooks" ]; then
+    k=$(find "$G/hooks" -mindepth 1 ! -name '*.sample' -printf '%P ' 2>/dev/null | cut -c1-200 || true)
+    [ -n "$k" ] && { echo "хуки: $k"; return 0; }
+  fi
+  keys=$(git config --no-includes --file "$G/config" --name-only --list 2>/dev/null) || { echo "файл настроек не читается"; return 0; }
+  bad=$(printf '%s\n' "$keys" | grep -iE "$GIT_BAD_KEYS" | head -5 | tr '\n' ' ' || true)
+  [ -n "$bad" ] && { echo "настройки: $bad"; return 0; }
+  # объекты: git при чтении хеш не сверяет, подменённый объект прошёл бы проверку подписи
+  git_root -C "$S" fsck --full --no-dangling --no-progress >/dev/null 2>&1 || { echo "git fsck: объекты повреждены"; return 0; }
+  return 1
+}
+
+src_reclone() {  # $1=папка клона $2=адрес GitHub: новый клон рядом, затем замена. Не вышло — прежний клон в карантин
+  local S="$1" n="$1.new"
+  rm -rf "$n" "$S.bad"
+  if git_root clone -q "$2" "$n" >/dev/null 2>&1 && [ -d "$n/.git" ]; then
+    chown -R root:root "$n"; chmod -R go-w "$n"
+    if [ -e "$S" ] || [ -L "$S" ]; then mv -T "$S" "$S.bad"; fi
+    mv -T "$n" "$S"; rm -rf "$S.bad"
+    return 0
+  fi
+  rm -rf "$n"
+  # git от root этот клон больше не трогает (update.sh без src вызовет apply.sh, тот склонирует заново)
+  if [ -e "$S" ] || [ -L "$S" ]; then mv -T "$S" "$S.bad"; chmod 700 "$S.bad" 2>/dev/null || true; fi
+  return 1
+}
+
+last_signed() {  # $1=клон $2=allowed_signers $3=коммит: последний коммит в его истории с подписью доверенного ключа
+  local c
+  for c in $(git_root -C "$1" rev-list --max-count=400 "$3" 2>/dev/null); do
+    if git_root -C "$1" -c gpg.format=ssh -c gpg.ssh.program=ssh-keygen -c gpg.ssh.allowedSignersFile="$2" \
+         verify-commit "$c" >/dev/null 2>&1; then echo "$c"; return 0; fi
+  done
+  return 1
+}
+
+release_verified() {  # $1=клон $2=allowed_signers $3=коммит: подтверждён так же, как в update.sh — папка bot/ совпадает
+  # с последним подписанным коммитом в его истории
+  local sg t
+  t=$(git_root -C "$1" rev-parse -q --verify "$3:bot" 2>/dev/null) || return 1
+  sg=$(last_signed "$1" "$2" "$3") || return 1
+  [ "$(git_root -C "$1" rev-parse "$sg:bot")" = "$t" ]
+}
+
+extract_release() {  # $1=клон $2=коммит $3=папка: папка bot/ коммита (root, только чтение)
+  rm -rf "$3"; mkdir -p "$3"
+  git_root -C "$1" archive "$2" bot | tar -x -C "$3" || return 1
+  [ -d "$3/bot" ] || return 1
+  chown -R root:root "$3"; chmod -R go-w "$3"
+}
+
+rebuild_release() {  # $1=BASE $2=клон $3=коммит: releases/<коммит> заново из клона, прочие выпуски удалить.
+  # Указатель code всё время ведёт на полную копию: сначала на временную, потом на пересобранную
+  local B="$1" d="$1/releases/$3" x
+  mkdir -p "$B/releases"
+  extract_release "$2" "$3" "$d.verified" || return 1
+  ln -sfn "$d.verified" "$B/code.new" && mv -T "$B/code.new" "$B/code"
+  extract_release "$2" "$3" "$d.tmp" || return 1
+  rm -rf "$d.old"
+  if [ -e "$d" ] || [ -L "$d" ]; then mv -T "$d" "$d.old"; fi
+  mv -T "$d.tmp" "$d"
+  ln -sfn "$d" "$B/code.new" && mv -T "$B/code.new" "$B/code"
+  echo "$3" > "$B/released"
+  for x in "$B"/releases/* "$B"/releases/.[!.]*; do
+    { [ -e "$x" ] || [ -L "$x" ]; } && [ "$x" != "$d" ] && rm -rf "$x"
+  done
+  return 0
+}
+
+rebuild_venv() {  # $1=BASE $2=requirements.txt: окружение Python с нуля в venv.new, затем на место
+  local B="$1" n="$1/venv.new"
+  rm -rf "$n"
+  python3 -m venv "$n" || { rm -rf "$n"; return 1; }
+  { "$n/bin/python" -m pip install -q --upgrade pip && "$n/bin/python" -m pip install -q -r "$2"; } || { rm -rf "$n"; return 1; }
+  # пути venv.new внутри окружения (первая строка скриптов bin/, activate, pyvenv.cfg) → venv
+  { grep -rlIZ -F "$n" "$n/bin" "$n/pyvenv.cfg" 2>/dev/null || true; } | xargs -0 -r sed -i "s|${n//./\\.}|$B/venv|g"
+  chown -R root:root "$n"; chmod -R go-w "$n"
+  # папку на непустую mv -T не ставит: старую — в сторону, новую — на место (между ними доли миллисекунды)
+  rm -rf "$B/venv.old"
+  if [ -e "$B/venv" ] || [ -L "$B/venv" ]; then mv -T "$B/venv" "$B/venv.old"; fi
+  mv -T "$n" "$B/venv"
+  rm -rf "$B/venv.old" "$B/req.hash"
+}
+
+reverify_base() {  # $1=BASE $2=адрес GitHub $3=allowed_signers. Вызывать, когда $BASE уже root (base_secured)
+  local B="$1" S="$1/src" why cur t
+  if why=$(src_suspicious "$S"); then
+    echo "   клон $S подозрителен ($why) — клонирую заново с GitHub"
+    src_reclone "$S" "$2" || { echo "   GitHub недоступен: прежний клон убран в $S.bad, повторю при следующей проверке"; return 1; }
+  fi
+  cur=$(cat "$B/released" 2>/dev/null || true)
+  if [[ "$cur" =~ ^[0-9a-f]{40}$ ]] && release_verified "$S" "$3" "$cur"; then
+    t=$cur
+  else
+    t=$(last_signed "$S" "$3" HEAD) || { echo "   нет коммита с подписью доверенного ключа"; return 1; }
+    echo "   выпуск ${cur:0:7} не подтверждён подписью — выпускаю ${t:0:7}"
+  fi
+  rebuild_release "$B" "$S" "$t" || { echo "   не удалось пересобрать выпуск ${t:0:7}"; return 1; }
+  rebuild_venv "$B" "$B/releases/$t/bot/requirements.txt" || { echo "   не удалось создать окружение Python"; return 1; }
+  : > "$B/$VERIFIED_MARK"
+  echo "   перепроверено: клон src, выпуск ${t:0:7} (подпись), окружение Python создано заново"
 }

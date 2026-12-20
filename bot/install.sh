@@ -18,7 +18,8 @@ id radar >/dev/null 2>&1 || useradd --system --home "$BASE" --shell /usr/sbin/no
 mkdir -p "$BASE"
 # новая установка: $BASE сразу root:root 755 (код, окружение Python, служебные файлы автообновления — только root);
 # робот пишет в $BASE/var и $BASE/repo. Прежнюю установку (папка принадлежит radar) переводит apply.sh — с переносом файлов.
-[ -n "$(ls -A "$BASE")" ] || { chown root:root "$BASE"; chmod 755 "$BASE"; }
+# Новая установка не перепроверяется (метка .verified-v1, задача #29): src, releases и venv создаёт root с нуля.
+[ -n "$(ls -A "$BASE")" ] || { chown root:root "$BASE"; chmod 755 "$BASE"; : > "$BASE/.verified-v1"; }
 [ "$(stat -c %u "$BASE")" = 0 ] && [ ! -L "$BASE/var" ] && install -d -o radar -g radar -m 700 "$BASE/var"
 # токен для приватного репозитория: из окружения, иначе из /etc/tender-radar.env, иначе спросить
 TOK="${GITHUB_TOKEN:-}"
@@ -28,15 +29,46 @@ if [ -z "$TOK" ]; then
   read -rs TOK </dev/tty; echo
 fi
 GH_AUTH="Authorization: Basic $(printf 'x-access-token:%s' "$TOK" | base64 -w0)"
+gh_git() {  # $1=root|radar, далее аргументы git: токен через окружение (не виден в списке процессов)
+  local who="$1"; shift
+  if [ "$who" = radar ]; then
+    GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraheader GIT_CONFIG_VALUE_0="$GH_AUTH" \
+      sudo --preserve-env=GIT_CONFIG_COUNT,GIT_CONFIG_KEY_0,GIT_CONFIG_VALUE_0 -u radar git "$@"
+  else
+    GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraheader GIT_CONFIG_VALUE_0="$GH_AUTH" git "$@"
+  fi
+}
+# $BASE/repo — папка робота (данные, подписью не проверена): git в ней — только от radar, иначе её настройки и хуки
+# выполнились бы от root
 if [ -d "$BASE/repo/.git" ]; then
-  git -C "$BASE/repo" -c http.extraheader="$GH_AUTH" fetch -q origin main && git -C "$BASE/repo" reset -q --hard origin/main
+  gh_git radar -C "$BASE/repo" fetch -q origin main && gh_git radar -C "$BASE/repo" reset -q --hard origin/main
 else
-  git -c http.extraheader="$GH_AUTH" clone -q "https://github.com/$REPO_SLUG.git" "$BASE/repo"
+  gh_git root clone -q "https://github.com/$REPO_SLUG.git" "$BASE/repo"
+  chown -R radar:radar "$BASE/repo"   # только данные; код, venv и остальное — root (apply.sh)
 fi
-python3 -m venv "$BASE/venv"
-"$BASE/venv/bin/pip" install -q --upgrade pip
-"$BASE/venv/bin/pip" install -q -r "$BASE/repo/bot/requirements.txt"
-chown -R radar:radar "$BASE/repo"   # только данные; venv и остальное — root (apply.sh)
+# Код для apply.sh (выполняется от root) — только из папок root, не из repo (задача #29):
+#  - установка уже есть: проверенный подписью выпуск $BASE/code → releases/<коммит>;
+#  - старая схема (code — клон git root, src ещё нет): он же, apply.sh перенесёт его в src;
+#  - первая установка: клон src, который root делает сам с GitHub (apply.sh выпустит из него подписанную версию).
+S="$BASE/src"; C="$BASE/code"
+if [ -L "$C" ] && [ -f "$C/bot/system/apply.sh" ]; then
+  AP="$C"
+elif [ -d "$C/.git" ] && [ ! -L "$C" ] && [ ! -e "$S" ] && [ ! -L "$S" ]; then
+  AP="$C"
+else
+  if [ ! -d "$S/.git" ] || [ -L "$S" ]; then
+    rm -rf "$S"; gh_git root clone -q "https://github.com/$REPO_SLUG.git" "$S"
+  fi
+  chown -R root:root "$S"; chmod -R go-w "$S"
+  AP="$S"
+fi
+# окружение Python (нужно для настройки Telegram ниже) — только если его нет, по requirements.txt из кода root;
+# дальше его ведёт apply.sh
+if [ ! -x "$BASE/venv/bin/python" ]; then
+  python3 -m venv "$BASE/venv"
+  "$BASE/venv/bin/python" -m pip install -q --upgrade pip
+  "$BASE/venv/bin/python" -m pip install -q -r "$AP/bot/requirements.txt"
+fi
 
 if [ ! -s "$ENVF" ] || [ "${RESET_SECRETS:-0}" = 1 ]; then
   echo
@@ -101,7 +133,14 @@ if [ "${VAULT_SETUP:-0}" = 1 ]; then
   [ -z "$OKV" ] && echo "Мастер-пароль не сохранён. Повторите: read -rs T; curl -fsSL -H \"Authorization: Bearer \$T\" -H \"Accept: application/vnd.github.raw+json\" https://api.github.com/repos/$REPO_SLUG/contents/bot/install.sh | sudo GITHUB_TOKEN=\"\$T\" VAULT_SETUP=1 bash"
 fi
 
-bash "$BASE/repo/bot/system/apply.sh"
+# та же блокировка, что у автообновления: apply.sh не идёт одновременно из update.sh (только когда $BASE уже root)
+if [ "$(stat -c %u "$BASE")" = 0 ]; then
+  L="$BASE/update.lock"
+  if [ -L "$L" ] || { [ -e "$L" ] && [ ! -f "$L" ]; }; then rm -rf "$L"; fi
+  exec 9>>"$L"; flock -w 900 9 || echo "   автообновление занято дольше 15 минут — продолжаю"
+fi
+bash "$AP/bot/system/apply.sh"
+exec 9>&-
 # применённая версия = выпущенная (в releases/<коммит> нет .git, поэтому не rev-parse в code)
 REL=$(cat "$BASE/released" 2>/dev/null || git -c safe.directory="*" -C "$BASE/src" rev-parse HEAD)
 echo "$REL" > "$BASE/applied"
