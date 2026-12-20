@@ -13,6 +13,7 @@ SALT = os.urandom(16)
 PDF = b'%PDF-1.4 protocol ' + os.urandom(300)
 REAL_RESOLVE = notify._resolve
 notify._resolve = lambda host, port: ['93.184.216.34']  # без DNS: фиктивные адреса тестов — «внешние»
+notify._TEST_PLAIN_GET = True  # поддельная сессия Sess качает через sess.get (настоящая requests.Session — с закреплением IP)
 
 
 class Resp:
@@ -464,8 +465,8 @@ try:
     rs.trust_env = False
     bad = f'http://127.0.0.1:{PORT}\\@evil.example/x.pdf'
     assert not notify._safe_url(bad) and notify.fetch(rs, bad) == {'err': 'blocked'} and hits == []
-    for u in ('http://evil.example/a b.pdf', 'http://evil.example/\tx', 'http://evil.example/\x7f', 'http://evil.example\x00.ru/',
-              'http://evil.example/a\\b'):
+    for u in ('http://evil.example/\tx', 'http://evil.example/\x7f', 'http://evil.example\x00.ru/', 'http://evil.example/\x1f',
+              'http://evil.example/a\\b', 'http://evil.example /x', 'http://evil .example/x'):
         assert not notify._safe_url(u), repr(u)
     s = Sess({'https://evil.example/a': Resp(code=302)})
     s.pages['https://evil.example/a'].headers['location'] = bad
@@ -589,4 +590,115 @@ for d in (repo9, repo10):
     shutil.rmtree(d, True)
 for d in (repo, repo2, repo3, repo4, repo5, repo6, repo7, repo8, g):
     shutil.rmtree(d, True)
+# 27) закрепление IP на настоящей requests.Session: проверка видит внешний адрес, «имя» в адресе ведёт на другой
+# (подменённый DNS / rebinding), соединение — только с закреплённым 127.0.0.1. Хост адреса — 127.0.0.2: без закрепления
+# requests пошёл бы туда (на приманку) — так тест ловит адаптер, который перестал закреплять IP.
+import socket as SK
+seen27 = {'pin': [], 'decoy': []}
+
+def H27(tag):
+    class _H(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            seen27[tag].append((self.path, self.headers.get('Host')))
+            self.send_response(200)
+            self.send_header('content-type', 'application/pdf')
+            self.send_header('content-length', str(len(PDF)))
+            self.end_headers()
+            self.wfile.write(PDF)
+
+        def log_message(self, *a):
+            pass
+    return _H
+pin27 = http.server.HTTPServer(('127.0.0.1', 0), H27('pin'))
+P27 = pin27.server_port
+decoy27 = http.server.HTTPServer(('127.0.0.2', P27), H27('decoy'))
+for sv in (pin27, decoy27):
+    threading.Thread(target=sv.serve_forever, daemon=True).start()
+real_vet = notify._vet
+
+def vet27(url):  # DNS при проверке — внешний адрес (настоящий _bad_ip пропускает); закрепляем 127.0.0.1
+    v = real_vet(url)
+    if not v:
+        return None
+    assert v[2] == ['93.184.216.34'], v
+    return v[0], v[1], ['127.0.0.1'], v[3]
+U27 = f'http://127.0.0.2:{P27}/Протокол итогов.pdf'
+rs = R.Session()
+rs.trust_env = False
+with mock.patch.object(notify, '_TEST_PLAIN_GET', False), mock.patch.object(notify, '_vet', vet27):
+    f = notify.fetch(rs, U27)
+    assert f.get('data') == PDF and f['name'] == 'Протокол итогов.pdf', f
+    assert seen27['decoy'] == [] and seen27['pin'] == [('/%D0%9F%D1%80%D0%BE%D1%82%D0%BE%D0%BA%D0%BE%D0%BB%20%D0%B8%D1%82%D0%BE%D0%B3%D0%BE%D0%B2.pdf',
+                                                         f'127.0.0.2:{P27}')], seen27
+    # контроль стенда: адаптер без закрепления пошёл бы на приманку — значит, тест выше упал бы
+    from requests.adapters import HTTPAdapter
+    with mock.patch.object(notify, '_pinned_adapter', lambda ips, deadline=None: HTTPAdapter(max_retries=0)):
+        assert notify.fetch(rs, U27).get('data') == PDF and len(seen27['decoy']) == 1 and len(seen27['pin']) == 1, seen27
+    # «\» — blocked, запросов нет
+    assert notify.fetch(rs, f'http://127.0.0.2:{P27}/a\\b.pdf') == {'err': 'blocked'} and len(seen27['pin']) == 1
+
+# 28) пробел и кириллица в адресе (и в Location): кодируются в %XX, как раньше делал requests; файл скачивается
+s = Sess({'https://ok.ru/files/%D0%9F%D1%80%D0%BE%D1%82%D0%BE%D0%BA%D0%BE%D0%BB%20%D0%B8%D1%82%D0%BE%D0%B3%D0%BE%D0%B2.pdf': Resp(body=PDF)})
+f = notify.fetch(s, 'https://ok.ru/files/Протокол итогов.pdf')
+assert f.get('data') == PDF and f['name'] == 'Протокол итогов.pdf', f
+s.pages['https://ok.ru/a'] = Resp(code=302)
+s.pages['https://ok.ru/a'].headers['location'] = '/files/Протокол итогов.pdf'.encode().decode('latin-1')  # как читает requests
+assert notify.fetch(s, 'https://ok.ru/a').get('data') == PDF
+assert notify.fetch(Sess({}), 'https://ok.ru/files/a\\b.pdf') == {'err': 'blocked'}
+assert notify._safe_url('https://ok.ru/files/Протокол итогов.pdf') and notify._safe_url('http://пример.рф/a b')
+
+# 29) тайм-аут соединения на каждый адрес — по остатку до until; срок вышел — 'net'
+clock = [1000.0]
+tmo29 = []
+import urllib3.util.connection as UC
+real_cc = UC.create_connection
+
+def cc29(addr, timeout=None, *a, **kw):
+    tmo29.append((addr[0], timeout))
+    if addr[0] != '127.0.0.1':
+        clock[0] += step29[0]
+        raise OSError('нет ответа')
+    return real_cc(addr, timeout, *a, **kw)
+with mock.patch.object(notify, 'time', Clock), mock.patch.object(UC, 'create_connection', cc29), \
+        mock.patch.object(notify, '_TEST_PLAIN_GET', False), \
+        mock.patch.object(notify, '_resolve', lambda h, p: ['192.0.2.1', '192.0.2.2', '127.0.0.1']), \
+        mock.patch.object(notify, '_bad_ip', lambda a: False):
+    step29 = [4]
+    assert notify.fetch(rs, f'http://pin.invalid:{P27}/x.pdf', until=1010).get('data') == PDF
+    assert tmo29 == [('192.0.2.1', 10), ('192.0.2.2', 6), ('127.0.0.1', 2)], tmo29
+    clock[0], tmo29[:], step29[0] = 1000.0, [], 6
+    assert notify.fetch(rs, f'http://pin.invalid:{P27}/x.pdf', until=1010) == {'err': 'net'}
+    assert tmo29 == [('192.0.2.1', 10), ('192.0.2.2', 4)], tmo29  # на 127.0.0.1 срока не осталось — не соединяемся
+pin27.shutdown()
+decoy27.shutdown()
+
+# 30) urljoin бросил исключение — ответ переадресации закрыт, ошибка 'net'
+closed30 = []
+
+class Resp30(Resp):
+    def close(self):
+        closed30.append(1)
+r30 = Resp30(code=302)
+r30.headers['location'] = 'http://[bad/'
+assert notify.fetch(Sess({'https://ok.ru/a': r30}), 'https://ok.ru/a') == {'err': 'net'} and closed30 == [1]
+
+# 31) без флага _TEST_PLAIN_GET не requests.Session не качает в обход закрепления — 'net', запросов нет
+s = Sess({U1: Resp(body=PDF)})
+with mock.patch.object(notify, '_TEST_PLAIN_GET', False):
+    assert notify.fetch(s, U1) == {'err': 'net'} and s.calls == []
+
+# 32) архив не расшифровался — в журнале число закупок, не попавших в архив (без id)
+cap = Cap()
+B.log.addHandler(cap)
+try:
+    repo11 = new_repo()
+    json.dump(crypto.encrypt_obj({'tenders': []}, 'чужой', SALT), open(os.path.join(repo11, 'archive.enc.json'), 'w'))
+    olds2 = olds + [{'id': 'секрет-id-2', 'deadline': '2099-01-01T00:00:00Z'}]
+    B.write_archive(repo11, PW, olds2, [], 'S1', SALT)
+finally:
+    B.log.removeHandler(cap)
+    shutil.rmtree(repo11, True)
+msg = [m for m in cap.msgs if 'не расшифровался' in m]
+assert msg and msg[0].endswith('не попали в архив закупок: 2') and 'секрет-id-2' not in msg[0] and "'z'" not in msg[0], cap.msgs
+
 print('test_proto_files: OK')

@@ -192,16 +192,34 @@ def _idna(host):
         return host
 
 
+_TEST_PLAIN_GET = False  # только для тестов: поддельная сессия (не requests.Session) качает через sess.get без закрепления IP
+
+
+def _bad_chars(url):
+    """«\\» и управляющие символы (≤0x1f, 0x7f): urlsplit и requests/urllib3 читают такой адрес по-разному."""
+    return any(ch == '\\' or ord(ch) <= 0x1f or ord(ch) == 0x7f for ch in url)
+
+
+def _requote(url):
+    """Адрес, как его отправит requests: пробелы, кириллица и прочее после хоста — в %XX (requests.utils.requote_uri).
+    Хост не трогается (requote_uri испортил бы кириллический домен; его переводит в IDNA сам requests)."""
+    m = re.match(r'[A-Za-z][A-Za-z0-9+.-]*://[^/?#]*', url)
+    i = m.end() if m else 0
+    return url[:i] + requests.utils.requote_uri(url[i:])
+
+
 def _vet(url):
-    """Проверка адреса перед скачиванием: (хост, порт, адреса) или None — нельзя.
-    Нельзя: не http/https; «\\», пробелы и управляющие символы (urlsplit и requests/urllib3 читают такой адрес
+    """Проверка адреса перед скачиванием: (хост, порт, адреса, адрес для запроса) или None — нельзя.
+    Адрес для запроса — после _requote (пробел в пути — %20, как раньше делал requests).
+    Нельзя: не http/https; «\\» и управляющие символы (urlsplit и requests/urllib3 читают такой адрес
     по-разному: «http://127.0.0.1\\@evil.example/» — для urlsplit хост evil.example, а requests идёт на 127.0.0.1);
     хост, который увидит requests, не совпадает с хостом urlsplit; хоть один адрес хоста — во внутренней сети
     (ссылка с площадки не должна вести робота во внутреннюю сеть сервера). Разрешается имя, которое увидит requests.
     Сбой DNS (OSError) — не «запрещено», а временная ошибка: исключение уходит наверх (в fetch — 'net')."""
-    if any(ch == '\\' or ord(ch) <= 0x20 or ord(ch) == 0x7f for ch in url):
+    if _bad_chars(url):
         return None
     try:
+        url = _requote(url)
         u = urlsplit(url)
         if u.scheme not in ('http', 'https') or not u.hostname:
             return None
@@ -220,7 +238,7 @@ def _vet(url):
         addrs = _resolve(host, port)
         if not addrs or any(_bad_ip(a) for a in addrs):
             return None
-        return host, port, [str(a).split('%', 1)[0] for a in addrs]
+        return host, port, [str(a).split('%', 1)[0] for a in addrs], url
     except (ValueError, UnicodeError):
         return None
 
@@ -230,27 +248,35 @@ def _safe_url(url):
     return _vet(url) is not None
 
 
-def _pinned_adapter(ips):
+def _pinned_adapter(ips, deadline=None):
     """HTTPAdapter, который соединяется только с уже проверенными адресами ips (защита от DNS rebinding: requests разрешил бы имя
     заново после проверки). Подменяется только адрес TCP-соединения: заголовок Host, SNI и проверка сертификата
-    по-прежнему по имени хоста. Каждый запрос — новый адаптер (пул соединений не переиспользуется между хостами)."""
+    по-прежнему по имени хоста. Каждый запрос — новый адаптер (пул соединений не переиспользуется между хостами).
+    deadline — time.time(), до которого должно установиться соединение: тайм-аут каждого адреса — не больше остатка;
+    срок вышел — ConnectTimeoutError (в fetch — 'net')."""
     from requests.adapters import HTTPAdapter
     from urllib3.connectionpool import HTTPConnectionPool, HTTPSConnectionPool
+    from urllib3.exceptions import ConnectTimeoutError
 
     def pin(base):
         class C(base):
             def _new_conn(self):
-                dns, err = self._dns_host, None  # host (Host, SNI, сертификат) читается из _dns_host — подменяем на время connect
+                dns, tmo, err = self._dns_host, self.timeout, None  # host (Host, SNI, сертификат) — из _dns_host: подменяем на время connect
                 try:
                     for ip in ips:  # как requests: по очереди все адреса хоста (все они проверены)
+                        if deadline is not None:
+                            rest = deadline - time.time()
+                            if rest <= 0:
+                                raise ConnectTimeoutError(self, 'срок скачивания вышел')
+                            self.timeout = rest if not isinstance(tmo, (int, float)) else min(tmo, rest)
                         self._dns_host = ip
                         try:
                             return super()._new_conn()
                         except Exception as e:
                             err = e
-                    raise err
+                    raise err or ConnectTimeoutError(self, 'нет адресов')
                 finally:
-                    self._dns_host = dns
+                    self._dns_host, self.timeout = dns, tmo
         return C
 
     http_pool = type('PinnedHTTPPool', (HTTPConnectionPool,), {'ConnectionCls': pin(HTTPConnectionPool.ConnectionCls)})
@@ -264,11 +290,14 @@ def _pinned_adapter(ips):
 
 
 def _get(sess, url, ips, timeout):
-    """GET без переадресаций с соединением на проверенные адреса ips. Не requests.Session (поддельная сессия тестов) — sess.get."""
+    """GET без переадресаций с соединением на проверенные адреса ips (все вместе — не дольше timeout на соединение).
+    Не requests.Session — только при _TEST_PLAIN_GET (поддельная сессия тестов) sess.get, иначе TypeError (в fetch — 'net')."""
     if not isinstance(sess, requests.Session):
+        if not _TEST_PLAIN_GET:
+            raise TypeError('сессия не requests.Session')
         return sess.get(url, timeout=timeout, stream=True, allow_redirects=False)
     prep = sess.prepare_request(requests.Request('GET', url))  # заголовки и cookie сессии
-    ad = _pinned_adapter(ips)
+    ad = _pinned_adapter(ips, time.time() + timeout)
     try:
         r = ad.send(prep, stream=True, timeout=timeout, verify=sess.verify, cert=sess.cert, proxies={})
     except Exception:
@@ -315,10 +344,18 @@ def fetch(sess, url, max_bytes=MAX_FILE, until=None):
             t = left()
             if t is None:
                 return {'err': 'net'}
+            url = v[3]
             r = _get(sess, url, v[2], t)
             if r.status_code in (301, 302, 303, 307, 308) and r.headers.get('location'):
-                url = urljoin(url, r.headers['location'])
-                r.close()
+                try:
+                    loc = r.headers['location']
+                    try:  # как requests: заголовок прочитан как latin-1, а сайты шлют UTF-8 (кириллица в адресе)
+                        loc = loc.encode('latin-1').decode('utf-8')
+                    except (UnicodeEncodeError, UnicodeDecodeError):
+                        pass
+                    url = urljoin(url, loc)
+                finally:
+                    r.close()
                 continue
             break
         else:

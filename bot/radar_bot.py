@@ -574,7 +574,8 @@ def write_archive(repo, pw, old_tenders, tenders, stamp, salt):
             json.dump(encrypt_obj({'tenders': arc}, pw, salt), fh)
         log.info('Архив завершённых: %d (новых %d)', len(arc), arc_new)
     else:
-        log.warning('Архив завершённых не расшифровался — прежний файл оставляю как есть, не перезаписываю')
+        log.warning('Архив завершённых не расшифровался — прежний файл оставляю как есть, не перезаписываю; '
+                    'не попали в архив закупок: %d', arc_new)
     return arc, arc_ok
 
 
