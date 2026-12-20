@@ -824,6 +824,13 @@ def run(a, slug, logfile=None):
     except OSError as e:
         log.warning('Журнал в diag/ не записан: %s', e)
     push(repo, files, f'Обновление: {len(tenders)} закупок, новых {new_count}')
+    try:  # сводка прогона в служебную группу (только после успешной публикации)
+        end = datetime.datetime.now(S.MSK)
+        tgbot.send_summary(tgbot.run_summary(
+            datetime.datetime.fromtimestamp(RUN_T0, S.MSK), end, a.if_requested, len(tenders), new_count, stats, failed, errors,
+            part_why, skipped, disabled, klod.stats if klod else None, located, sent))
+    except Exception as e:
+        log.warning('Сводка прогона не отправлена: %s', diag.redact(str(e))[:200])
     try:
         migrate_iter(pw)  # файлы, которые пишет сайт, — на более стойкое шифрование
     except Exception as e:

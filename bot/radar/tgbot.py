@@ -931,6 +931,56 @@ NOTIFY_EVERY = 24 * 3600  # по одной площадке — не чаще �
 QUIET = ('мягкий лимит площадки',)  # причины неполноты, о которых не пишем
 
 
+SERVICE_CHAT = '-5265485173'  # служебная группа «Радар — служебная» (#20); TELEGRAM_SERVICE_CHAT переопределяет, off — выключить
+
+
+def service_chat():
+    v = (os.environ.get('TELEGRAM_SERVICE_CHAT') or SERVICE_CHAT).strip()
+    return '' if v.lower() in ('off', '0', 'нет') else v
+
+
+def run_summary(start, end, manual, total, new, stats, failed=(), errors=None, partial=None, skipped=(), disabled=None,
+                klod=None, located=None, protos_sent=0):
+    """Текст сводки прогона для служебной группы. start/end — datetime (МСК), stats — {площадка: подходит}."""
+    errors, partial, disabled = errors or {}, partial or {}, disabled or {}
+    hm = lambda d: d.strftime('%H:%M')
+    lines = [f"Прогон {start.strftime('%d.%m')} {hm(start)}–{hm(end)} МСК" + (' (по кнопке «Обновить»)' if manual else '') + f': {total} закупок, новых {new}.']
+    good = [f'{k} {v}' for k, v in stats.items() if k not in failed and k not in partial and k not in skipped]
+    if good:
+        lines.append('Площадки (подходит): ' + ', '.join(good) + '.')
+    bad = [f'{k} — не ответила ({str(errors.get(k, "ошибка"))[:100]})' for k in failed]
+    bad += [f'{k} {stats.get(k, 0)} — собрано не всё ({str(partial[k])[:100]})' for k in partial if k not in failed]
+    bad += [f'{k} {stats.get(k, 0)} — остановлена по лимиту времени' for k in skipped]
+    if bad:
+        lines.append('Сбои: ' + '; '.join(bad) + '. Прежние закупки этих площадок сохранены.')
+    else:
+        lines.append('Сбоев нет.')
+    if klod:
+        lines.append(f"Клод: проверено {klod.get('deep_checked', 0)}, найдено {klod.get('deep_hit', 0)}, ошибок {klod.get('errors', 0)}, "
+                     f"не хватило лимита {klod.get('skipped_budget', 0)}.")
+    if located is not None:
+        lines.append(f'Регион определён у {located} из {total}.')
+    if protos_sent:
+        lines.append(f'Новых протоколов отправлено: {protos_sent}.')
+    if disabled:
+        lines.append('Отключены: ' + ', '.join(disabled) + '.')
+    return '\n'.join(lines)
+
+
+def send_summary(text):
+    """Сводка в служебную группу; ошибки только в журнал. -> отправлено ли."""
+    chat = service_chat()
+    if not (chat and notify.tg_ready()):
+        return False
+    try:
+        notify.tg_call('sendMessage', {'chat_id': chat, 'text': text[:4000], 'disable_web_page_preview': True,
+                                       'disable_notification': True})
+        return True
+    except Exception as e:
+        log.warning('Telegram, сводка прогона: %s', e)
+        return False
+
+
 def report_failures(failed, errors, old_failed, partial=None, old_partial=None, notified=None, now=None):
     """Сообщить в служебную группу о новых сбоях: площадки перестали отвечать или собраны не полностью
     (partial: {площадка: причина}). Площадка «новая», если её не было ни в old_failed, ни в old_partial; по причине
