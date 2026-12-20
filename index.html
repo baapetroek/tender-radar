@@ -931,8 +931,9 @@ note — одна фраза по-русски: как понят запрос.`
 let archT=null,foundT=[],extraBusy=false,extraAt=0,findWait={},findMiss=new Set(),findTimer=null,foundUpd="";
 const norm=s=>String(s||"").toLowerCase().replace(/[^0-9a-zа-я]/g,"");
 function findT(id){return tenders.find(x=>x.id===id)||(archT||[]).find(x=>x.id===id)||foundT.find(x=>x.id===id)}
-function extraT(){const ids=new Set(tenders.map(t=>t.id)),m=new Map();
- for(const t of [...foundT,...(archT||[])])if(!ids.has(t.id)&&!m.has(t.id)){const l=local[t.id];m.set(t.id,l?Object.assign(t,{status:l.status||t.status,note:l.note||t.note}):t)}
+function extraT(){const ids=new Set(tenders.map(t=>t.id)),m=new Map(),nums=new Set(tenders.map(t=>norm(t.number)).filter(Boolean));
+ // та же закупка с другой площадки (тот же номер), что уже в основном списке, — не дублируем, если на ней нет своей пометки
+ for(const t of [...foundT,...(archT||[])])if(!ids.has(t.id)&&!m.has(t.id)){const l=local[t.id];if(!(l&&((l.status&&l.status!=="new")||l.note))&&t.number&&nums.has(norm(t.number)))continue;m.set(t.id,l?Object.assign(t,{status:l.status||t.status,note:l.note||t.note}):t)}
  return[...m.values()]}
 let encApiAt=0;
 async function getEnc(name,api){ // api — сразу после записи роботом, без ожидания публикации сайта (без токена — не чаще раза в 20 с: лимит GitHub 60 запросов в час)
