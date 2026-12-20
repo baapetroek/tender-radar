@@ -52,8 +52,12 @@ if id radar >/dev/null 2>&1; then
       move_to_var "$BASE" radar
       echo "   папка $BASE теперь принадлежит root; рабочие файлы робота — в $BASE/var"
     fi
-    # таймеры — сразу, не в конце apply.sh: pip install может идти минуты, а пропущенный xx:01 не догоняется
-    systemctl enable --now $RADAR_TIMERS >/dev/null 2>&1 || true
+    # таймеры — сразу, не в конце apply.sh: pip install может идти минуты, а пропущенный xx:01 не догоняется.
+    # Но если дальше перепроверка (после перевода метки нет — secure_base её удаляет), не включаем: она снова их
+    # остановит; вернёт их она сама или ловушка EXIT
+    if base_secured "$BASE" && [ -f "$BASE/$VERIFIED_MARK" ]; then
+      systemctl enable --now $RADAR_TIMERS >/dev/null 2>&1 || true
+    fi
   fi
 fi
 
@@ -104,7 +108,7 @@ release() {  # $1 = коммит из $S → releases/<коммит>, указа
   mkdir -p "$BASE/releases"
   if [ ! -d "$d/bot" ]; then
     rm -rf "$d.tmp"; mkdir -p "$d.tmp"
-    git_root -C "$S" archive "$sha" bot | tar -x -C "$d.tmp"
+    git_root -C "$S" archive --prefix=bot/ "$sha:bot" | tar -x -C "$d.tmp"
     chown -R root:root "$d.tmp"; chmod -R go-w "$d.tmp"
     rm -rf "$d"; mv "$d.tmp" "$d"
   fi

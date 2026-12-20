@@ -17,10 +17,11 @@ export GIT_NO_REPLACE_OBJECTS=1   # git от root не подменяет объ
 L="$BASE/update.lock"
 if [ -L "$L" ] || { [ -e "$L" ] && { [ ! -f "$L" ] || [ "$(stat -c %u "$L")" != 0 ]; }; }; then rm -rf "$L"; fi
 exec 9>>"$L"; flock -n 9 || exit 0
-if [ -L "$C" ] && [ -s "$SIGNERS" ] && [ -f "$C/bot/system/apply.sh" ] && { [ ! -d "$S/.git" ] || \
-     { [ ! -f "$BASE/$VERIFIED_MARK" ] && base_secured "$BASE" && src_suspicious "$S" >/dev/null; }; }; then
-  # клон src убран в карантин или ещё не перепроверен и подозрителен (задача #29): git от root его не трогает,
-  # apply.sh склонирует заново и перепроверит
+if [ -L "$C" ] && [ -s "$SIGNERS" ] && [ -f "$C/bot/system/apply.sh" ] && { [ ! -d "$S/.git" ] || ! base_secured "$BASE" || \
+     { [ ! -f "$BASE/$VERIFIED_MARK" ] && src_suspicious "$S" >/dev/null; }; }; then
+  # $BASE ещё не под root (src мог подменить робот) или клон src убран в карантин, или ещё не перепроверен и подозрителен
+  # (задача #29): git от root его не трогает и новые версии не выпускаются — только apply.sh (перевод под root,
+  # перепроверка, новый клон)
   bash "$C/bot/system/apply.sh"; exit $?
 fi
 [ -d "$S/.git" ] && [ -L "$C" ] && [ -s "$SIGNERS" ] || { echo "Нет папки кода или ключа подписи — запустите установщик"; exit 1; }
@@ -40,7 +41,14 @@ if [ "$(gc rev-parse "$CUR:bot" 2>/dev/null)" = "$(gc rev-parse "$NEW:bot")" ]; 
   # повторяем apply.sh, пока $BASE не принадлежит root с папкой var робота и не перепроверен: перенос и перепроверка
   # откладываются, если идёт прогон
   [ "$(cat "$BASE/applied" 2>/dev/null)" = "$CUR" ] && base_secured "$BASE" && [ -f "$BASE/$VERIFIED_MARK" ] && exit 0
-  bash "$C/bot/system/apply.sh" && echo "$CUR" > "$BASE/applied" && echo "Применено (повтор)"; exit 0
+  # «Применено (повтор)» — только если apply.sh что-то довёл (появилась метка перепроверки, $BASE стал root), иначе молча
+  st() { base_secured "$BASE" && echo s; [ -f "$BASE/$VERIFIED_MARK" ] && echo m; true; }
+  B0=$(st)
+  if bash "$C/bot/system/apply.sh"; then
+    echo "$CUR" > "$BASE/applied"
+    [ "$(st)" != "$B0" ] && echo "Применено (повтор)"
+  fi
+  exit 0
 fi
 
 # последняя подписанная версия в истории новой
@@ -71,7 +79,7 @@ if [ "$(cat "$BASE/released" 2>/dev/null)" != "$NEW" ]; then
   d="$BASE/releases/$NEW"
   if [ ! -d "$d/bot" ]; then
     rm -rf "$d.tmp"; mkdir -p "$d.tmp"
-    gc archive "$NEW" bot | tar -x -C "$d.tmp"; chown -R root:root "$d.tmp"; chmod -R go-w "$d.tmp"
+    gc archive --prefix=bot/ "$NEW:bot" | tar -x -C "$d.tmp"; chown -R root:root "$d.tmp"; chmod -R go-w "$d.tmp"
     rm -rf "$d"; mv "$d.tmp" "$d"
   fi
   ln -sfn "$d" "$BASE/code.new" && mv -T "$BASE/code.new" "$C"; echo "$NEW" > "$BASE/released"

@@ -179,7 +179,9 @@ release_verified() {  # $1=клон $2=allowed_signers $3=коммит: подт
 
 extract_release() {  # $1=клон $2=коммит $3=пустая папка: папка bot/ коммита (root, только чтение)
   chmod 755 "$3"
-  git_root -C "$1" archive "$2" bot | tar -x -C "$3" || return 1
+  # архив дерева bot/, а не коммита: корневой .gitattributes (вне подписанного дерева bot/) не влияет (export-ignore,
+  # export-subst)
+  git_root -C "$1" archive --prefix=bot/ "$2:bot" | tar -x -C "$3" || return 1
   [ -d "$3/bot" ] || return 1
   chown -R root:root "$3"; chmod -R go-w "$3"
 }
