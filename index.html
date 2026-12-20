@@ -571,7 +571,7 @@ function tplCard(t,i,cnt){
 let showTests=false;
 function renderTpls(){
  $("sTpl").textContent=tpls.filter(t=>t.on!==false).length;
- const cnt={},unc={};for(const x of tenders){if(daysLeft(x.deadline)<0)continue;for(const id of x.templateIds||[]){cnt[id]=(cnt[id]||0)+1;if(!seen.has(x.id))unc[id]=(unc[id]||0)+1}}
+ const cnt={},unc={};for(const x of tenders){if(daysLeft(x.deadline)<0||excluded(x))continue;for(const id of x.templateIds||[]){cnt[id]=(cnt[id]||0)+1;if(!seen.has(x.id))unc[id]=(unc[id]||0)+1}}
  const ft=$("fTpl").value;
  const chip=(t,i)=>`<span class="tchip${ft===t.id?" on":""}${t.on===false?" off":""}"><button class="f" data-f="${esc(t.id)}" title="${esc(t.name)}: показать закупки (${cnt[t.id]||0}${unc[t.id]?", новых "+unc[t.id]:""})"><i style="background:${COLORS[i%COLORS.length]}"></i><span class="n">${esc(t.name)}</span>${unc[t.id]?`<b class="new" title="Новых: ${unc[t.id]} из ${cnt[t.id]||0}. Нажмите, чтобы показать только новые">+${unc[t.id]}</b>`:`<b${cnt[t.id]?"":" class=\"zero\""}>${cnt[t.id]||0}</b>`}</button><button class="dots" data-edit="${esc(t.id)}" aria-label="Настройки шаблона ${esc(t.name)}" title="Настройки шаблона">⋯</button></span>`;
  const list=tpls.map((t,i)=>[t,i]);const main=list.filter(([t])=>(t.group||"main")!=="test"),test=list.filter(([t])=>t.group==="test");
@@ -743,7 +743,11 @@ document.addEventListener("keydown",e=>{if(e.key==="Escape"){$("ov").hidden=true
 $("tplList").addEventListener("click",e=>{
  const b=e.target.closest("button");if(!b)return;
  if(b.dataset.tests){showTests=!showTests;renderTpls();return}
- if(b.dataset.f!==undefined){$("fTpl").value=b.dataset.f;if(e.target.closest(".new"))$("unseen").checked=true;shown=40;renderTpls();renderList();return}
+ if(b.dataset.f!==undefined){$("fTpl").value=b.dataset.f;
+  if(b.dataset.f){ // шаблон открывается целиком, как его считает счётчик: прочие фильтры, вкладка и период сбрасываются
+   for(const id of ["q","fPlat","fReg","fLaw","fTier","fKind","fFrom","fTo"])$(id).value="";
+   for(const id of ["past","excl","unseen"])$(id).checked=false;hotOnly=false;aiOnly=false;tab="all"}
+  if(e.target.closest(".new"))$("unseen").checked=true;shown=40;renderTpls();renderList();return}
  const t=eff(tplById(b.dataset.edit));if(t)openEd(t);
 });
 $("fTpl").addEventListener("input",()=>renderTpls());
