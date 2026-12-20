@@ -1,10 +1,11 @@
 """Точный адрес на карте: если в названии закупки указан адрес, ищем его координаты в Nominatim (OpenStreetMap).
 
 Правила Nominatim: не чаще 1 запроса в секунду, понятный User-Agent, кэширование результатов.
-Кэш — RADAR_BASE/geocache.json (адрес → координаты; ненайденные повторяем через 30 дней).
+Кэш — RADAR_VAR/geocache.json (по умолчанию RADAR_BASE/var) (адрес → координаты; ненайденные повторяем через 30 дней).
 """
 import json, logging, os, re, time
 import requests
+from . import paths
 
 log = logging.getLogger('radar')
 URL = 'https://nominatim.openstreetmap.org/search'
@@ -57,10 +58,11 @@ def _stem(s):
 
 
 class Geocoder:
-    def __init__(self, base):
-        self.path = os.path.join(base, 'geocache.json')
+    def __init__(self, base=None):
+        # base=None — рабочая папка робота (paths: RADAR_VAR, с запасным чтением прежнего места)
+        self.path = os.path.join(base, 'geocache.json') if base else paths.path('geocache.json')
         try:
-            self.cache = json.load(open(self.path, encoding='utf-8'))
+            self.cache = json.load(open(self.path if base else paths.read_path('geocache.json'), encoding='utf-8'))
         except Exception:
             self.cache = {}
         self.new = self.hits = self.found = 0

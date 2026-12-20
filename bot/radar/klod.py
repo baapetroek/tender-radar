@@ -15,7 +15,7 @@
 import datetime, io, json, logging, os, re, time, zipfile
 from urllib.parse import urljoin, urlparse
 
-from . import smart, anubis
+from . import smart, anubis, paths
 
 log = logging.getLogger('radar.klod')
 
@@ -214,9 +214,10 @@ class Klod:
         self.prio_inn, self.prio_names = set(), []
         self.s = session
         self.sim = similar
-        self.path = os.path.join(base, 'deep-cache.json')
+        # base=None — рабочая папка робота (paths: RADAR_VAR, с запасным чтением прежнего места); иначе заданная папка
+        self.path = os.path.join(base, 'deep-cache.json') if base else paths.path('deep-cache.json')
         try:
-            raw = json.load(open(self.path, encoding='utf-8'))
+            raw = json.load(open(self.path if base else paths.read_path('deep-cache.json'), encoding='utf-8'))
         except (OSError, ValueError):
             raw = {}
         if not isinstance(raw, dict):

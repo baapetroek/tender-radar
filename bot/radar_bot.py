@@ -10,12 +10,14 @@
   RADAR_REPO      — по умолчанию baapetroek/tender-radar
   RADAR_DIR       — рабочая копия репозитория, по умолчанию /opt/tender-radar/repo
   RADAR_SOURCES   — список площадок через запятую (по умолчанию все)
+  RADAR_BASE      — папка установки, по умолчанию /opt/tender-radar (владелец root: код, окружение Python)
+  RADAR_VAR       — рабочие файлы робота (кэши, cookie, ключ сервера, журнал), по умолчанию RADAR_BASE/var
 """
-import argparse, datetime, fcntl, json, logging, os, re, subprocess, sys, time, traceback
+import argparse, datetime, json, logging, os, re, subprocess, sys, time, traceback
 import requests
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))  # realpath: код живёт в releases/<версия>, указатель code переключается без остановки прогона
 from radar.crypto import decrypt_file, encrypt_obj, file_salt
-from radar import notify, diag, tgbot, sheet, archive
+from radar import notify, diag, tgbot, sheet, archive, paths
 from radar.matcher import Matcher, derive_queries
 from radar.klod import Klod
 from radar import klod as klod_mod, smart
@@ -693,7 +695,8 @@ def main():
     slug = os.environ.get('RADAR_REPO', 'baapetroek/tender-radar')
     logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)s %(message)s')
     logging.getLogger('urllib3').setLevel(logging.ERROR)  # предупреждения urllib3 содержат адреса (журнал публикуется)
-    base = os.environ.get('RADAR_BASE', '/opt/tender-radar')
+    base = None  # рабочие файлы Telegram-бота — в папке робота (radar.paths: RADAR_VAR)
+    var = paths.var_dir()
     if a.if_requested:
         try:
             tgbot.CTX['to_tender'] = to_tender
@@ -744,22 +747,20 @@ def main():
         print(('Поставлено в очередь: скрипт Google отправит в Telegram в течение 1–2 минут' if os.environ.get('TG_REPO') else 'Отправлено') if ok else 'Не отправлено: проверьте TELEGRAM_* / SMTP_* в /etc/tender-radar.env')
         return
     if a.probe:
-        files = probe(base)
+        files = probe(var)
         try:
             if diag.upload(files, slug, 'Проверка площадок'):
                 print('Образцы страниц отправлены в ветку diag на GitHub')
         except Exception as e:
             print('Не удалось отправить образцы:', diag.redact(str(e)))
         return
-    lock = open(os.path.join(base, 'run.lock'), 'w') if os.path.isdir(base) else None
-    if lock:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
+    if os.path.isdir(var):
+        lock = paths.lock('run.lock')  # держим до конца прогона
+        if lock is None:
             log.info('Прогон уже идёт — этот запуск пропускаю')
             return
     # журнал открываем только после захвата блокировки: пропущенный запуск не должен затирать журнал идущего прогона
-    logfile = os.path.join(base, 'last-run.log')
+    logfile = os.path.join(var, 'last-run.log')
     try:
         fh = logging.FileHandler(logfile, mode='w', encoding='utf-8')
         fh.setFormatter(logging.Formatter('%(asctime)s %(levelname)s %(message)s'))
@@ -822,11 +823,11 @@ def run(a, slug, logfile=None):
     ktpl = next((t for t in templates if t.get('engine') == 'klod' and t.get('on') is not False), None)
     sim = None
     try:  # образцы для поиска похожих: папка examples/ в репозитории и на сервере
-        bdir = os.environ.get('RADAR_BASE', '/opt/tender-radar')
+        bdir = paths.base()
         sim = Similar([os.path.join(repo, 'examples'), os.path.join(bdir, 'examples')], (ktpl or {}).get('similarMin', 0.30), klod_mod.extract)
     except Exception as e:
         log.warning('Образцы не загружены: %s', e)
-    klod = Klod(ktpl, os.environ.get('RADAR_BASE', '/opt/tender-radar'), S.session(), similar=sim) if ktpl else None
+    klod = Klod(ktpl, None, S.session(), similar=sim) if ktpl else None
     if klod:
         klod.set_priority(matcher)
     # обучение на пометках и профиль заказчика (по пометкам пользователя и прежним закупкам)
@@ -1053,7 +1054,7 @@ def run(a, slug, logfile=None):
         except Exception as e:
             log.warning('Telegram: %s', e)
     located = addressed = 0
-    gc = Geocoder(os.environ.get('RADAR_BASE', '/opt/tender-radar'))
+    gc = Geocoder()
     for t in tenders:  # регион и город для карты на сайте; если в названии есть адрес — точка по адресу
         g = locate(t)
         addr = extract_addr(t.get('title'))

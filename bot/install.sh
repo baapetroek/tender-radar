@@ -16,6 +16,10 @@ apt-get install -y -qq git python3 python3-venv ca-certificates curl >/dev/null
 
 id radar >/dev/null 2>&1 || useradd --system --home "$BASE" --shell /usr/sbin/nologin radar
 mkdir -p "$BASE"
+# новая установка: $BASE сразу root:root 755 (код, окружение Python, служебные файлы автообновления — только root);
+# робот пишет в $BASE/var и $BASE/repo. Прежнюю установку (папка принадлежит radar) переводит apply.sh — с переносом файлов.
+[ -n "$(ls -A "$BASE")" ] || { chown root:root "$BASE"; chmod 755 "$BASE"; }
+[ "$(stat -c %u "$BASE")" = 0 ] && [ ! -L "$BASE/var" ] && install -d -o radar -g radar -m 700 "$BASE/var"
 # токен для приватного репозитория: из окружения, иначе из /etc/tender-radar.env, иначе спросить
 TOK="${GITHUB_TOKEN:-}"
 [ -z "$TOK" ] && [ -s "$ENVF" ] && TOK=$(grep '^GITHUB_TOKEN=' "$ENVF" | head -1 | cut -d= -f2-)
@@ -32,7 +36,7 @@ fi
 python3 -m venv "$BASE/venv"
 "$BASE/venv/bin/pip" install -q --upgrade pip
 "$BASE/venv/bin/pip" install -q -r "$BASE/repo/bot/requirements.txt"
-chown -R radar:radar "$BASE"
+chown -R radar:radar "$BASE/repo"   # только данные; venv и остальное — root (apply.sh)
 
 if [ ! -s "$ENVF" ] || [ "${RESET_SECRETS:-0}" = 1 ]; then
   echo
@@ -54,7 +58,8 @@ if ! grep -q '^TELEGRAM_CHAT_ID=.' "$ENVF" 2>/dev/null || [ "${TG_SETUP:-0}" = 1
   echo "Инструкция: https://github.com/$REPO_SLUG/blob/main/bot/apps-script/README.md"
   read -rp "Репозиторий и скрипт Google уже настроены (setup выполнен)? [y/N] " ANS </dev/tty || ANS=n
   if [[ "$ANS" =~ ^[YyДд] ]]; then
-    radar_py() { ( set -a; . "$ENVF"; set +a; TG_REPO="$TGR" "$BASE/venv/bin/python" "$BASE/repo/bot/radar_bot.py" "$@" ); }
+    # от radar, не от root: код из $BASE/repo робот может менять, а файлы он пишет в свою папку var
+    radar_py() { ( set -a; . "$ENVF"; set +a; cd "$BASE"; TG_REPO="$TGR" PYTHONDONTWRITEBYTECODE=1 sudo -E -u radar "$BASE/venv/bin/python" "$BASE/repo/bot/radar_bot.py" "$@" ); }
     CHK=$(radar_py --tg-check || true)
     case "$CHK" in
       @*) echo "   Связь есть, бот ${CHK% PRIVACY}."
@@ -85,7 +90,7 @@ if [ "${VAULT_SETUP:-0}" = 1 ]; then
   OKV=""
   for TRY in 1 2 3; do
     read -rsp "Мастер-пароль (символы не отображаются): " VP </dev/tty; echo
-    CHK=$( set -a; . "$ENVF"; set +a; VAULT_PASSWORD="$VP" RADAR_DIR="$BASE/repo" "$BASE/venv/bin/python" "$BASE/repo/bot/radar_bot.py" --vault-check || true)
+    CHK=$( set -a; . "$ENVF"; set +a; cd "$BASE"; VAULT_PASSWORD="$VP" RADAR_DIR="$BASE/repo" PYTHONDONTWRITEBYTECODE=1 sudo -E -u radar "$BASE/venv/bin/python" "$BASE/repo/bot/radar_bot.py" --vault-check || true)
     case "$CHK" in
       OK:*) echo "   Хранилище открыто: ${CHK#OK:}"
             grep -v '^VAULT_PASSWORD=' "$ENVF" > "$ENVF.tmp"; printf 'VAULT_PASSWORD=%s\n' "$VP" >> "$ENVF.tmp"; mv "$ENVF.tmp" "$ENVF"; chmod 600 "$ENVF"; OKV=1; break ;;
@@ -97,11 +102,13 @@ if [ "${VAULT_SETUP:-0}" = 1 ]; then
 fi
 
 bash "$BASE/repo/bot/system/apply.sh"
-git -c safe.directory="*" -C "$BASE/code" rev-parse HEAD > "$BASE/applied"
+# применённая версия = выпущенная (в releases/<коммит> нет .git, поэтому не rev-parse в code)
+REL=$(cat "$BASE/released" 2>/dev/null || git -c safe.directory="*" -C "$BASE/src" rev-parse HEAD)
+echo "$REL" > "$BASE/applied"
 
 echo
 echo "== Проверка доступа к площадкам с этого сервера =="
-sudo -u radar RADAR_DIR="$BASE/repo" "$BASE/venv/bin/python" "$BASE/repo/bot/radar_bot.py" --probe || true
+( cd "$BASE"; sudo -u radar RADAR_DIR="$BASE/repo" PYTHONDONTWRITEBYTECODE=1 "$BASE/venv/bin/python" "$BASE/repo/bot/radar_bot.py" --probe ) || true
 echo
 echo "Готово. Робот обновляет закупки каждые 2 часа круглосуточно (01:01, 03:01 … 23:01 МСК); ночью (22–08 МСК) сообщения в Telegram без звука."
 echo "Кнопка «Обновить» на сайте запускает робота в любое время (проверка раз в 2 минуты)."

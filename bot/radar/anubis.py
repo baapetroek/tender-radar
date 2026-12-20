@@ -3,10 +3,11 @@
 Робот делает то же, что JavaScript страницы в браузере: находит nonce, при котором
 SHA-256(randomData + nonce) начинается с нужного числа нулей, и отправляет ответ на
 /.within.website/x/cmd/anubis/api/pass-challenge. Сайт ставит cookie на несколько дней;
-cookie сохраняется в RADAR_BASE/anubis-cookies.json, чтобы не решать проверку на каждом прогоне.
+cookie сохраняется в RADAR_VAR/anubis-cookies.json (по умолчанию RADAR_BASE/var), чтобы не решать проверку на каждом прогоне.
 Ссылки-ловушки (honeypot) со страницы не открываются. Разрешено пользователем 16.12.2026."""
 import hashlib, json, logging, os, re, tempfile, threading, time
 from urllib.parse import urlsplit
+from . import paths
 
 log = logging.getLogger('radar')
 
@@ -19,14 +20,14 @@ def is_challenge(text):
     return bool(text) and 'id="anubis_challenge"' in text
 
 
-def _cookie_file():
-    return os.path.join(os.environ.get('RADAR_BASE', '/opt/tender-radar'), 'anubis-cookies.json')
+def _cookie_file(read=False):
+    return paths.read_path('anubis-cookies.json') if read else paths.path('anubis-cookies.json')
 
 
 def load(s):
     """Подставить в сессию сохранённые cookie прошлых проверок."""
     try:
-        with open(_cookie_file(), encoding='utf-8') as f:
+        with open(_cookie_file(read=True), encoding='utf-8') as f:
             for c in json.load(f):
                 if c.get('expires') and c['expires'] < time.time():
                     continue
@@ -50,7 +51,7 @@ def _save(s, host):
     host = host.split(':')[0].lstrip('.')
     old = []
     try:
-        with open(_cookie_file(), encoding='utf-8') as f:
+        with open(_cookie_file(read=True), encoding='utf-8') as f:
             old = [c for c in json.load(f) if not host.endswith(c['domain'].lstrip('.'))]
     except Exception:
         pass

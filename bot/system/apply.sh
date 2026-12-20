@@ -8,6 +8,7 @@ R="$BASE/repo"          # данные (робот обновляет сам, б
 C="$BASE/code"          # код, который запускается: меняет только root после проверки подписи (update.sh)
 SIGNERS=/etc/tender-radar/allowed_signers
 CHANGED=0
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/var.sh"   # права на папку установки: base_secured, secure_base, move_to_var
 unit() {  # записать юнит, если текст изменился
   local f="/etc/systemd/system/$1" tmp; tmp=$(mktemp)
   cat > "$tmp"
@@ -20,6 +21,40 @@ if [ ! -s "$SIGNERS" ]; then
   echo 'radar-release namespaces="git" '"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFYYkfOin30klGSkEf0j/go8jKD5tzCNYyuFTTIjEfY2" > "$SIGNERS"
   chmod 644 "$SIGNERS"; echo "   записан доверенный ключ подписи обновлений"
 fi
+# --- права (один раз, задача #28): $BASE и всё, что использует root, — root; рабочие файлы робота — в $BASE/var (radar).
+# Порядок: если идёт прогон (возможно, прежней версии кода со старыми путями) — отложить, ничего не трогая: update.sh
+# повторит apply, пока перенос не сделан (base_secured) → остановить таймеры прогонов и бота (он мог остаться на прежней
+# версии) → ещё раз проверить, что прогона нет → $BASE становится root (с этого момента робот ничего в нём не подменит,
+# в том числе папку var по пути переноса — поэтому root раньше переноса) → папка var → перенос прежних файлов в var →
+# таймеры и бот включаются в конце apply.sh (при ошибке — ловушкой EXIT).
+# Код новой версии готов к этому в любой момент: пишет в var (пока $BASE его, создаёт var сам), читает файл из прежнего
+# места, если в var его ещё нет, и учитывает прежний run.lock.
+if id radar >/dev/null 2>&1; then
+  if [ "$(owner_uid "$BASE")" = 0 ]; then
+    # новая установка, перенос уже сделан или прерван после смены владельца — довести (повторный вызов ничего не меняет)
+    base_secured "$BASE" || make_var "$BASE" radar
+    move_to_var "$BASE" radar
+  elif [ ! -f "$C/bot/radar/paths.py" ]; then   # установщик: указатель code ещё на прежней версии (её файлы — прямо в $BASE)
+    echo "   перенос рабочих файлов в $BASE/var отложен до переключения кода на новую версию (update.sh)"
+  elif BUSY=$(radar_busy "$RUN_UNITS"); then
+    echo "   перенос рабочих файлов в $BASE/var отложен: идёт $BUSY (повторю при следующей проверке обновлений)"
+  else
+    RESUME=1
+    trap '[ "${RESUME:-0}" = 1 ] && { systemctl enable --now $RADAR_TIMERS; systemctl start tender-radar-tg.service; } >/dev/null 2>&1; true' EXIT
+    systemctl stop $RADAR_TIMERS tender-radar-tg.service >/dev/null 2>&1 || true
+    if BUSY=$(radar_busy); then   # прогон успел начаться
+      echo "   перенос рабочих файлов в $BASE/var отложен: идёт $BUSY (повторю при следующей проверке обновлений)"
+    else
+      secure_base "$BASE"
+      make_var "$BASE" radar
+      move_to_var "$BASE" radar
+      echo "   папка $BASE теперь принадлежит root; рабочие файлы робота — в $BASE/var"
+    fi
+    # таймеры — сразу, не в конце apply.sh: pip install может идти минуты, а пропущенный xx:01 не догоняется
+    systemctl enable --now $RADAR_TIMERS >/dev/null 2>&1 || true
+  fi
+fi
+
 # Код хранится по версиям: $BASE/releases/<коммит>, указатель $BASE/code переключается на новую версию мгновенно,
 # а идущий прогон дорабатывает на старой. $BASE/src — клон GitHub (только root), откуда update.sh проверяет подписи.
 S="$BASE/src"
@@ -205,4 +240,5 @@ fi
 systemctl enable --now tender-radar.timer tender-radar-poll.timer tender-radar-update.timer >/dev/null 2>&1
 systemctl enable tender-radar-tg.service >/dev/null 2>&1
 systemctl restart tender-radar-tg.service   # бот команд — сразу на новом коде
+RESUME=0
 chown -R radar:radar "$BASE/repo" 2>/dev/null || true

@@ -12,7 +12,7 @@ import base64, datetime, fcntl, hashlib, hmac, json, logging, os, re, time
 import requests
 
 from .crypto import decrypt_obj, encrypt_obj
-from . import notify
+from . import notify, paths
 
 log = logging.getLogger('radar')
 MSK = datetime.timezone(datetime.timedelta(hours=3))
@@ -474,15 +474,34 @@ def _labels(pw, ctx):
     return ctx['labels']
 
 
+def _files(base, name):
+    """(куда писать, откуда читать) рабочий файл name. base=None — рабочая папка робота (RADAR_VAR, с запасным
+    чтением прежнего места до переноса); иначе — заданная папка (тесты)."""
+    if base:
+        p = os.path.join(base, name)
+        return p, p
+    return paths.path(name), paths.read_path(name)
+
+
+def _lock(base, name):
+    """Неблокирующая блокировка: объект с close() или None, если занято."""
+    if not base:
+        return paths.lock(name)
+    f = open(os.path.join(base, name), 'w')
+    try:
+        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        f.close()
+        return None
+    return f
+
+
 def process_inbox(base):
     """Разобрать новые сообщения группы (вызывается из службы tender-radar-poll раз в 2 минуты)."""
     if not (notify.tg_ready() and chat_id() and os.environ.get('RADAR_PASSWORD')):
         return
-    lock = open(os.path.join(base, 'tg.lock'), 'w')
-    try:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
-        lock.close()
+    lock = _lock(base, 'tg.lock')
+    if lock is None:
         return
     try:
         _process_inbox(base)
@@ -491,9 +510,9 @@ def process_inbox(base):
 
 
 def _process_inbox(base):
-    off_file = os.path.join(base, 'tg-offset.json')
+    off_file, off_read = _files(base, 'tg-offset.json')
     try:
-        after = json.load(open(off_file)).get('after', 0)
+        after = json.load(open(off_read)).get('after', 0)
         first = False
     except (FileNotFoundError, ValueError):
         after, first = 0, True
@@ -504,9 +523,11 @@ def _process_inbox(base):
     if not first:
         running = False
         try:
-            rl = open(os.path.join(base, 'run.lock'), 'w')
-            fcntl.flock(rl, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            fcntl.flock(rl, fcntl.LOCK_UN)
+            rl = _lock(base, 'run.lock')
+            if rl is None:
+                running = True
+            else:
+                rl.close()
         except OSError:
             running = True
         ctx = {'running': running}
@@ -792,11 +813,8 @@ def process_site(base):
     """Записи сайта через ретранслятор (вызывается из службы tender-radar-tg каждые 3 с)."""
     if not (os.environ.get('RADAR_PASSWORD') and notify._repo()):
         return
-    lock = open(os.path.join(base, 'site.lock'), 'w')
-    try:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
-        lock.close()
+    lock = _lock(base, 'site.lock')
+    if lock is None:
         return
     try:
         _process_site(base, os.environ['RADAR_PASSWORD'])
@@ -873,8 +891,8 @@ def _process_site(base, pw):
     files = _site_list()
     if not files:
         return
-    seen_f = os.path.join(base, 'relay-seen.json')
-    seen = _seen_load(seen_f)
+    seen_f, seen_read = _files(base, 'relay-seen.json')
+    seen = _seen_load(seen_read)
     results, left = [], len(files) > RELAY_PER_ROUND
     for name, fsha in files[:RELAY_PER_ROUND]:
         if not _relay_one(name, pw, seen, results):

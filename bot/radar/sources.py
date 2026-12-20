@@ -5,7 +5,7 @@ import re, time, html, datetime, logging, threading
 from urllib.parse import urlencode, urljoin, urlsplit, parse_qs
 import requests
 from bs4 import BeautifulSoup
-from . import anubis
+from . import anubis, paths
 
 log = logging.getLogger('radar')
 UA = ('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) '
@@ -30,9 +30,10 @@ def _ca_bundle():
     if _bundle is not None:
         return _bundle
     import certifi, os
-    path = os.path.join(os.environ.get('RADAR_BASE', '/opt/tender-radar'), 'ca-bundle.pem')
+    path = paths.read_path('ca-bundle.pem')  # до переноса в var — прежний файл (не скачиваем заново)
     try:
         if not os.path.exists(path) or os.path.getsize(path) < 1000:
+            path = paths.path('ca-bundle.pem')
             extra = b''
             for u in RU_CA:
                 r = requests.get(u, timeout=30)
