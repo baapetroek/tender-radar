@@ -1080,7 +1080,7 @@ $("loginForm").addEventListener("submit",async e=>{e.preventDefault();const pw=$
   try{($("pwRemember").checked?localStorage:sessionStorage).setItem(KK,st)}catch{};$("pw").value="";apply(d)}
  catch{$("pwErr").textContent="Неверный пароль"}finally{$("pwBtn").disabled=false;$("pwBtn").textContent="Войти"}});
 /* пометки и синхронизация через GitHub */
-const REPO="baapetroek/tender-radar",GHK="radar-gh-v1";let aesKey=null,relayKey=null,ghTok="",ghSha=null,ghTimer=null,ghBusy=false;
+const REPO="baapetroek/tender-radar",GHK="radar-gh-v1";let aesKey=null,relayKey=null,ghTok="",ghSha=null,ghSalt=null,ghTimer=null,ghBusy=false;
 try{ghTok=localStorage.getItem(GHK)||""}catch{}
 /* запись без токена: ретранслятор. Сайт подписывает запрос ключом relayKey (из пароля сайта) и отправляет в веб-приложение
    Google (bot/apps-script/radar.gs, doPost) → очередь в закрытом репозитории → сервер проверяет подпись, пишет файл в tender-radar
@@ -1097,6 +1097,8 @@ async function blobSha(u8){const h=new TextEncoder().encode("blob "+u8.length+"\
  return[...new Uint8Array(await crypto.subtle.digest("SHA-1",b))].map(x=>x.toString(16).padStart(2,"0")).join("")}
 /*/relay-core*/
 const useRelay=()=>!ghTok&&!!RELAY_URL;
+/* запись прямым токеном: файл на GitHub с другой солью — пароль сайта сменили (#18); старым ключом не пишем */
+function saltChanged(e){if(useRelay()||!e||!e.salt||e.salt===enc.salt)return false;toast("Пароль сайта сменён — войдите заново");try{localStorage.removeItem(KK);sessionStorage.removeItem(KK)}catch{};setTimeout(()=>location.reload(),2500);return true}
 const canSync=()=>!!ghTok||(!!RELAY_URL&&!!relayKey);
 const needSync=()=>RELAY_URL?"выйдите и войдите по паролю сайта ещё раз (нужен ключ записи)":"нужна синхронизация пометок (токен GitHub в «Пометки ⚙»)";
 const NeedSync=()=>{const t=needSync();return t[0].toUpperCase()+t.slice(1)};
@@ -1148,12 +1150,12 @@ function mergeState(r){if(!r)return false;let ch=false;
  if(ch)saveLocal();return ch}
 const ghApi=(p,o={})=>fetch("https://api.github.com/repos/"+REPO+"/contents/"+p,{...o,headers:{Accept:"application/vnd.github+json",Authorization:"Bearer "+ghTok,...(o.headers||{})}});
 async function ghPull(fresh){if(!aesKey)return;let e=null; // fresh — перед записью: нужен точный sha (без токена — запрос к GitHub из лимита 60 в час)
- try{const g=await repoGet("state.enc.json",fresh?"api":"auto");if(g.ok){e=JSON.parse(g.text);if(fresh||g.src==="api")ghSha=g.sha}else if(g.status===404&&fresh)ghSha=null}catch{}
+ try{const g=await repoGet("state.enc.json",fresh?"api":"auto");if(g.ok){e=JSON.parse(g.text);if(fresh||g.src==="api"){ghSha=g.sha;ghSalt=e.salt}}else if(g.status===404&&fresh){ghSha=null;ghSalt=null}}catch{}
  try{if(e&&mergeState(await decObj(e))){rebuild();renderAll()}}catch{}
  aiMigrate()}
 function ghQueue(){if(!canSync()||!aesKey)return;clearTimeout(ghTimer);ghTimer=setTimeout(ghPush,1500)}
 async function ghPush(retry){if(ghBusy){ghQueue();return}ghBusy=true;
- try{if(!ghSha||retry)await ghPull(true);
+ try{if(!ghSha||retry)await ghPull(true);if(saltChanged({salt:ghSalt}))return;
   const items={};for(const[id,v]of Object.entries(local))if(v&&(v.status||v.note))items[id]={status:v.status,note:v.note,updatedAt:v.updatedAt};
   const body=await encObj({v:1,labels,labelsAt:labelsDoc.updatedAt||"",items,...(aiShared.at?{ai:aiShared}:{}),savedAt:new Date().toISOString()});
   const r=await repoPut("state.enc.json",btoa(JSON.stringify(body)),ghSha,"Пометки закупок");
@@ -1168,7 +1170,7 @@ async function pushTpls(retry){
  if(!canSync()){toast("Правки сохранены только в этом браузере: "+needSync());return}
  if(tplBusy){setTimeout(()=>pushTpls(retry),700);return}tplBusy=true;
  try{let sha=null,cur={};const g=await repoGet("templates.enc.json","api");
-  if(g.ok){sha=g.sha;try{cur=(await decObj(JSON.parse(g.text)))||{}}catch{}}
+  if(g.ok){sha=g.sha;let e=null;try{e=JSON.parse(g.text)}catch{}if(saltChanged(e))return;try{cur=(await decObj(e))||{}}catch{}}
   else if(ghTok&&(g.status===401||g.status===403)){toast("GitHub не принял токен — шаблон сохранён только в этом браузере");return}
   const body=await encObj({...cur,templates:tpls,savedAt:new Date().toISOString()});
   if(useRelay())toast("Сохраняю шаблоны через сервер…");
