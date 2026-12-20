@@ -11,6 +11,7 @@ BASE=/opt/tender-radar
 R="$BASE/repo"; C="$BASE/code"; S="$BASE/src"
 SIGNERS=/etc/tender-radar/allowed_signers
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/var.sh"   # base_secured, src_suspicious (права на папку установки, #28, #29)
+export GIT_NO_REPLACE_OBJECTS=1   # git от root не подменяет объекты по refs/replace (#29)
 # $BASE принадлежит root (apply.sh, задача #28), поэтому подменить update.lock ссылкой робот не может. Подмену, оставшуюся
 # со старой схемы (папка принадлежала radar), удаляем, а файл открываем без обрезки. Ту же блокировку берёт bot/rekey.py.
 L="$BASE/update.lock"
@@ -24,7 +25,7 @@ if [ -L "$C" ] && [ -s "$SIGNERS" ] && [ -f "$C/bot/system/apply.sh" ] && { [ ! 
 fi
 [ -d "$S/.git" ] && [ -L "$C" ] && [ -s "$SIGNERS" ] || { echo "Нет папки кода или ключа подписи — запустите установщик"; exit 1; }
 SLUG=$(sed -n 's/^RADAR_REPO=//p' /etc/tender-radar.env 2>/dev/null | head -1); SLUG=${SLUG:-baapetroek/tender-radar}
-gc() { git -c safe.directory='*' -C "$S" "$@"; }
+gc() { git_root -C "$S" "$@"; }   # без хуков, fsmonitor и refs/replace (var.sh)
 gv() { gc -c gpg.format=ssh -c gpg.ssh.program=ssh-keygen -c gpg.ssh.allowedSignersFile="$SIGNERS" verify-commit "$1" >/dev/null 2>&1; }
 alert() {  # одна тревога на каждую отклонённую версию
   [ "$(cat "$BASE/rejected" 2>/dev/null)" = "$NEW" ] && return

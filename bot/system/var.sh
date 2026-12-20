@@ -44,8 +44,8 @@ make_var() {  # $1=BASE $2=пользователь: папка рабочих �
 secure_base() {  # $1=BASE: папка установки и всё, что использует root, — root:root, без записи для других
   local B="$1" n p
   chown root:root "$B"; chmod 755 "$B"
-  # метку перепроверки мог оставить робот (папка была его) — содержимое ещё не проверено (reverify_base)
-  rm -rf "$B/$VERIFIED_MARK"
+  # метку и отметки перепроверки мог оставить робот (папка была его) — содержимое ещё не проверено (reverify_base)
+  rm -rf "$B/$VERIFIED_MARK" "$B/$REVERIFY_TRY" "$B/$REVERIFY_REL"
   for n in $ROOT_FILES; do
     p="$B/$n"
     if [ -L "$p" ] || { [ -e "$p" ] && [ ! -f "$p" ]; }; then
@@ -103,13 +103,19 @@ move_to_var() {  # $1=BASE $2=пользователь: перенести пр�
 # root, но папку-родителя робот переименовывал. После перевода под root (secure_base) всё это перепроверяется:
 # подозрительный src клонируется заново с GitHub, выпуск пересобирается из src по подписи, venv создаётся с нуля.
 # Сделано — метка $BASE/.verified-v1 (только root; secure_base удаляет метку, оставленную роботом).
+# Служебные отметки перепроверки (только root): .reverify-try — время последней попытки (не чаще раза в час),
+# .reverify-release — коммит выпуска, уже пересобранного и проверенного (повторная попытка его не пересобирает).
 VERIFIED_MARK=.verified-v1
-# ключи настроек git, через которые git от root выполнит чужую команду, возьмёт настройки/объекты извне
-# или подменит проверку подписи (сравнение без учёта регистра)
-GIT_BAD_KEYS='^(core\.(fsmonitor|hookspath|sshcommand|pager|editor|askpass|gitproxy|worktree|attributesfile)$|filter\.|include\.|includeif\.|credential\.|alias\.|url\..*\.(insteadof|pushinsteadof)$|diff\..*\.(command|textconv)$|merge\..*\.driver$|gpg\.|http\.|protocol\.|uploadpack\.|remote\..*\.(uploadpack|receivepack|vcs|proxy)$|sequence\.editor$|pager\.|ssh\.)'
+REVERIFY_TRY=.reverify-try
+REVERIFY_REL=.reverify-release
+REVERIFY_EVERY=3600
+# белый список ключей настроек клона src: только то, что пишут git clone и update.sh (remote set-url).
+# Любой другой ключ (хуки, fsmonitor, фильтры, include, url.*.insteadOf, gpg.* …) — подозрение. Без учёта регистра
+GIT_OK_KEYS='core\.(repositoryformatversion|filemode|bare|logallrefupdates|ignorecase|precomposeunicode)|remote\.origin\.(url|fetch)|branch\..+\.(remote|merge)|gc\.auto'
 
-# git от root по клону src: хуки и fsmonitor выключены поверх любых настроек репозитория
-git_root() { git -c safe.directory='*' -c core.fsmonitor=false -c core.hooksPath=/dev/null "$@"; }
+# git от root по клону src: хуки и fsmonitor выключены поверх любых настроек репозитория, подмена объектов через
+# refs/replace не действует — git читает настоящие объекты (клон с refs/replace, info/grafts, shallow отклоняет src_suspicious)
+git_root() { git --no-replace-objects -c safe.directory='*' -c core.fsmonitor=false -c core.hooksPath=/dev/null "$@"; }
 
 src_suspicious() {  # $1=папка клона. Код 0 и причина — если клону нельзя доверять. Сам git в клоне не запускает,
   # пока не проверены настройки (git config --file читает файл, ничего не выполняя)
@@ -124,8 +130,15 @@ src_suspicious() {  # $1=папка клона. Код 0 и причина — �
     k=$(find "$G/hooks" -mindepth 1 ! -name '*.sample' -printf '%P ' 2>/dev/null | cut -c1-200 || true)
     [ -n "$k" ] && { echo "хуки: $k"; return 0; }
   fi
+  # подмена объектов и истории в обход проверки подписи (refs/replace, info/grafts, shallow) и атрибуты для git archive
+  for k in info/grafts shallow info/attributes; do
+    if [ -e "$G/$k" ] || [ -L "$G/$k" ]; then echo ".git/$k"; return 0; fi
+  done
+  [ -n "$(find "$G/refs/replace" -mindepth 1 -print -quit 2>/dev/null)" ] && { echo "refs/replace"; return 0; }
+  if [ -f "$G/packed-refs" ] && grep -q 'refs/replace' "$G/packed-refs"; then echo "refs/replace в packed-refs"; return 0; fi
+  # перевод строки в имени подраздела дробит имя на строки — каждая обязана быть из белого списка
   keys=$(git config --no-includes --file "$G/config" --name-only --list 2>/dev/null) || { echo "файл настроек не читается"; return 0; }
-  bad=$(printf '%s\n' "$keys" | grep -iE "$GIT_BAD_KEYS" | head -5 | tr '\n' ' ' || true)
+  bad=$(printf '%s\n' "$keys" | grep -viE "^($GIT_OK_KEYS)$" | grep -v '^$' | head -5 | tr '\n' ' ' || true)
   [ -n "$bad" ] && { echo "настройки: $bad"; return 0; }
   # объекты: git при чтении хеш не сверяет, подменённый объект прошёл бы проверку подписи
   git_root -C "$S" fsck --full --no-dangling --no-progress >/dev/null 2>&1 || { echo "git fsck: объекты повреждены"; return 0; }
@@ -164,23 +177,27 @@ release_verified() {  # $1=клон $2=allowed_signers $3=коммит: подт
   [ "$(git_root -C "$1" rev-parse "$sg:bot")" = "$t" ]
 }
 
-extract_release() {  # $1=клон $2=коммит $3=папка: папка bot/ коммита (root, только чтение)
-  rm -rf "$3"; mkdir -p "$3"
+extract_release() {  # $1=клон $2=коммит $3=пустая папка: папка bot/ коммита (root, только чтение)
+  chmod 755 "$3"
   git_root -C "$1" archive "$2" bot | tar -x -C "$3" || return 1
   [ -d "$3/bot" ] || return 1
   chown -R root:root "$3"; chmod -R go-w "$3"
 }
 
 rebuild_release() {  # $1=BASE $2=клон $3=коммит: releases/<коммит> заново из клона, прочие выпуски удалить.
-  # Указатель code всё время ведёт на полную копию: сначала на временную, потом на пересобранную
-  local B="$1" d="$1/releases/$3" x
+  # Указатель code всё время ведёт на полную копию: сначала на временную, потом на пересобранную. Временные папки —
+  # каждый раз с новым именем: после частичного сбоя code может указывать на прежнюю временную, её не трогаем
+  local B="$1" d="$1/releases/$3" a b o x
   mkdir -p "$B/releases"
-  extract_release "$2" "$3" "$d.verified" || return 1
-  ln -sfn "$d.verified" "$B/code.new" && mv -T "$B/code.new" "$B/code"
-  extract_release "$2" "$3" "$d.tmp" || return 1
-  rm -rf "$d.old"
-  if [ -e "$d" ] || [ -L "$d" ]; then mv -T "$d" "$d.old"; fi
-  mv -T "$d.tmp" "$d"
+  a=$(mktemp -d "$B/releases/.v-$3.XXXXXX") || return 1
+  extract_release "$2" "$3" "$a" || { rm -rf "$a"; return 1; }
+  ln -sfn "$a" "$B/code.new" && mv -T "$B/code.new" "$B/code"
+  b=$(mktemp -d "$B/releases/.n-$3.XXXXXX") || return 1
+  extract_release "$2" "$3" "$b" || { rm -rf "$b"; return 1; }
+  if [ -e "$d" ] || [ -L "$d" ]; then
+    o=$(mktemp -u "$B/releases/.o-$3.XXXXXX"); mv -T "$d" "$o"
+  fi
+  mv -T "$b" "$d"
   ln -sfn "$d" "$B/code.new" && mv -T "$B/code.new" "$B/code"
   echo "$3" > "$B/released"
   for x in "$B"/releases/* "$B"/releases/.[!.]*; do
@@ -189,7 +206,8 @@ rebuild_release() {  # $1=BASE $2=клон $3=коммит: releases/<комми
   return 0
 }
 
-rebuild_venv() {  # $1=BASE $2=requirements.txt: окружение Python с нуля в venv.new, затем на место
+rebuild_venv() {  # $1=BASE $2=requirements.txt: окружение Python с нуля в venv.new, затем на место.
+  # Код 2 — к моменту замены запущен код робота (прежнее окружение остаётся)
   local B="$1" n="$1/venv.new"
   rm -rf "$n"
   python3 -m venv "$n" || { rm -rf "$n"; return 1; }
@@ -197,15 +215,34 @@ rebuild_venv() {  # $1=BASE $2=requirements.txt: окружение Python с н
   # пути venv.new внутри окружения (первая строка скриптов bin/, activate, pyvenv.cfg) → venv
   { grep -rlIZ -F "$n" "$n/bin" "$n/pyvenv.cfg" 2>/dev/null || true; } | xargs -0 -r sed -i "s|${n//./\\.}|$B/venv|g"
   chown -R root:root "$n"; chmod -R go-w "$n"
+  if radar_busy >/dev/null; then rm -rf "$n"; return 2; fi
   # папку на непустую mv -T не ставит: старую — в сторону, новую — на место (между ними доли миллисекунды)
   rm -rf "$B/venv.old"
   if [ -e "$B/venv" ] || [ -L "$B/venv" ]; then mv -T "$B/venv" "$B/venv.old"; fi
   mv -T "$n" "$B/venv"
-  rm -rf "$B/venv.old" "$B/req.hash"
+  rm -rf "$B/venv.old"
+  # зависимости поставлены по этому requirements.txt: apply.sh не повторяет pip (та же формула, что в apply.sh)
+  sha256sum "$2" | cut -c1-16 > "$B/req.hash"
 }
 
-reverify_base() {  # $1=BASE $2=адрес GitHub $3=allowed_signers. Вызывать, когда $BASE уже root (base_secured)
-  local B="$1" S="$1/src" why cur t
+reverify_due() {  # $1=BASE: пора ли пробовать перепроверку (последняя попытка — больше часа назад или её не было)
+  local t; t=$(cat "$1/$REVERIFY_TRY" 2>/dev/null || true)
+  [[ "$t" =~ ^[0-9]+$ ]] || return 0
+  [ $(( $(date +%s) - t )) -ge "$REVERIFY_EVERY" ] || [ "$t" -gt "$(date +%s)" ]
+}
+
+wait_idle() {  # $1=службы $2=секунд: дождаться конца прогона. 0 — прогона нет; 1 — идёт дольше (имя службы)
+  local n=$(( ($2 + 9) / 10 )) u
+  while u=$(radar_busy "$1"); do
+    [ "$n" -gt 0 ] || { echo "$u"; return 1; }
+    n=$((n - 1)); sleep 10
+  done
+  return 0
+}
+
+reverify_base() {  # $1=BASE $2=адрес GitHub $3=allowed_signers. Вызывать, когда $BASE уже root (base_secured),
+  # таймеры прогонов и бот остановлены. Код: 0 — сделано, 1 — сбой, 2 — отложено (запущен код робота)
+  local B="$1" S="$1/src" why cur t u
   if why=$(src_suspicious "$S"); then
     echo "   клон $S подозрителен ($why) — клонирую заново с GitHub"
     src_reclone "$S" "$2" || { echo "   GitHub недоступен: прежний клон убран в $S.bad, повторю при следующей проверке"; return 1; }
@@ -217,8 +254,19 @@ reverify_base() {  # $1=BASE $2=адрес GitHub $3=allowed_signers. Вызыв
     t=$(last_signed "$S" "$3" HEAD) || { echo "   нет коммита с подписью доверенного ключа"; return 1; }
     echo "   выпуск ${cur:0:7} не подтверждён подписью — выпускаю ${t:0:7}"
   fi
-  rebuild_release "$B" "$S" "$t" || { echo "   не удалось пересобрать выпуск ${t:0:7}"; return 1; }
-  rebuild_venv "$B" "$B/releases/$t/bot/requirements.txt" || { echo "   не удалось создать окружение Python"; return 1; }
+  if [ "$(cat "$B/$REVERIFY_REL" 2>/dev/null || true)" = "$t" ] && [ "$(readlink "$B/code")" = "$B/releases/$t" ] \
+     && [ -d "$B/releases/$t/bot" ]; then
+    echo "   выпуск ${t:0:7} уже пересобран и проверен"
+  else
+    if u=$(radar_busy); then echo "   идёт $u — выпуск не меняю"; return 2; fi
+    rebuild_release "$B" "$S" "$t" || { echo "   не удалось пересобрать выпуск ${t:0:7}"; return 1; }
+    echo "$t" > "$B/$REVERIFY_REL"
+  fi
+  if u=$(radar_busy); then echo "   идёт $u — окружение Python не меняю"; return 2; fi
+  u=0; rebuild_venv "$B" "$B/releases/$t/bot/requirements.txt" || u=$?
+  [ "$u" = 2 ] && { echo "   запущен код робота — окружение Python не меняю"; return 2; }
+  [ "$u" = 0 ] || { echo "   не удалось создать окружение Python"; return 1; }
   : > "$B/$VERIFIED_MARK"
+  rm -f "$B/$REVERIFY_TRY" "$B/$REVERIFY_REL"
   echo "   перепроверено: клон src, выпуск ${t:0:7} (подпись), окружение Python создано заново"
 }

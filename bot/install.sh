@@ -6,6 +6,7 @@ set -euo pipefail
 REPO_SLUG="${RADAR_REPO:-baapetroek/tender-radar}"
 BASE=/opt/tender-radar
 ENVF=/etc/tender-radar.env
+export GIT_NO_REPLACE_OBJECTS=1   # git от root не подменяет объекты по refs/replace (задача #29)
 
 [ "$(id -u)" = 0 ] || { echo "Запустите через sudo"; exit 1; }
 echo "== Тендерный радар: установка робота =="
@@ -32,8 +33,9 @@ GH_AUTH="Authorization: Basic $(printf 'x-access-token:%s' "$TOK" | base64 -w0)"
 gh_git() {  # $1=root|radar, далее аргументы git: токен через окружение (не виден в списке процессов)
   local who="$1"; shift
   if [ "$who" = radar ]; then
-    GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraheader GIT_CONFIG_VALUE_0="$GH_AUTH" \
-      sudo --preserve-env=GIT_CONFIG_COUNT,GIT_CONFIG_KEY_0,GIT_CONFIG_VALUE_0 -u radar git "$@"
+    # из / : текущая папка установщика роботу может быть недоступна (пути у вызовов — абсолютные, через -C)
+    ( cd / && GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraheader GIT_CONFIG_VALUE_0="$GH_AUTH" \
+      sudo --preserve-env=GIT_CONFIG_COUNT,GIT_CONFIG_KEY_0,GIT_CONFIG_VALUE_0 -u radar git "$@" )
   else
     GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraheader GIT_CONFIG_VALUE_0="$GH_AUTH" git "$@"
   fi
@@ -47,24 +49,27 @@ else
   chown -R radar:radar "$BASE/repo"   # только данные; код, venv и остальное — root (apply.sh)
 fi
 # Код для apply.sh (выполняется от root) — только из папок root, не из repo (задача #29):
-#  - установка уже есть: проверенный подписью выпуск $BASE/code → releases/<коммит>;
-#  - старая схема (code — клон git root, src ещё нет): он же, apply.sh перенесёт его в src;
-#  - первая установка: клон src, который root делает сам с GitHub (apply.sh выпустит из него подписанную версию).
-S="$BASE/src"; C="$BASE/code"
-if [ -L "$C" ] && [ -f "$C/bot/system/apply.sh" ]; then
-  AP="$C"
-elif [ -d "$C/.git" ] && [ ! -L "$C" ] && [ ! -e "$S" ] && [ ! -L "$S" ]; then
-  AP="$C"
-else
-  if [ ! -d "$S/.git" ] || [ -L "$S" ]; then
+#  - установка уже есть: выпуск $BASE/code → releases/<коммит> (root) в папке root;
+#  - первая установка (кода ещё нет, папка root): клон src, который root делает сам с GitHub (apply.sh выпустит из него
+#    подписанную версию). Если папка не перепроверена (метки нет), прежний src не используется — клонируется заново;
+#  - иначе (папка ещё принадлежит роботу, старая схема, code ведёт не в выпуск root) — apply.sh не запускается:
+#    перевод сделает update.sh.
+S="$BASE/src"; C="$BASE/code"; AP=""
+if [ "$(stat -c %u "$BASE")" = 0 ] && [ ! -e "$C" ] && [ ! -L "$C" ]; then
+  if [ ! -f "$BASE/.verified-v1" ] || [ ! -d "$S/.git" ] || [ -L "$S" ]; then
     rm -rf "$S"; gh_git root clone -q "https://github.com/$REPO_SLUG.git" "$S"
   fi
   chown -R root:root "$S"; chmod -R go-w "$S"
   AP="$S"
+elif [ "$(stat -c %u "$BASE")" = 0 ] && [ -L "$C" ] && readlink "$C" | grep -qxE "$BASE/releases/[0-9a-f]{40}" \
+     && [ "$(stat -L -c %u "$C")" = 0 ] && [ -f "$C/bot/system/apply.sh" ]; then
+  AP="$C"
+else
+  echo "   Внимание: перевод папки $BASE ещё не выполнен, apply.sh не запускаю; обновление сделает update.sh"
 fi
 # окружение Python (нужно для настройки Telegram ниже) — только если его нет, по requirements.txt из кода root;
 # дальше его ведёт apply.sh
-if [ ! -x "$BASE/venv/bin/python" ]; then
+if [ -n "$AP" ] && [ ! -x "$BASE/venv/bin/python" ]; then
   python3 -m venv "$BASE/venv"
   "$BASE/venv/bin/python" -m pip install -q --upgrade pip
   "$BASE/venv/bin/python" -m pip install -q -r "$AP/bot/requirements.txt"
@@ -134,16 +139,16 @@ if [ "${VAULT_SETUP:-0}" = 1 ]; then
 fi
 
 # та же блокировка, что у автообновления: apply.sh не идёт одновременно из update.sh (только когда $BASE уже root)
-if [ "$(stat -c %u "$BASE")" = 0 ]; then
+if [ -n "$AP" ]; then
   L="$BASE/update.lock"
   if [ -L "$L" ] || { [ -e "$L" ] && [ ! -f "$L" ]; }; then rm -rf "$L"; fi
   exec 9>>"$L"; flock -w 900 9 || echo "   автообновление занято дольше 15 минут — продолжаю"
+  bash "$AP/bot/system/apply.sh"
+  exec 9>&-
+  # применённая версия = выпущенная (в releases/<коммит> нет .git, поэтому не rev-parse в code)
+  REL=$(cat "$BASE/released" 2>/dev/null || git -c safe.directory="*" -C "$BASE/src" rev-parse HEAD)
+  echo "$REL" > "$BASE/applied"
 fi
-bash "$AP/bot/system/apply.sh"
-exec 9>&-
-# применённая версия = выпущенная (в releases/<коммит> нет .git, поэтому не rev-parse в code)
-REL=$(cat "$BASE/released" 2>/dev/null || git -c safe.directory="*" -C "$BASE/src" rev-parse HEAD)
-echo "$REL" > "$BASE/applied"
 
 echo
 echo "== Проверка доступа к площадкам с этого сервера =="

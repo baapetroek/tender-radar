@@ -9,6 +9,7 @@ C="$BASE/code"          # код, который запускается: мен�
 SIGNERS=/etc/tender-radar/allowed_signers
 CHANGED=0
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/var.sh"   # права на папку установки: base_secured, secure_base, move_to_var, reverify_base
+export GIT_NO_REPLACE_OBJECTS=1   # git от root не подменяет объекты по refs/replace (задача #29)
 unit() {  # записать юнит, если текст изменился
   local f="/etc/systemd/system/$1" tmp; tmp=$(mktemp)
   cat > "$tmp"
@@ -41,6 +42,7 @@ if id radar >/dev/null 2>&1; then
   else
     RESUME=1
     trap '[ "${RESUME:-0}" = 1 ] && { systemctl enable --now $RADAR_TIMERS; systemctl start tender-radar-tg.service; } >/dev/null 2>&1; true' EXIT
+    trap 'exit 1' TERM INT HUP   # остановка службы по тайм-ауту — ловушка EXIT всё равно вернёт таймеры и бота
     systemctl stop $RADAR_TIMERS tender-radar-tg.service >/dev/null 2>&1 || true
     if BUSY=$(radar_busy); then   # прогон успел начаться
       echo "   перенос рабочих файлов в $BASE/var отложен: идёт $BUSY (повторю при следующей проверке обновлений)"
@@ -55,6 +57,45 @@ if id radar >/dev/null 2>&1; then
   fi
 fi
 
+# --- перепроверка (один раз после перевода $BASE под root, задача #29): пока папка была роботу, он мог подменить src,
+# releases и venv. Поэтому, пока перепроверка не сделана, root ничего не берёт из них: ни git в src, ни выпуск, ни
+# venv/bin/pip. Клон src проверяется (подозрительный — заново с GitHub), выпуск пересобирается из src по подписи,
+# venv создаётся с нуля в venv.new и встаёт на место.
+# Порядок: таймеры прогонов и бот останавливаются (иначе кнопка «Обновить» раз в 2 минуты откладывала бы перепроверку
+# бесконечно) → ждём конца идущего прогона (до 8 минут: update.sh ограничен 15 минутами) → перепроверка (перед каждой
+# заменой — ещё раз, не запущен ли код робота) → таймеры и бот возвращаются (ловушка EXIT).
+# Отложено (прогон не кончился) или сбой (нет GitHub, pip) — выпуск, venv и службы не трогаем: выход с кодом 0 / 1,
+# update.sh повторит. Попытки — не чаще раза в час (отметка .reverify-try), кроме случая, когда кода нет совсем.
+if id radar >/dev/null 2>&1 && ! base_secured "$BASE"; then
+  echo "   папка $BASE ещё не переведена под root: выпуск, окружение Python и службы не трогаю (повторю при следующей проверке)"
+  exit 0
+fi
+if id radar >/dev/null 2>&1 && [ ! -f "$BASE/$VERIFIED_MARK" ]; then
+  if [ -L "$C" ] && ! reverify_due "$BASE"; then
+    echo "   перепроверка папки $BASE отложена: прошлая попытка меньше часа назад (выпуск, окружение Python и службы не трогаю)"
+    exit 0
+  fi
+  date +%s > "$BASE/$REVERIFY_TRY"
+  RESUME=1
+  trap '[ "${RESUME:-0}" = 1 ] && { systemctl enable --now $RADAR_TIMERS; systemctl start tender-radar-tg.service; } >/dev/null 2>&1; true' EXIT
+  trap 'exit 1' TERM INT HUP
+  systemctl stop $RADAR_TIMERS tender-radar-tg.service >/dev/null 2>&1 || true
+  if ! BUSY=$(wait_idle "$RUN_UNITS" 480); then
+    echo "   перепроверка папки $BASE отложена: $BUSY идёт дольше 8 минут (выпуск, окружение Python и службы не трогаю)"
+    exit 0
+  fi
+  # папка code старой схемы (не указатель) не проверена: не переносим в src, выпуск пересоберётся
+  if [ -e "$C" ] && [ ! -L "$C" ]; then rm -rf "$C"; fi
+  SLUG=$(sed -n 's/^RADAR_REPO=//p' "$ENVF" 2>/dev/null | head -1); SLUG=${SLUG:-baapetroek/tender-radar}
+  RV=0; reverify_base "$BASE" "https://github.com/$SLUG.git" "$SIGNERS" || RV=$?
+  if [ "$RV" = 2 ]; then
+    echo "   перепроверка папки $BASE отложена: запущен код робота (выпуск, окружение Python и службы не трогаю)"; exit 0
+  elif [ "$RV" != 0 ]; then
+    echo "ОШИБКА: перепроверка папки $BASE не завершена (выпуск, окружение Python и службы не тронуты)"; exit 1
+  fi
+  systemctl enable --now $RADAR_TIMERS >/dev/null 2>&1 || true   # бот — в конце apply.sh (или ловушкой)
+fi
+
 # Код хранится по версиям: $BASE/releases/<коммит>, указатель $BASE/code переключается на новую версию мгновенно,
 # а идущий прогон дорабатывает на старой. $BASE/src — клон GitHub (только root), откуда update.sh проверяет подписи.
 S="$BASE/src"
@@ -63,7 +104,7 @@ release() {  # $1 = коммит из $S → releases/<коммит>, указа
   mkdir -p "$BASE/releases"
   if [ ! -d "$d/bot" ]; then
     rm -rf "$d.tmp"; mkdir -p "$d.tmp"
-    git -c safe.directory='*' -C "$S" archive "$sha" bot | tar -x -C "$d.tmp"
+    git_root -C "$S" archive "$sha" bot | tar -x -C "$d.tmp"
     chown -R root:root "$d.tmp"; chmod -R go-w "$d.tmp"
     rm -rf "$d"; mv "$d.tmp" "$d"
   fi
@@ -76,36 +117,27 @@ if [ -e "$C" ] && [ ! -L "$C" ]; then  # обычная папка code (не gi
   rm -rf "$C.old"; mv "$C" "$C.old"; echo "   старая папка code перенесена в code.old"
 fi
 if [ ! -d "$S/.git" ]; then
-  # клон с GitHub; локальный $R принадлежит radar, и git от root его не читает («dubious ownership»)
+  # клон только с GitHub: локальный $R — папка робота, git от root её не трогает. Нет GitHub — ждём
   SLUG=$(sed -n 's/^RADAR_REPO=//p' "$ENVF" 2>/dev/null | head -1); SLUG=${SLUG:-baapetroek/tender-radar}
-  git -c safe.directory='*' clone -q "https://github.com/$SLUG.git" "$S" 2>/dev/null \
-    || git -c safe.directory='*' clone -q --no-hardlinks -u "git -c safe.directory=* upload-pack" "$R" "$S"
+  rm -rf "$S"
+  if ! git_root clone -q "https://github.com/$SLUG.git" "$S" 2>/dev/null; then
+    rm -rf "$S"; echo "   GitHub недоступен: клон для проверки подписей $S не создан — повторю при следующей проверке"
+    [ -L "$C" ] && exit 0; exit 1
+  fi
   echo "   создан клон для проверки подписей $S"
 fi
 chown -R root:root "$S"
 if [ ! -L "$C" ]; then
   # первый выпуск — только последний коммит, подписанный доверенным ключом (как в update.sh), а не просто HEAD
   FIRST=""
-  for c in $(git -c safe.directory='*' -C "$S" rev-list --max-count=400 HEAD); do
-    if git -c safe.directory='*' -C "$S" -c gpg.format=ssh -c gpg.ssh.program=ssh-keygen \
+  for c in $(git_root -C "$S" rev-list --max-count=400 HEAD); do
+    if git_root -C "$S" -c gpg.format=ssh -c gpg.ssh.program=ssh-keygen \
          -c gpg.ssh.allowedSignersFile="$SIGNERS" verify-commit "$c" >/dev/null 2>&1; then FIRST=$c; break; fi
   done
   if [ -z "$FIRST" ]; then
     echo "ОШИБКА: на GitHub нет коммита, подписанного ключом radar-release (или нет ssh-keygen: apt-get install openssh-client)"; exit 1
   fi
   release "$FIRST"; echo "   код версии ${FIRST:0:7} (подпись проверена): $C → releases"
-fi
-
-# --- перепроверка (один раз после перевода $BASE под root, задача #29): пока папка была роботу, он мог подменить src,
-# releases и venv. Клон src проверяется (подозрительный — заново с GitHub), выпуск пересобирается из src по подписи,
-# venv создаётся с нуля в venv.new и встаёт на место. Таймеры к этому моменту уже включены: прогон до замены идёт
-# на прежних файлах. Не вышло (нет GitHub) — apply.sh завершается с ошибкой, update.sh повторит через 5 минут.
-# Идёт прогон — откладываем (прежние выпуски удаляются, а прогон может работать на одном из них); update.sh повторит.
-if base_secured "$BASE" && [ ! -f "$BASE/$VERIFIED_MARK" ] && BUSY=$(radar_busy "$RUN_UNITS"); then
-  echo "   перепроверка папки $BASE отложена: идёт $BUSY (повторю при следующей проверке обновлений)"
-elif base_secured "$BASE" && [ ! -f "$BASE/$VERIFIED_MARK" ]; then
-  SLUG=$(sed -n 's/^RADAR_REPO=//p' "$ENVF" 2>/dev/null | head -1); SLUG=${SLUG:-baapetroek/tender-radar}
-  reverify_base "$BASE" "https://github.com/$SLUG.git" "$SIGNERS" || { echo "ОШИБКА: перепроверка папки $BASE не завершена"; exit 1; }
 fi
 
 # зависимости Python — только если изменился requirements.txt

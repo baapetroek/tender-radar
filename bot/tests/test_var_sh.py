@@ -158,7 +158,7 @@ assert '-C "$BASE/code" rev-parse' not in ins and 'cat "$BASE/released"' in ins
 
 
 # ---------------- #29: перепроверка src/releases/venv при переводе $BASE под root; install.sh не запускает код из repo
-import shutil, zlib
+import hashlib, shutil, zlib
 
 GENV = {**os.environ, 'GIT_CONFIG_NOSYSTEM': '1', 'GIT_AUTHOR_NAME': 't', 'GIT_AUTHOR_EMAIL': 't@t',
         'GIT_COMMITTER_NAME': 't', 'GIT_COMMITTER_EMAIL': 't@t'}
@@ -215,6 +215,8 @@ set -euo pipefail
 . "%s"
 LOG="${T:-/dev/null}/log"; [ -n "${T:-}" ] && : > "$LOG" || LOG=/dev/null
 chown() { echo "chown $*" >> "$LOG"; }
+systemctl() { echo "${STATE:-inactive}"; }
+sleep() { :; }
 python3() {
   [ "$1 $2" = "-m venv" ] || return 9
   mkdir -p "$3/bin"
@@ -257,14 +259,17 @@ def check_rebuilt(t, b, sha, want_code):
     assert open(os.path.join(b, 'code', 'bot', 'radar_bot.py')).read() == want_code
     assert open(os.path.join(b, 'released')).read().strip() == sha
     assert not os.path.exists(os.path.join(b, 'venv', 'bin', 'sitecustomize.py')), 'venv не пересоздан'
-    for n in ('venv.new', 'venv.old', 'req.hash', 'code.new', 'src.new', 'src.bad'):
+    for n in ('venv.new', 'venv.old', 'code.new', 'src.new', 'src.bad', '.reverify-try', '.reverify-release'):
         assert not os.path.lexists(os.path.join(b, n)), n
+    # зависимости поставлены — apply.sh не повторяет pip (та же формула хеша, что в apply.sh)
+    req = os.path.join(b, 'releases', sha, 'bot', 'requirements.txt')
+    assert open(os.path.join(b, 'req.hash')).read().strip() == hashlib.sha256(open(req, 'rb').read()).hexdigest()[:16]
     assert open(os.path.join(b, 'venv', 'bin', 'pip')).readline().strip() == '#!%s/venv/bin/python' % b
     assert 'venv.new' not in open(os.path.join(b, 'venv', 'pyvenv.cfg')).read()
     assert os.path.isfile(os.path.join(b, '.verified-v1'))
     log = open(os.path.join(t, 'log')).read()
     assert 'pip -m pip install -q -r %s/releases/%s/bot/requirements.txt' % (b, sha) in log, log
-    assert 'chown -R root:root %s/releases/%s' % (b, sha) in log and 'chown -R root:root %s/venv.new' % b in log, log
+    assert 'chown -R root:root %s/releases/.n-%s.' % (b, sha) in log and 'chown -R root:root %s/venv.new' % b in log, log
 
 
 HAVE_SSH = bool(shutil.which('ssh-keygen'))
@@ -301,6 +306,14 @@ if HAVE_SSH:
         'hook': lambda s: open(os.path.join(s, '.git', 'hooks', 'reference-transaction'), 'w').write('#!/bin/sh\n'),
         'alternates': lambda s: open(os.path.join(s, '.git', 'objects', 'info', 'alternates'), 'w').write(t),
         'symlink': lambda s: os.symlink(t, os.path.join(s, '.git', 'refs', 'evil')),
+        # подмена истории и содержимого выпуска в обход подписи (#29, ревизия)
+        'grafts': lambda s: open(os.path.join(s, '.git', 'info', 'grafts'), 'w').write(c3 + '\n'),
+        'shallow': lambda s: open(os.path.join(s, '.git', 'shallow'), 'w').write(c1 + '\n'),
+        'attributes': lambda s: open(os.path.join(s, '.git', 'info', 'attributes'), 'w').write('bot/** export-ignore\n'),
+        # белый список: любой незнакомый ключ — подозрение
+        'unknown-key': lambda s: git('-C', s, 'config', 'core.foo', 'bar'),
+        'diff-textconv': lambda s: git('-C', s, 'config', 'diff.x.textconv', 'touch ' + pwn),
+        'remote-other': lambda s: git('-C', s, 'config', 'remote.evil.url', '/tmp/x'),
     }
     for name, f in cases.items():
         s_ = os.path.join(t, 'c-' + name)
@@ -327,6 +340,46 @@ if HAVE_SSH:
     assert git('-C', s_, 'cat-file', '-p', blob) == 'EVIL = 1', 'подмена читается без проверки хеша'
     r = suspicious(s_)
     assert r.returncode == 0 and 'fsck' in r.stdout, (r.stdout, r.stderr)
+
+    # 7б) белый список настроек: обычный клон и то, что с ним делает update.sh (remote set-url, fetch, checkout, gc),
+    #     плюс gc.auto — не подозрительно
+    s_ = os.path.join(t, 'c-ok')
+    git('clone', '-q', url, s_)
+    keys = git('config', '--file', os.path.join(s_, '.git', 'config'), '--name-only', '--list').split('\n')
+    assert sorted(keys) == sorted(['core.repositoryformatversion', 'core.filemode', 'core.bare', 'core.logallrefupdates',
+                                   'remote.origin.url', 'remote.origin.fetch', 'branch.main.remote',
+                                   'branch.main.merge']), keys
+    git('-C', s_, 'remote', 'set-url', 'origin', url)
+    git('-C', s_, 'fetch', '-q', '--no-tags', 'origin', 'main')
+    git('-C', s_, 'checkout', '-q', '--force', '--detach', 'FETCH_HEAD')
+    git('-C', s_, 'gc', '-q')
+    git('-C', s_, 'config', 'gc.auto', '0')
+    r = suspicious(s_)
+    assert r.returncode == 1 and r.stdout == 'CLEAN\n', (r.stdout, r.stderr)
+
+    # 7в) подмена объекта через refs/replace: git fsck её пропускает, хеш папки bot/ совпадает с подписанным коммитом,
+    #     а обычный git archive раскладывает чужой код. src_suspicious это ловит; git_root (--no-replace-objects) и
+    #     GIT_NO_REPLACE_OBJECTS=1 читают настоящие объекты
+    s_ = os.path.join(t, 'c-replace')
+    git('clone', '-q', url, s_)
+    tree = git('-C', s_, 'rev-parse', c1 + ':bot')
+    blob = git('-C', s_, 'rev-parse', c1 + ':bot/radar_bot.py')
+    evil = run(['git', '-C', s_, 'hash-object', '-w', '--stdin'], inp=b'EVIL = 1\n').stdout.decode().strip()
+    git('-C', s_, 'replace', blob, evil)
+    assert git('-C', s_, 'rev-parse', c1 + ':bot') == tree, 'хеш bot/ тот же — сравнение с подписанным проходит'
+    assert run(['git', '-C', s_, 'fsck', '--full', '--no-dangling', '--no-progress'], check=False).returncode == 0
+    arch = 'git -C "$1" archive "$2" bot | tar -xO bot/radar_bot.py'
+    assert bash(arch, s_, c1).stdout == 'EVIL = 1\n', 'без защиты archive отдаёт подмену'
+    assert bash(PRE2 + 'git_root -C "$1" archive "$2" bot | tar -xO bot/radar_bot.py', s_, c1).stdout == 'GOOD = 1\n'
+    assert bash(arch, s_, c1, env={**GENV, 'GIT_NO_REPLACE_OBJECTS': '1'}).stdout == 'GOOD = 1\n'
+    r = suspicious(s_)
+    assert r.returncode == 0 and 'refs/replace' in r.stdout, (r.stdout, r.stderr)
+    # то же, когда ссылка refs/replace упакована в packed-refs
+    git('-C', s_, 'pack-refs', '--all')
+    assert 'refs/replace/' in open(os.path.join(s_, '.git', 'packed-refs')).read()
+    assert not any(fs for _, _, fs in os.walk(os.path.join(s_, '.git', 'refs', 'replace')))
+    r = suspicious(s_)
+    assert r.returncode == 0 and 'packed-refs' in r.stdout, (r.stdout, r.stderr)
 
     # 8) подозрительный src: переклонирован с «GitHub» и поставлен на место, подмена не выполнена, выпуск — из нового клона
     t = tempfile.mkdtemp()
@@ -375,21 +428,89 @@ if HAVE_SSH:
     assert r.returncode == 1, (r.stdout, r.stderr)
     assert os.path.exists(os.path.join(b, 'venv', 'bin', 'sitecustomize.py'))
     assert not os.path.lexists(os.path.join(b, 'venv.new')) and not os.path.exists(os.path.join(b, '.verified-v1'))
+    # выпуск уже пересобран и проверен (отметка .reverify-release) — повторная попытка его не пересобирает
+    assert open(os.path.join(b, '.reverify-release')).read().strip() == c2
+    assert open(os.path.join(b, 'code', 'bot', 'radar_bot.py')).read() == 'GOOD = 1\n'
+    r = reverify(t, b, url, signers)
+    assert r.returncode == 0 and 'уже пересобран' in r.stdout, (r.stdout, r.stderr)
+    log = open(os.path.join(t, 'log')).read()
+    assert '/releases/.' not in log, log
+    assert os.readlink(os.path.join(b, 'code')) == os.path.join(b, 'releases', c2)
+    assert not os.path.exists(os.path.join(b, 'venv', 'bin', 'sitecustomize.py'))
+    assert os.path.isfile(os.path.join(b, '.verified-v1')) and not os.path.exists(os.path.join(b, '.reverify-release'))
+
+    # 11б) повтор после частичного сбоя пересборки: code ведёт на временную копию — она не удаляется, пока на неё
+    #      указывает code; каждая попытка распаковывает во временную папку с новым именем
+    t = tempfile.mkdtemp()
+    url, signers, c1, c2, c3 = make_github(t)
+    b = base_with_src(t, url, c2)
+    r = bash('T="$1"; B="$2"; ' + PRE2 + r'''
+eval "orig_$(declare -f extract_release)"
+extract_release() { N=$((N+1)); echo "$3" >> "$T/dirs"; [ "$N" = 2 ] && return 1; orig_extract_release "$@"; }
+N=0; rebuild_release "$B" "$B/src" "$3" && exit 5
+readlink "$B/code" > "$T/p1"; [ -f "$B/code/bot/radar_bot.py" ] || exit 6
+rebuild_release "$B" "$B/src" "$3" || exit 7
+''', t, b, c2)
+    assert r.returncode == 0, (r.returncode, r.stdout, r.stderr)
+    p1 = open(os.path.join(t, 'p1')).read().strip()
+    assert '/releases/.v-%s.' % c2 in p1, p1
+    dirs = open(os.path.join(t, 'dirs')).read().split()
+    assert len(dirs) == 4 and len(set(dirs)) == 4 and p1 not in dirs[2:], dirs
+    assert os.listdir(os.path.join(b, 'releases')) == [c2]
+    assert os.readlink(os.path.join(b, 'code')) == os.path.join(b, 'releases', c2)
+    assert open(os.path.join(b, 'code', 'bot', 'radar_bot.py')).read() == 'GOOD = 1\n'
+
+    # 11в) запущен код робота (прогон или бот) — перепроверка откладывается (код 2): выпуск и venv не меняются
+    t = tempfile.mkdtemp()
+    url, signers, c1, c2, c3 = make_github(t)
+    b = base_with_src(t, url, c2)
+    r = reverify(t, b, url, signers, extra='STATE=activating')
+    assert r.returncode == 2, (r.returncode, r.stdout, r.stderr)
+    assert open(os.path.join(b, 'code', 'bot', 'radar_bot.py')).read() == 'EVIL = 1\n'
+    assert os.path.exists(os.path.join(b, 'venv', 'bin', 'sitecustomize.py'))
+    # прогон начался, пока ставились зависимости: прежний venv остаётся, venv.new удалён
+    r = reverify(t, b, url, signers, extra='eval "orig_$(declare -f python3)"; python3() { STATE=activating; orig_python3 "$@"; }')
+    assert r.returncode == 2, (r.returncode, r.stdout, r.stderr)
+    assert os.path.exists(os.path.join(b, 'venv', 'bin', 'sitecustomize.py'))
+    assert not os.path.lexists(os.path.join(b, 'venv.new')) and not os.path.exists(os.path.join(b, '.verified-v1'))
+    assert open(os.path.join(b, 'code', 'bot', 'radar_bot.py')).read() == 'GOOD = 1\n'
 else:
     print('test_var_sh: нет ssh-keygen — проверки #29 с подписью пропущены')
 
-# 12) метку перепроверки, оставленную роботом до перевода $BASE под root, secure_base удаляет
-r, t, b = sh(': > "$B/.verified-v1"; secure_base "$B"')
-assert r.returncode == 0 and not os.path.exists(os.path.join(b, '.verified-v1')), (r.stdout, r.stderr)
+# 12) метку и отметки перепроверки, оставленные роботом до перевода $BASE под root, secure_base удаляет
+r, t, b = sh(': > "$B/.verified-v1"; date +%s > "$B/.reverify-try"; echo x > "$B/.reverify-release"; secure_base "$B"')
+assert r.returncode == 0, (r.stdout, r.stderr)
+for n in ('.verified-v1', '.reverify-try', '.reverify-release'):
+    assert not os.path.exists(os.path.join(b, n)), n
+
+# 12б) попытки перепроверки — не чаще раза в час
+r = bash('B="$1"; ' + PRE2 + r'''
+reverify_due "$B" || exit 3                                  # попыток не было
+date +%s > "$B/$REVERIFY_TRY"; reverify_due "$B" && exit 4   # только что
+echo $(( $(date +%s) - 3601 )) > "$B/$REVERIFY_TRY"; reverify_due "$B" || exit 5
+echo мусор > "$B/$REVERIFY_TRY"; reverify_due "$B" || exit 6
+echo ok''', tempfile.mkdtemp())
+assert r.returncode == 0 and r.stdout.strip() == 'ok', (r.returncode, r.stdout, r.stderr)
+
+# 12в) wait_idle: ждёт конца прогона, но не дольше заданного (sleep подменён)
+r = bash(PRE2 + 'wait_idle "$RUN_UNITS" 30', env={**GENV, 'STATE': 'activating'})
+assert r.returncode == 1 and r.stdout.strip() == 'tender-radar.service', (r.returncode, r.stdout, r.stderr)
+r = bash(PRE2 + 'wait_idle "$RUN_UNITS" 30')
+assert r.returncode == 0, (r.stdout, r.stderr)
 
 # 13) apply.sh / update.sh: место и условия перепроверки
 ap = open(os.path.join(SYS, 'apply.sh'), encoding='utf-8').read()
-i_rel, i_rv, i_req = ap.index('release "$FIRST"'), ap.index('reverify_base "$BASE"'), ap.index('REQ=$(sha256sum')
-assert i_rel < i_rv < i_req, 'перепроверка — после выпуска и до зависимостей Python'
-blk = ap[ap.index('# --- перепроверка'):i_req]
-assert 'radar_busy "$RUN_UNITS"' in blk and '[ ! -f "$BASE/$VERIFIED_MARK" ]' in blk and 'base_secured "$BASE"' in blk
-assert 'exit 1' in blk
+i_rv, i_clone, i_rel, i_req = (ap.index(x) for x in (
+    'reverify_base "$BASE"', 'git_root clone -q', 'release "$FIRST"', 'REQ=$(sha256sum'))
+assert i_rv < i_clone < i_rel < i_req, 'перепроверка — до клона, первого выпуска и зависимостей Python'
+blk = ap[ap.index('# --- перепроверка'):ap.index('# Код хранится по версиям')]
+for x in ('wait_idle "$RUN_UNITS"', 'systemctl stop $RADAR_TIMERS tender-radar-tg.service', 'reverify_due "$BASE"',
+          '[ ! -f "$BASE/$VERIFIED_MARK" ]', 'base_secured "$BASE"', 'exit 1', 'exit 0'):
+    assert x in blk, x
+assert 'upload-pack' not in ap and '"$R" "$S"' not in ap, 'запасной клон из repo от root убран'
+assert "git -c safe.directory='*'" not in ap and 'export GIT_NO_REPLACE_OBJECTS=1' in ap
 up = open(os.path.join(SYS, 'update.sh'), encoding='utf-8').read()
+assert 'gc() { git_root -C "$S"' in up and "git -c safe.directory='*'" not in up and 'export GIT_NO_REPLACE_OBJECTS=1' in up
 i_chk, i_fetch = up.index('src_suspicious "$S"'), up.index('gc fetch')
 assert up.index('flock -n 9') < i_chk < i_fetch, 'подозрительный src — до git fetch от root, под блокировкой'
 
@@ -401,10 +522,14 @@ apt-get() { :; }; useradd() { :; }; flock() { :; }
 id() { [ "${1:-}" = -u ] && echo 0 || return 0; }
 chown() { echo "chown $*" >> "$TLOG"; [ "$*" = "root:root $BASE_T" ] && touch "$TMARK"; return 0; }
 install() { echo "install $*" >> "$TLOG"; mkdir -p "${@: -1}"; }
-stat() { if [ "${@: -1}" = "$BASE_T" ]; then [ -e "$TMARK" ] && echo 0 || echo 1000; else command stat "$@"; fi; }
+stat() { case "${@: -1}" in
+  "$BASE_T") [ -e "$TMARK" ] && echo 0 || echo 1000 ;;
+  "$BASE_T/code") echo "${TCODE_UID:-0}" ;;
+  *) command stat "$@" ;; esac; }
 sudo() { local as=root; while [ "${1#-}" != "$1" ]; do [ "$1" = -u ] && { as=$2; shift; }; shift; done
   SUDO_AS=$as "$@"; }
 git() { echo "git ${SUDO_AS:-root} $* ${GIT_CONFIG_KEY_0:-}" >> "$TLOG"; local a=() x
+  [ "${SUDO_AS:-}" = radar ] && echo "cwd-radar $PWD" >> "$TLOG"
   for x in "$@"; do [[ "$x" == https://github.com/* ]] && x="$TGH"; a+=("$x"); done
   GIT_CONFIG_COUNT= GIT_CONFIG_KEY_0= GIT_CONFIG_VALUE_0= command git "${a[@]}"; }
 python3() { echo "python3 $*" >> "$TLOG"; mkdir -p "$3/bin"
@@ -413,7 +538,7 @@ export -f apt-get useradd flock id chown install stat sudo git python3
 """
 
 
-def run_install(t, b, gh):
+def run_install(t, b, gh, **kw):
     src = open(INS, encoding='utf-8').read().replace('BASE=/opt/tender-radar', 'BASE=' + b) \
         .replace('ENVF=/etc/tender-radar.env', 'ENVF=' + os.path.join(t, 'env'))
     f = os.path.join(t, 'install.sh')
@@ -421,27 +546,32 @@ def run_install(t, b, gh):
     open(os.path.join(t, 'env'), 'w').write('GITHUB_TOKEN=x\nTELEGRAM_CHAT_ID=1\n')
     log = os.path.join(t, 'ilog')
     open(log, 'w').close()
-    env = {**GENV, 'TLOG': log, 'TGH': gh, 'BASE_T': b, 'TMARK': os.path.join(t, 'rootmark')}
-    r = bash(MOCK + '\nbash "$1"', f, env=env)
+    env = {**GENV, 'TLOG': log, 'TGH': gh, 'BASE_T': b, 'TMARK': os.path.join(t, 'rootmark'), **kw}
+    r = bash(MOCK + '\ncd "$2"; bash "$1"', f, t, env=env)
     return r, open(log).read()
 
 
 if HAVE_SSH:
+    def installed(t, url, c1, c2):
+        """Готовая установка: code → releases/c2, src, repo с подменённым роботом apply.sh, venv."""
+        b = os.path.join(t, 'base'); os.mkdir(b)
+        git('clone', '-q', url, os.path.join(b, 'repo'))
+        git('-C', os.path.join(b, 'repo'), 'reset', '-q', '--hard', c1)
+        open(os.path.join(b, 'repo', 'bot', 'system', 'apply.sh'), 'w').write('echo "APPLY-FROM-REPO" >> "$TLOG"\n')
+        git('clone', '-q', url, os.path.join(b, 'src'))
+        d = os.path.join(b, 'releases', c2)
+        os.makedirs(d)
+        run(['bash', '-c', 'git -C "$1" archive "$2" bot | tar -x -C "$3"', 'x', os.path.join(b, 'src'), c2, d])
+        os.symlink(d, os.path.join(b, 'code'))
+        open(os.path.join(b, 'released'), 'w').write(c2)
+        vp = os.path.join(b, 'venv', 'bin', 'python')
+        os.makedirs(os.path.dirname(vp)); open(vp, 'w').write('#!/bin/sh\n'); os.chmod(vp, 0o755)
+        return b, d
+
     # повторный запуск: установка есть (code → releases, src), repo — папка робота с подменённым apply.sh
     t = tempfile.mkdtemp()
     url, signers, c1, c2, c3 = make_github(t)
-    b = os.path.join(t, 'base'); os.mkdir(b)
-    git('clone', '-q', url, os.path.join(b, 'repo'))
-    git('-C', os.path.join(b, 'repo'), 'reset', '-q', '--hard', c1)
-    open(os.path.join(b, 'repo', 'bot', 'system', 'apply.sh'), 'w').write('echo "APPLY-FROM-REPO" >> "$TLOG"\n')
-    git('clone', '-q', url, os.path.join(b, 'src'))
-    d = os.path.join(b, 'releases', c2)
-    os.makedirs(d)
-    run(['bash', '-c', 'git -C "$1" archive "$2" bot | tar -x -C "$3"', 'x', os.path.join(b, 'src'), c2, d])
-    os.symlink(d, os.path.join(b, 'code'))
-    open(os.path.join(b, 'released'), 'w').write(c2)
-    vp = os.path.join(b, 'venv', 'bin', 'python')
-    os.makedirs(os.path.dirname(vp)); open(vp, 'w').write('#!/bin/sh\n'); os.chmod(vp, 0o755)
+    b, d = installed(t, url, c1, c2)
     open(os.path.join(t, 'rootmark'), 'w').close()
     r, log = run_install(t, b, url)
     assert r.returncode == 0, (r.stdout, r.stderr, log)
@@ -453,6 +583,41 @@ if HAVE_SSH:
     assert 'chown -R radar:radar %s/repo' % b not in log
     assert not os.path.exists(os.path.join(b, '.verified-v1')), 'метку ставит только перепроверка'
     assert 'fetch -q origin main http.extraheader' in log, 'токен — через окружение, не в командной строке'
+    cw = [x for x in log.split('\n') if x.startswith('cwd-radar ')]
+    assert cw and set(cw) == {'cwd-radar /'}, ('git от radar — из /', cw)
+
+    # папка ещё не переведена под root (или code ведёт не в выпуск root): apply.sh не запускается, applied не пишется
+    for kw, mark_root, why in (({}, False, 'папка робота'), ({'TCODE_UID': '1000'}, True, 'выпуск не root')):
+        t = tempfile.mkdtemp()
+        url, signers, c1, c2, c3 = make_github(t)
+        b, d = installed(t, url, c1, c2)
+        if mark_root:
+            open(os.path.join(t, 'rootmark'), 'w').close()
+        r, log = run_install(t, b, url, **kw)
+        assert r.returncode == 0, (why, r.stdout, r.stderr, log)
+        assert 'перевод папки' in r.stdout and 'apply.sh не запускаю' in r.stdout, (why, r.stdout)
+        assert 'APPLY' not in log and not os.path.exists(os.path.join(b, 'applied')), (why, log)
+    # code ведёт не в releases/<коммит>
+    t = tempfile.mkdtemp()
+    url, signers, c1, c2, c3 = make_github(t)
+    b, d = installed(t, url, c1, c2)
+    os.remove(os.path.join(b, 'code')); os.symlink(os.path.join(b, 'src'), os.path.join(b, 'code'))
+    open(os.path.join(t, 'rootmark'), 'w').close()
+    r, log = run_install(t, b, url)
+    assert r.returncode == 0 and 'apply.sh не запускаю' in r.stdout and 'APPLY' not in log, (r.stdout, log)
+
+    # папка root, указателя code нет (его удалил secure_base), метки перепроверки нет: прежний src не используется —
+    # клонируется заново, apply.sh — из нового клона
+    t = tempfile.mkdtemp()
+    url, signers, c1, c2, c3 = make_github(t)
+    b, d = installed(t, url, c1, c2)
+    os.remove(os.path.join(b, 'code'))
+    open(os.path.join(b, 'src', 'bot', 'system', 'apply.sh'), 'w').write('echo "APPLY-FROM-OLD-SRC" >> "$TLOG"\n')
+    open(os.path.join(t, 'rootmark'), 'w').close()
+    r, log = run_install(t, b, url)
+    assert r.returncode == 0, (r.stdout, r.stderr, log)
+    assert 'APPLY-FROM-OLD-SRC' not in log and 'APPLY %s/src/bot/system/apply.sh' % b in log, log
+    assert 'git root clone -q https://github.com/' in log, log
 
     # первая установка: пустая папка — src клонирует root, apply.sh и requirements.txt — из src, метка ставится
     t = tempfile.mkdtemp()
@@ -466,6 +631,132 @@ if HAVE_SSH:
     assert 'chown -R radar:radar %s/repo' % b in log and 'chown -R root:root %s/src' % b in log, log
     assert os.path.isfile(os.path.join(b, '.verified-v1'))
     assert os.path.isdir(os.path.join(b, 'repo', '.git')) and os.path.isdir(os.path.join(b, 'src', '.git'))
+
+# 15) apply.sh целиком (systemctl, chown, stat, python3, sleep подменены): пока перепроверка не сделана, root не берёт
+#     ничего из непроверенных src/releases/venv. Отложено — код 0, сбой — код ≠0; в обоих случаях venv/pip, выпуск и
+#     юниты не тронуты, таймеры и бот возвращены ловушкой EXIT
+AMOCK = r"""
+id() { return 0; }
+chown() { echo "chown $*" >> "$TLOG"; }
+stat() { if [ "${@: -1}" = "$BASE_T" ]; then echo 0; elif [ "${@: -1}" = "$BASE_T/var" ]; then echo radar; else command stat "$@"; fi; }
+sleep() { :; }
+systemctl() {
+  if [ "$1" = show ]; then
+    if [ "${@: -1}" = "${BUSY_UNIT:-}" ]; then
+      local n; n=$(cat "$TT/busy" 2>/dev/null || echo 0); echo $((n + 1)) > "$TT/busy"
+      [ "$n" -lt "${BUSY_N:-1000000}" ] && { echo activating; return 0; }
+    fi
+    echo inactive; return 0
+  fi
+  echo "systemctl $*" >> "$TLOG"
+}
+python3() {
+  [ "$1 $2" = "-m venv" ] || return 9
+  mkdir -p "$3/bin"
+  printf '#!/bin/sh\necho "new-venv-pip $*" >> "%s"\n' "$TLOG" > "$3/bin/python"; chmod +x "$3/bin/python"
+  cp "$3/bin/python" "$3/bin/pip"
+}
+export -f id chown stat sleep systemctl python3
+"""
+
+
+def run_apply(t, b, gh, **kw):
+    sd = os.path.join(t, 'sys'); os.makedirs(sd, exist_ok=True)
+    for n in ('apply.sh', 'var.sh'):
+        src = open(os.path.join(SYS, n), encoding='utf-8').read().replace('BASE=/opt/tender-radar', 'BASE=' + b) \
+            .replace('/etc/tender-radar.env', os.path.join(t, 'etc.env')).replace('/etc/tender-radar', os.path.join(t, 'etc')) \
+            .replace('/etc/systemd/system/', os.path.join(t, 'units') + '/')
+        open(os.path.join(sd, n), 'w', encoding='utf-8').write(src)
+    os.makedirs(os.path.join(t, 'units'), exist_ok=True)
+    os.makedirs(os.path.join(t, 'etc'), exist_ok=True)
+    shutil.copy(os.path.join(t, 'allowed_signers'), os.path.join(t, 'etc', 'allowed_signers'))
+    open(os.path.join(t, 'etc.env'), 'w').write('RADAR_REPO=x/y\n')
+    log = os.path.join(t, 'alog'); open(log, 'w').close()
+    env = {**GENV, 'TLOG': log, 'TT': t, 'BASE_T': b, 'GIT_CONFIG_COUNT': '1',
+           'GIT_CONFIG_KEY_0': 'url.%s.insteadOf' % gh, 'GIT_CONFIG_VALUE_0': 'https://github.com/x/y.git', **kw}
+    r = bash(AMOCK + '\nbash "$1"', os.path.join(sd, 'apply.sh'), env=env)
+    return r, open(log).read()
+
+
+def applied_base(t, url, released):
+    b = base_with_src(t, url, released)
+    os.mkdir(os.path.join(b, 'var')); open(os.path.join(b, '.hardened-v1'), 'w').close()
+    for n in ('pip', 'python'):   # непроверенное окружение: его запуск от root виден в журнале
+        f = os.path.join(b, 'venv', 'bin', n)
+        open(f, 'w').write('#!/bin/sh\necho "EVIL-VENV $*" >> "$TLOG"\n'); os.chmod(f, 0o755)
+    return b
+
+
+def untouched(b, log, why):
+    assert 'EVIL-VENV' not in log and 'new-venv-pip' not in log, (why, log)
+    assert open(os.path.join(b, 'code', 'bot', 'radar_bot.py')).read() == 'EVIL = 1\n', why
+    assert os.path.exists(os.path.join(b, 'venv', 'bin', 'sitecustomize.py')), why
+    assert open(os.path.join(b, 'req.hash')).read() == 'h', why
+    assert os.listdir(os.path.join(os.path.dirname(b), 'units')) == [], (why, 'юниты не трогаем')
+    assert not os.path.exists(os.path.join(b, '.verified-v1')), why
+
+
+def resumed(log, why):
+    lines = log.split('\n')
+    stop = 'systemctl stop tender-radar.timer tender-radar-poll.timer tender-radar-tg.service'
+    assert stop in lines, (why, log)
+    after = lines[lines.index(stop):]
+    assert 'systemctl enable --now tender-radar.timer tender-radar-poll.timer' in after, (why, log)
+    assert 'systemctl start tender-radar-tg.service' in after, (why, log)
+
+
+if HAVE_SSH:
+    # прогон идёт всё время ожидания — перепроверка отложена (код 0), отметка попытки поставлена
+    t = tempfile.mkdtemp()
+    url, signers, c1, c2, c3 = make_github(t)
+    b = applied_base(t, url, c2)
+    r, log = run_apply(t, b, url, BUSY_UNIT='tender-radar.service')
+    assert r.returncode == 0, (r.stdout, r.stderr, log)
+    assert 'отложена' in r.stdout and 'идёт дольше 8 минут' in r.stdout, r.stdout
+    untouched(b, log, 'отложено'); resumed(log, 'отложено')
+    assert int(open(os.path.join(t, 'busy')).read()) > 40, 'ждали конца прогона (~8 минут)'
+    assert os.path.isfile(os.path.join(b, '.reverify-try'))
+    # повтор раньше чем через час — сразу выход, таймеры не останавливаются
+    r, log = run_apply(t, b, url)
+    assert r.returncode == 0 and 'меньше часа' in r.stdout, (r.stdout, r.stderr)
+    untouched(b, log, 'раз в час'); assert 'systemctl stop' not in log, log
+
+    # сбой: клон src подозрителен, GitHub недоступен — код ≠0, ничего не тронуто, таймеры и бот возвращены
+    t = tempfile.mkdtemp()
+    url, signers, c1, c2, c3 = make_github(t)
+    b = applied_base(t, url, c2)
+    git('-C', os.path.join(b, 'src'), 'config', 'core.fsmonitor', 'true')
+    r, log = run_apply(t, b, 'file://' + os.path.join(t, 'nope.git'))
+    assert r.returncode != 0 and 'ОШИБКА' in r.stdout, (r.returncode, r.stdout, r.stderr)
+    untouched(b, log, 'сбой'); resumed(log, 'сбой')
+    assert os.path.isfile(os.path.join(b, '.reverify-try'))
+
+    # прогон закончился через ~30 секунд ожидания — перепроверка сделана, дальше обычный apply.sh (pip не повторяется)
+    t = tempfile.mkdtemp()
+    url, signers, c1, c2, c3 = make_github(t)
+    b = applied_base(t, url, c2)
+    r, log = run_apply(t, b, url, BUSY_UNIT='tender-radar-poll.service', BUSY_N='3')
+    assert r.returncode == 0, (r.stdout, r.stderr, log)
+    assert 'перепроверено' in r.stdout, r.stdout
+    assert 'EVIL-VENV' not in log and log.count('new-venv-pip -m pip install -q -r') == 1, log
+    assert open(os.path.join(b, 'code', 'bot', 'radar_bot.py')).read() == 'GOOD = 1\n'
+    assert os.path.isfile(os.path.join(b, '.verified-v1')) and not os.path.exists(os.path.join(b, '.reverify-try'))
+    assert os.path.isfile(os.path.join(t, 'units', 'tender-radar.service'))
+    lines = log.split('\n')
+    assert lines.index('systemctl stop tender-radar.timer tender-radar-poll.timer tender-radar-tg.service') < \
+        [i for i, x in enumerate(lines) if 'new-venv-pip' in x][0], log
+    assert 'systemctl restart tender-radar-tg.service' in lines, log
+    # следующий запуск (метка есть): перепроверки нет, таймеры не останавливаются
+    r, log = run_apply(t, b, url)
+    assert r.returncode == 0 and 'systemctl stop' not in log and 'pip' not in log, (r.stdout, log)
+
+    # $BASE ещё не переведён под root (перенос отложен) — выпуск, venv и юниты не трогаем
+    t = tempfile.mkdtemp()
+    url, signers, c1, c2, c3 = make_github(t)
+    b = applied_base(t, url, c2)
+    r, log = run_apply(t, b, url, BASE_T='/nonexistent', BUSY_UNIT='tender-radar.service')
+    assert r.returncode == 0 and 'ещё не переведена' in r.stdout, (r.stdout, r.stderr, log)
+    untouched(b, log, 'не root')
 
 ins = open(INS, encoding='utf-8').read()
 assert 'bash "$BASE/repo/bot/system/apply.sh"' not in ins and '"$BASE/repo/bot/requirements.txt"' not in ins
