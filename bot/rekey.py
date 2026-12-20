@@ -219,7 +219,7 @@ class GitHub:
         """{имя: размер в байтах} файлов в папке репозитория (пусто, если папки нет)."""
         r = self.http.get(self._u('contents/' + path), headers=self.h, params={'ref': ref}, timeout=60)
         if r.status_code == 404:
-            return []
+            return {}
         j = self._ok(r, 'список ' + path)
         if not isinstance(j, list):
             raise RuntimeError(f'GitHub: {path} — не папка')

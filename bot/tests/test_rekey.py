@@ -562,7 +562,7 @@ class TestGitHubApi(unittest.TestCase):
                     return R(200, {'object': {'sha': 'B'}})
                 if u.endswith('git/commits/B'):
                     return R(200, {'tree': {'sha': 'T0'}})
-                if u.endswith('contents/found.enc.json'):
+                if u.endswith('contents/found.enc.json') or u.endswith('contents/nodir'):
                     return R(404)
                 if u.endswith('contents/protocols'):
                     return R(200, [{'name': 'a.enc.json', 'type': 'file', 'size': 1234}, {'name': 'sub', 'type': 'dir'}])
@@ -578,6 +578,12 @@ class TestGitHubApi(unittest.TestCase):
         self.assertIsNone(g.read('found.enc.json', 'B'))
         self.assertEqual(g.read('data.enc.json', 'B'), b'raw')
         self.assertEqual(g.list('protocols', 'B'), {'a.enc.json': 1234})
+        self.assertEqual(g.list('nodir', 'B'), {}, 'папки нет (протоколов ещё не было) — пустой словарь, не список')
+        old_dir, rekey.PROTO_DIR = rekey.PROTO_DIR, 'nodir'
+        try:
+            self.assertEqual(rekey.proto_list(g, 'B'), [], 'нет папки протоколов — перешифровывать нечего (было: AttributeError)')
+        finally:
+            rekey.PROTO_DIR = old_dir
         self.assertEqual(log[-1][2], {'ref': 'B'})
         sha = g.commit('B', {'data.enc.json': b'{"x":1}'}, 'm')
         blob = [x for x in log if x[1].endswith('git/blobs')][0][2]
