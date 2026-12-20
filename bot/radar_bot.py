@@ -328,7 +328,10 @@ PROTO_MAX = 10 * 1024 * 1024       # файл больше — не сохран
 PROTO_PER_TENDER = 4               # сохранений на закупку за прогон
 PROTO_RUN_FILES = 25               # сохранений за прогон
 PROTO_RUN_BYTES = 50 * 1024 * 1024  # байт за прогон (в репозитории файл ~1,8 раза больше: base64 дважды)
-PROTO_TRIES = 4                    # неудачных попыток на протокол (повтор — только при проверке итогов, не чаще RECHECK_HOURS)
+PROTO_TRIES = 4                    # неудачных попыток на протокол при постоянных ошибках (PROTO_FINAL_ERR)
+PROTO_RETRY_DAYS = 7               # временные ошибки (403, сеть): повтор при каждой проверке итогов (не чаще RECHECK_HOURS)
+                                   # ещё столько дней с первой ошибки (fileErrAt), потом — стоп
+PROTO_FINAL_ERR = ('html', 'size', 'markup', 'blocked')  # 'size' и 'blocked' — сразу стоп, остальные — PROTO_TRIES попыток
 PROTO_FETCH_SEC = 90               # на одно скачивание
 PROTO_OFF_HOSTS = {'Tender.Pro': ('tender.pro',)}  # адреса отключённых площадок (S.DISABLED) — файлы с них не качаем
 
@@ -393,21 +396,60 @@ class ProtoStore:
             return None
 
 
-def proto_files(nr, new_p, sess, store, deadline=None):
+def _iso_age(stamp, now):
+    """Сколько прошло с отметки времени stamp (ISO) до now (ISO или None — сейчас); None, если отметка не читается."""
+    def dt(x):
+        d = datetime.datetime.fromisoformat(str(x).replace('Z', '+00:00'))
+        return d if d.tzinfo else d.replace(tzinfo=datetime.timezone.utc)
+    try:
+        return (dt(now) if now else datetime.datetime.now(datetime.timezone.utc)) - dt(stamp)
+    except (TypeError, ValueError):
+        return None
+
+
+def proto_retry(p, now=None):
+    """Можно ли ещё раз скачать файл протокола после прежних ошибок. Временные ('http', 'net') — PROTO_RETRY_DAYS с первой
+    ошибки (fileErrAt); 'size', 'blocked' — нет; 'html', 'markup' — до PROTO_TRIES попыток."""
+    err = p.get('fileErr')
+    if not err:
+        return True
+    if err in ('size', 'blocked'):
+        return False
+    if err in PROTO_FINAL_ERR:
+        return p.get('fileTries', 0) < PROTO_TRIES
+    age = _iso_age(p.get('fileErrAt'), now) if p.get('fileErrAt') else None
+    return age is None or age < datetime.timedelta(days=PROTO_RETRY_DAYS)
+
+
+PROTO_KEYS = ('file', 'size', 'fileErr', 'fileTries', 'fileErrAt')
+
+
+def _proto_ok(p):
+    for k in ('fileErr', 'fileTries', 'fileErrAt'):
+        p.pop(k, None)
+
+
+def proto_files(nr, new_p, sess, store, deadline=None, now=None, stats=None):
     """Скачать файлы протоколов закупки: новые (их первые два уходят в Telegram — до notify.MAX_FILE, как раньше) и прежние
     без файла (докачка, без повторной отправки). Сохраняет для сайта (store; None — только для отправки), пишет в протокол
-    file/size или fileErr/fileTries. Возвращает [(имя, байты)] для notify.send — каждый файл скачивается один раз."""
+    file/size или fileErr/fileTries/fileErrAt. Возвращает [(имя, байты)] для notify.send — каждый файл скачивается один раз.
+    now — время проверки (ISO) для повторов после ошибок; stats — Counter: ошибки по видам (в журнал — только счётчики:
+    он публикуется открыто, адреса протоколов и номера отслеживаемых закупок раскрыли бы пометки)."""
+    from urllib.parse import urlsplit
+    stats = {} if stats is None else stats
     send = [p['url'] for p in new_p[:2]]
     attach, per = {}, 0
     for p in sorted(nr.get('protocols', []), key=lambda p: p.get('url') not in send):
         url = p.get('url') or ''
-        if not url.startswith('http'):
+        try:
+            if urlsplit(url).scheme not in ('http', 'https'):
+                continue
+        except ValueError:
             continue
         rel, to_tg = proto_path(url), url in send
         if store and store.exists(rel):  # уже скачан (этой закупкой или другой с тем же адресом) — не качаем повторно
             p['file'] = rel
-            p.pop('fileErr', None)
-            p.pop('fileTries', None)
+            _proto_ok(p)
             if to_tg:
                 f = store.load(rel)
                 if f:
@@ -417,8 +459,7 @@ def proto_files(nr, new_p, sess, store, deadline=None):
             p.pop('file', None)  # ссылка есть, а файла нет (или он на старой соли) — скачаем заново
         if proto_host_off(url):
             continue
-        can_save = bool(store) and p.get('fileErr') != 'size' and p.get('fileTries', 0) < PROTO_TRIES \
-            and per < PROTO_PER_TENDER and store.room() and not (deadline and time.time() > deadline)
+        can_save = bool(store) and proto_retry(p, now) and per < PROTO_PER_TENDER and store.room() and not (deadline and time.time() > deadline)
         if not (can_save or to_tg):
             continue
         if can_save:
@@ -431,27 +472,44 @@ def proto_files(nr, new_p, sess, store, deadline=None):
         if 'err' not in f and len(f['data']) > PROTO_MAX:
             f = {'err': 'size'}
         if 'err' in f:
+            prev = p.get('fileErr')  # вид ошибки сменился (временная ↔ постоянная) — попытки считаются заново
+            same = bool(prev) and (prev in PROTO_FINAL_ERR) == (f['err'] in PROTO_FINAL_ERR)
             p['fileErr'] = f['err']
-            p['fileTries'] = p.get('fileTries', 0) + 1
-            log.info('Протокол %s: файл не сохранён (%s)', url[:120], f['err'])
+            p['fileTries'] = p.get('fileTries', 0) + 1 if same else 1
+            if f['err'] in PROTO_FINAL_ERR:
+                p.pop('fileErrAt', None)
+            else:
+                p.setdefault('fileErrAt', now or _now_iso())
+            stats[f['err']] = stats.get(f['err'], 0) + 1
             continue
         if not store.room(len(f['data'])):
             continue  # лимит прогона — сохраним при следующей проверке
         try:
             store.save(rel, f)
         except Exception as e:
-            log.warning('Протокол %s: не записан (%s)', url[:120], type(e).__name__)
+            k = 'write:' + type(e).__name__
+            stats[k] = stats.get(k, 0) + 1
             continue
         p['file'], p['size'] = rel, len(f['data'])
-        p.pop('fileErr', None)
-        p.pop('fileTries', None)
+        _proto_ok(p)
     return [attach[u] for u in send if u in attach]
 
 
-def apply_result(t, r, nr, sess, store, stamp, deadline=None):
+def _now_iso():
+    return now()
+
+
+def proto_stats_text(stats):
+    """Счётчики ошибок для журнала: «http 2, net 1» (без адресов и номеров закупок)."""
+    return ', '.join(f'{k} {v}' for k, v in sorted(stats.items()))
+
+
+def apply_result(t, r, nr, sess, store, stamp, deadline=None, stats=None, fetch=True):
     """Итоги закупки t после проверки: r — прежние (t['result']), nr — свежие с площадки. Переносит сведения о файлах,
     скачивает файлы протоколов (proto_files), присылает новые протоколы (каждый — один раз), пишет t['result'].
+    stats — счётчики ошибок (см. proto_files); fetch=False (--dry-run) — файлы не скачиваются и не пишутся.
     Возвращает True, если сообщение отправлено."""
+    stats = {} if stats is None else stats
     sent = False
     nr = {**r, **{k: v for k, v in nr.items() if v}}
     nr['checkedAt'] = stamp
@@ -459,7 +517,7 @@ def apply_result(t, r, nr, sess, store, stamp, deadline=None):
     for p in nr.get('protocols', []):  # свежий список с площадки — без file/fileErr: переносим из прежнего
         o = oldp.get(p.get('url'))
         if o is not None and o is not p:
-            for k in ('file', 'size', 'fileErr', 'fileTries'):
+            for k in PROTO_KEYS:
                 if k in o and k not in p:
                     p[k] = o[k]
     if nr.get('protocols') is not r.get('protocols'):  # скачанный протокол пропал со страницы площадки — файл оставляем
@@ -467,11 +525,15 @@ def apply_result(t, r, nr, sess, store, stamp, deadline=None):
         nr['protocols'] = nr.get('protocols', []) + [p for p in r.get('protocols', []) if p.get('file') and p.get('url') not in urls]
     done = set(r.get('sentUrls') or ([p['url'] for p in r.get('protocols', [])] if r.get('sentAt') else []))
     new_p = [p for p in nr.get('protocols', []) if p['url'] not in done]
-    try:
-        att = proto_files(nr, new_p, sess, store, deadline=deadline)
-    except Exception as e:  # файлы для сайта не должны мешать отправке в Telegram
-        log.warning('Файлы протоколов %s: %s', t['id'], type(e).__name__)
-        att = None
+    if not fetch:
+        att = []  # --dry-run: без скачивания (и notify.send не качает сам)
+    else:
+        try:
+            att = proto_files(nr, new_p, sess, store, deadline=deadline, now=stamp, stats=stats)
+        except Exception as e:  # файлы для сайта не должны мешать отправке в Telegram
+            k = 'exc:' + type(e).__name__
+            stats[k] = stats.get(k, 0) + 1
+            att = None
     if new_p:
         nr.setdefault('foundAt', stamp)
         head = 'Итоги закупки' if any(p.get('final') for p in new_p) else 'Новый протокол по закупке'
@@ -481,6 +543,44 @@ def apply_result(t, r, nr, sess, store, stamp, deadline=None):
             sent = True
     t['result'] = nr
     return sent
+
+
+def proto_store(repo, pw, dry_run=False):
+    """Хранилище файлов протоколов прогона: None без соли данных и при --dry-run (тогда файлы не качаются и не пишутся)."""
+    if dry_run:
+        return None
+    psalt = file_salt(os.path.join(repo, 'data.enc.json'))  # соль данных: сайт расшифровывает файлы тем же ключом
+    return ProtoStore(repo, pw, psalt) if psalt else None
+
+
+def read_archive(path, pw):
+    """(закупки архива, прочитан ли он). Архив есть, но не расшифровался — ([], False): чистить protocols/ по такому
+    архиву нельзя (удалились бы файлы закупок, которые есть только в нём)."""
+    try:
+        return (decrypt_file(path, pw).get('tenders', []) if os.path.exists(path) else []), True
+    except Exception:
+        return [], False
+
+
+def proto_commit_files(repo, pstore, tenders, arc, arc_ok, files=()):
+    """Файлы protocols/ для коммита: новые этого прогона и оставшиеся неотправленными с прошлого (push не прошёл), на которые
+    ссылаются данные или архив; файлы, на которые никто не ссылается, удаляются (в том же коммите) — только если архив
+    прочитан (arc_ok)."""
+    out = []
+    try:
+        refs = proto_refs(tenders, arc)
+        left = git(repo, 'ls-files', '--others', '--modified', '--exclude-standard', '--', PROTO_DIR, check=False).splitlines()
+        out += [f for f in dict.fromkeys((pstore.files if pstore else []) + left) if f in refs and f not in files]
+        if not arc_ok:
+            log.warning('Файлы протоколов: архив не расшифровался — чистку пропускаю')
+            return out
+        gone = proto_cleanup(repo, refs)
+        out += [f for f in gone if f not in out and f not in files]
+        if gone:
+            log.info('Файлы протоколов: удалено ненужных %d', len(gone))
+    except OSError as e:
+        log.warning('Файлы протоколов не почищены (%s)', type(e).__name__)
+    return out
 
 
 def proto_refs(*lists):
@@ -878,8 +978,8 @@ def run(a, slug, logfile=None):
 
     # Протоколы отслеживаемых закупок («Отследить», «Участвуем»): присылаем каждый новый протокол и сохраняем файлы для сайта
     sent = checked = 0
-    psalt = file_salt(os.path.join(repo, 'data.enc.json'))  # соль данных: сайт расшифровывает файлы тем же ключом
-    pstore = ProtoStore(repo, pw, psalt) if psalt else None
+    pstore = proto_store(repo, pw, a.dry_run)
+    pstats, res_err = {}, {}
     now_utc = datetime.datetime.now(datetime.timezone.utc)
     s_res = S.session()
     for t in sorted((fresh[i] for i in tracked if i in fresh), key=lambda t: t.get('deadline') or ''):
@@ -911,15 +1011,19 @@ def run(a, slug, logfile=None):
         checked += 1
         try:
             nr = S.result_for(s_res, t, deadline=RUN_T0 + POST_DEADLINE, tries=2)
-        except Exception as e:
-            log.warning('Итоги %s: %s', t['id'], e)
+        except Exception as e:  # без номера закупки и текста ошибки (там адрес): журнал публикуется открыто
+            res_err[type(e).__name__] = res_err.get(type(e).__name__, 0) + 1
             nr = {'stage': r.get('stage', ''), 'protocols': r.get('protocols', [])}
-        if apply_result(t, r, nr, s_res, pstore, stamp, deadline=RUN_T0 + POST_DEADLINE):
+        if apply_result(t, r, nr, s_res, pstore, stamp, deadline=RUN_T0 + POST_DEADLINE, stats=pstats, fetch=not a.dry_run):
             sent += 1
         time.sleep(1)
     if tracked:
         log.info('Итоги: проверено %d, отправлено протоколов %d, файлов для сайта сохранено %d (%.1f МБ)', checked, sent,
                  pstore.n if pstore else 0, (pstore.bytes if pstore else 0) / 1048576)
+    if res_err:
+        log.warning('Итоги: ошибка проверки у %d закупок (%s)', sum(res_err.values()), proto_stats_text(res_err))
+    if pstats:
+        log.info('Файлы протоколов: не сохранено — %s', proto_stats_text(pstats))
 
     tenders = sorted(fresh.values(), key=lambda t: t.get('deadline') or '9999')
     notified = (old.get('meta') or {}).get('notified') or {}
@@ -972,10 +1076,7 @@ def run(a, slug, logfile=None):
     json.dump(encrypt_obj(data, pw, file_salt(out)), open(out, 'w'))
     # архив завершённых закупок — для поиска по номеру и словам на сайте
     arc_path = os.path.join(repo, 'archive.enc.json')
-    try:
-        old_arc = decrypt_file(arc_path, pw).get('tenders', []) if os.path.exists(arc_path) else []
-    except Exception:
-        old_arc = []
+    old_arc, arc_ok = read_archive(arc_path, pw)
     arc, arc_new = archive.update(old_arc, archive_input(old.get('tenders', []), fresh), tenders, stamp)
     json.dump(encrypt_obj({'tenders': arc}, pw, file_salt(out)), open(arc_path, 'w'))
     log.info('Архив завершённых: %d (новых %d)', len(arc), arc_new)
@@ -985,17 +1086,7 @@ def run(a, slug, logfile=None):
         log.info('dry-run: на GitHub не отправляю')
         return
     files = ['data.enc.json', 'archive.enc.json', REQ]
-    try:  # файлы протоколов: новые этого прогона и оставшиеся неотправленными с прошлого (push не прошёл);
-        # файлы закупок, которых нет ни в данных, ни в архиве, — удаляем (в том же коммите)
-        refs = proto_refs(tenders, arc)
-        left = git(repo, 'ls-files', '--others', '--modified', '--exclude-standard', '--', PROTO_DIR, check=False).splitlines()
-        files += [f for f in dict.fromkeys((pstore.files if pstore else []) + left) if f in refs]
-        gone = proto_cleanup(repo, refs)
-        files += [f for f in gone if f not in files]
-        if gone:
-            log.info('Файлы протоколов: удалено ненужных %d', len(gone))
-    except OSError as e:
-        log.warning('Файлы протоколов не почищены: %s', e)
+    files += proto_commit_files(repo, pstore, tenders, arc, arc_ok, files)
     if os.path.exists(os.path.join(repo, REQ)):
         os.remove(os.path.join(repo, REQ))  # запрос с сайта выполнен
     # журнал прогона — в папку diag/ основной ветки (запасной путь, если ветка diag не создаётся)

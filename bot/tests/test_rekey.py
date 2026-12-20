@@ -27,12 +27,20 @@ class FakeGH:
         return self.commits[ref][1].get(path)
 
     def list(self, path, ref):
-        return sorted(k[len(path) + 1:] for k in self.commits[ref][1] if k.startswith(path + '/') and '/' not in k[len(path) + 1:])
+        ref = self.main if ref == 'main' else ref
+        return {k[len(path) + 1:]: getattr(self, 'fake_size', None) or len(v) for k, v in self.commits[ref][1].items()
+                if k.startswith(path + '/') and '/' not in k[len(path) + 1:]}
 
-    def commit(self, base, files, msg):
+    def blob(self, data):
+        self.blobs = getattr(self, 'blobs', {})
+        sha = 'b%d' % len(self.blobs)
+        self.blobs[sha] = data
+        return sha
+
+    def commit(self, base, files, msg, blobs=None):
         self.n += 1
         sha = f'c{self.n}' + '0' * 39
-        self.commits[sha] = (base, {**self.commits[base][1], **files})
+        self.commits[sha] = (base, {**self.commits[base][1], **files, **{p: self.blobs[b] for p, b in (blobs or {}).items()}})
         self.msg = msg
         return sha
 
@@ -220,6 +228,39 @@ class TestRekey(Base):
         self.assertIn('файлы протоколов (2)', self.out.getvalue())
         self.assertEqual(gh.n, 0)
 
+    def test_protocols_too_big_refused_first(self):
+        """protocols/ больше PROTO_LIMIT — отказ до вопроса о пароле и остановки служб, ничего не изменено."""
+        gh = make_gh(protos=True)
+        gh.fake_size = rekey.PROTO_LIMIT // 2 + 1  # два файла — больше лимита
+        self.pw = iter([])  # пароль не спрашивается
+        for dry in (False, True):
+            with self.assertRaisesRegex(rekey.Abort, 'МБ — больше 300 МБ'):
+                self.run_rekey(gh, dry_run=dry)
+        self.assertEqual(gh.n, 0)
+        self.assertEqual(self.env(), ENV_TEXT)
+        self.assertFalse([c for c in self.calls if c[0] == 'stop'], 'службы не останавливались')
+
+    def test_protocols_one_at_a_time(self):
+        """Протоколы не собираются в память все сразу: decrypt_all — только файлы сайта, протоколы — blob по одному,
+        до коммита (в памяти — один расшифрованный файл)."""
+        gh = make_gh(protos=True)
+        objs = rekey.decrypt_all(gh, 'c0', OLD)
+        self.assertEqual(sorted(objs), sorted(PLAIN))
+        order, real_read, real_blob = [], FakeGH.read, FakeGH.blob
+
+        def read(self_, path, ref):
+            order.append(('read', path))
+            return real_read(self_, path, ref)
+
+        def blob(self_, data):
+            order.append(('blob',))
+            return real_blob(self_, data)
+        with mock.patch.object(FakeGH, 'read', read), mock.patch.object(FakeGH, 'blob', blob):
+            self.assertEqual(self.run_rekey(gh), 0)
+        pr = [x for x in order if x[0] == 'blob' or x[1].startswith('protocols/')]
+        self.assertEqual(pr, [('read', 'protocols/aaaaaaaaaaaaaaaaaaaa.enc.json'), ('blob',),
+                              ('read', 'protocols/bbbbbbbbbbbbbbbbbbbb.enc.json'), ('blob',)])
+
     def test_bad_protocol_aborts(self):
         gh = make_gh(protos=True)
         gh.commits['c0'][1]['protocols/cccccccccccccccccccc.enc.json'] = enc({'b64': ''}, 'чужой-пароль', OTHER_SALT)
@@ -248,8 +289,8 @@ class TestRekey(Base):
         state = {'n': 0}
         real_commit = FakeGH.commit
 
-        def commit(self_, base, files, msg):
-            sha = real_commit(self_, base, files, msg)
+        def commit(self_, base, files, msg, **kw):
+            sha = real_commit(self_, base, files, msg, **kw)
             if state['n'] == 0:  # запись сайта сразу после нашего чтения
                 state['n'] = 1
                 self_.n += 1
@@ -331,9 +372,9 @@ class TestRekey(Base):
         seen = {}
         real_move, real_commit = FakeGH.move_main, FakeGH.commit
 
-        def commit(self_, *a):
+        def commit(self_, *a, **kw):
             seen['commit'] = signal.getsignal(signal.SIGINT)
-            return real_commit(self_, *a)
+            return real_commit(self_, *a, **kw)
 
         def move(self_, sha):
             seen['move'] = signal.getsignal(signal.SIGINT)
@@ -524,7 +565,7 @@ class TestGitHubApi(unittest.TestCase):
                 if u.endswith('contents/found.enc.json'):
                     return R(404)
                 if u.endswith('contents/protocols'):
-                    return R(200, [{'name': 'a.enc.json', 'type': 'file'}, {'name': 'sub', 'type': 'dir'}])
+                    return R(200, [{'name': 'a.enc.json', 'type': 'file', 'size': 1234}, {'name': 'sub', 'type': 'dir'}])
                 return R(200, content=b'raw')
             def post(s, u, json=None, **k):
                 log.append(('POST', u, json))
@@ -536,7 +577,7 @@ class TestGitHubApi(unittest.TestCase):
         self.assertEqual(g.head(), 'B')
         self.assertIsNone(g.read('found.enc.json', 'B'))
         self.assertEqual(g.read('data.enc.json', 'B'), b'raw')
-        self.assertEqual(g.list('protocols', 'B'), ['a.enc.json'])
+        self.assertEqual(g.list('protocols', 'B'), {'a.enc.json': 1234})
         self.assertEqual(log[-1][2], {'ref': 'B'})
         sha = g.commit('B', {'data.enc.json': b'{"x":1}'}, 'm')
         blob = [x for x in log if x[1].endswith('git/blobs')][0][2]
@@ -545,6 +586,14 @@ class TestGitHubApi(unittest.TestCase):
         self.assertEqual(tree['base_tree'], 'T0')
         com = [x for x in log if x[1].endswith('git/commits')][0][2]
         self.assertEqual(com['parents'], ['B'])
+        # blob заранее (файлы протоколов по одному) и коммит со ссылкой на него
+        n0 = len(log)
+        bsha = g.blob(b'P')
+        self.assertEqual(base64.b64decode(log[n0][2]['content']), b'P')
+        g.commit('B', {}, 'm', blobs={'protocols/a.enc.json': bsha})
+        tree2 = [x for x in log[n0:] if x[1].endswith('git/trees')][0][2]
+        self.assertEqual(tree2['tree'], [{'path': 'protocols/a.enc.json', 'mode': '100644', 'type': 'blob', 'sha': bsha}])
+        self.assertEqual(len([x for x in log[n0:] if x[1].endswith('git/blobs')]), 1, 'blob не пишется второй раз')
         self.assertTrue(g.move_main(sha))
         self.assertFalse(g.move_main('bad'))
         self.assertTrue(all(x[2]['force'] is False for x in log if x[0] == 'PATCH'))

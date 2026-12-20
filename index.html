@@ -645,9 +645,9 @@ function dlCell(dl){
 function pFile(p){return!!p&&typeof p.file==="string"&&/^protocols\/[0-9a-f]{20}\.enc\.json$/.test(p.file)}
 async function dlProto(btn){const f=btn.dataset.pf;if(btn.disabled||!pFile({file:f}))return;
  const txt=btn.textContent;btn.disabled=true;btn.textContent="Скачиваю…";
- try{let o=await getEnc(f);if(!o)o=await getEnc(f,true); // только что записан роботом — сайт мог ещё не обновиться
+ try{let o=await getEnc(f).catch(()=>null);if(!o)o=await getEnc(f,true); // только что записан роботом — сайт мог ещё не обновиться
   if(!o||typeof o.b64!=="string")throw new Error("нет файла");
-  const url=URL.createObjectURL(new Blob([b64(o.b64)],{type:o.type||"application/octet-stream"}));
+  const url=URL.createObjectURL(new Blob([b64(o.b64)],{type:"application/octet-stream"}));
   const a=document.createElement("a");a.href=url;a.download=String(o.name||"protocol").replace(/[\\/:*?"<>|\x00-\x1f]/g,"_").slice(0,150)||"protocol";
   document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);
   const r=btn.closest(".row");if(r){markSeen(["res:"+r.dataset.id]);renderTabs()}}

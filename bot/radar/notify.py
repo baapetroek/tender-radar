@@ -1,5 +1,6 @@
 """Отправка итоговых протоколов: Telegram и/или почта (что настроено в /etc/tender-radar.env)."""
-import os, re, smtplib, logging, html, mimetypes
+import os, re, smtplib, logging, html, mimetypes, socket, ipaddress, unicodedata
+from urllib.parse import urljoin, urlsplit
 from email.message import EmailMessage
 import requests
 
@@ -155,24 +156,77 @@ def _fname(r, url, ctype):
             pass
     elif '.' in url.rsplit('/', 1)[-1]:
         name = requests.utils.unquote(url.rsplit('/', 1)[-1].split('?')[0])
-    name = re.sub(r'[\x00-\x1f]', '', name.replace('\\', '/').rsplit('/', 1)[-1]).strip(' .')[:150] or 'protocol'
+    # символы управления (Cc) и форматирования (Cf: U+200E/U+200F, U+202A–U+202E, U+2066–U+2069 — смена направления
+    # текста прячет настоящее расширение: «протокол\u202Efdp.exe»), без папок
+    name = ''.join(ch for ch in name if unicodedata.category(ch) not in ('Cc', 'Cf'))
+    name = name.replace('\\', '/').rsplit('/', 1)[-1].strip(' .')[:150] or 'protocol'
     if '.' not in name:
         name += mimetypes.guess_extension(ctype or '') or '.bin'
     return name
 
 
+MARKUP_TYPES = ('image/svg+xml',)  # SVG может нести скрипт; XML-протоколы ЕИС пропускаем (сайт отдаёт файл только на скачивание)
+REDIRECTS = 5  # переадресаций при скачивании (каждый адрес проверяется _safe_url)
+
+
+def _resolve(host, port):
+    """Адреса хоста (подменяется в тестах)."""
+    return [ai[4][0] for ai in socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)]
+
+
+def _safe_url(url):
+    """Адрес можно скачивать: http/https, и все адреса хоста — внешние (не loopback, частные, link-local, multicast,
+    зарезервированные, 0.0.0.0) — ссылка с площадки не должна вести робота во внутреннюю сеть сервера.
+    Сбой DNS (OSError) — не «запрещено», а временная ошибка: исключение уходит наверх (в fetch — 'net')."""
+    try:
+        u = urlsplit(url)
+        if u.scheme not in ('http', 'https') or not u.hostname:
+            return False
+        addrs = _resolve(u.hostname, u.port or (443 if u.scheme == 'https' else 80))
+        if not addrs:
+            return False
+        for a in addrs:
+            ip = ipaddress.ip_address(str(a).split('%', 1)[0])
+            if ip.version == 6 and ip.ipv4_mapped:
+                ip = ip.ipv4_mapped
+            if not ip.is_global or ip.is_loopback or ip.is_private or ip.is_link_local or ip.is_multicast \
+                    or ip.is_reserved or ip.is_unspecified:
+                return False
+        return True
+    except (ValueError, UnicodeError):
+        return False
+
+
+def _markup(ctype, head):
+    """SVG/XML: в браузере может выполнить скрипт — такие файлы не сохраняем и не пересылаем."""
+    return ctype in MARKUP_TYPES or ctype.endswith('svg+xml') or head.startswith(b'<svg') or (head.startswith(b'<?xml') and b'<svg' in head[:2048])
+
+
 def fetch(sess, url, max_bytes=MAX_FILE, until=None):
     """Скачать файл протокола. {'name', 'type', 'data'} или {'err': причина}: 'html' (страница вместо файла: вход,
-    проверка браузера), 'size' (больше max_bytes), 'http' (ответ 4xx/5xx), 'net' (сеть, время вышло).
+    проверка браузера), 'markup' (SVG/XML), 'size' (больше max_bytes), 'http' (ответ 4xx/5xx, много переадресаций),
+    'net' (сеть, время вышло), 'blocked' (не http/https или адрес во внутренней сети — и на любом шаге переадресации).
     until — time.time(), после которого скачивание прерывается (у requests timeout — только на паузу между пакетами)."""
     try:
-        r = sess.get(url, timeout=60, stream=True)
+        for _ in range(REDIRECTS + 1):
+            if not _safe_url(url):
+                return {'err': 'blocked'}
+            r = sess.get(url, timeout=60, stream=True, allow_redirects=False)
+            if r.status_code in (301, 302, 303, 307, 308) and r.headers.get('location'):
+                url = urljoin(url, r.headers['location'])
+                r.close()
+                continue
+            break
+        else:
+            return {'err': 'http'}  # больше REDIRECTS переадресаций
         try:
-            if r.status_code >= 400:
+            if r.status_code >= 300:
                 return {'err': 'http'}
             ctype = r.headers.get('content-type', '').split(';')[0].strip().lower()
             if 'html' in ctype:
                 return {'err': 'html'}
+            if _markup(ctype, b''):
+                return {'err': 'markup'}
             try:
                 if int(r.headers.get('content-length') or 0) > max_bytes:
                     return {'err': 'size'}
@@ -185,9 +239,14 @@ def fetch(sess, url, max_bytes=MAX_FILE, until=None):
                     return {'err': 'size'}
                 if until and time.time() > until:
                     return {'err': 'net'}
-            head = bytes(data[:512]).lstrip().lower()
+            head = bytes(data[:512])
+            if head.startswith(b'\xef\xbb\xbf'):
+                head = head[3:]
+            head = head.lstrip().lower()
             if head.startswith((b'<!doctype html', b'<html')):
                 return {'err': 'html'}  # страница входа под видом файла
+            if _markup(ctype, head):
+                return {'err': 'markup'}
             return {'name': _fname(r, url, ctype), 'type': ctype or 'application/octet-stream', 'data': bytes(data)}
         finally:
             r.close()
@@ -198,6 +257,12 @@ def fetch(sess, url, max_bytes=MAX_FILE, until=None):
 def _download(sess, url):
     f = fetch(sess, url)
     return None if 'err' in f else (f['name'], f['data'])
+
+
+def _why(e):
+    """Причина сбоя для журнала (он публикуется открыто): текст ответа Telegram или только тип ошибки —
+    без адресов, имён файлов и данных закупки."""
+    return str(e)[:100] if isinstance(e, TgError) else type(e).__name__
 
 
 def send(t, r, sess, protos=None, head='Итоги закупки', files=None):
@@ -215,10 +280,10 @@ def send(t, r, sess, protos=None, head='Итоги закупки', files=None):
                 try:
                     tg_document(chat, name, data)
                 except Exception as e:
-                    log.warning('Telegram, файл %s: %s', name, e)
+                    log.warning('Telegram: файл протокола не отправлен (%s)', _why(e))
             sent = True
         except Exception as e:
-            log.warning('Telegram: %s', e)
+            log.warning('Telegram: сообщение о протоколе не отправлено (%s)', _why(e))
     host, to = os.environ.get('SMTP_HOST'), os.environ.get('MAIL_TO')
     if host and to:
         try:
@@ -239,7 +304,7 @@ def send(t, r, sess, protos=None, head='Итоги закупки', files=None):
             srv.quit()
             sent = True
         except Exception as e:
-            log.warning('Почта: %s', e)
+            log.warning('Почта: письмо о протоколе не отправлено (%s)', type(e).__name__)
     return sent
 
 

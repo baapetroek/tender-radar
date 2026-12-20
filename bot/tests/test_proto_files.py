@@ -11,6 +11,8 @@ crypto.ITER = 1000  # быстрые тесты; формат тот же
 PW = 'пароль-сайта-тест'
 SALT = os.urandom(16)
 PDF = b'%PDF-1.4 protocol ' + os.urandom(300)
+REAL_RESOLVE = notify._resolve
+notify._resolve = lambda host, port: ['93.184.216.34']  # без DNS: фиктивные адреса тестов — «внешние»
 
 
 class Resp:
@@ -137,8 +139,8 @@ assert s.calls == [] and all(x.get('file') for x in t2['result']['protocols'])
 B.apply_result(t2, t2['result'], {'protocols': [P(U1)]}, s, store2, 'S5')
 assert [x['url'] for x in t2['result']['protocols']] == [U1, U2] and s.calls == []
 
-# 6) ошибки: html/4xx — без файла, попытки считаются, после PROTO_TRIES не качаем; слишком большой — больше не пробуем;
-#    отправка в Telegram при этом проходит
+# 6) ошибки: html — без файла, попытки считаются, после PROTO_TRIES не качаем; слишком большой — больше не пробуем;
+#    403 (временная) — повтор при каждой проверке ещё PROTO_RETRY_DAYS с первой ошибки, потом стоп; отправка в Telegram проходит
 repo3 = new_repo()
 store3 = B.ProtoStore(repo3, PW, SALT)
 U4 = 'https://zakupki.gov.ru/f?id=4'
@@ -147,17 +149,31 @@ pages = {U1: Resp(body=b'<html>', ctype='text/html'), U3: Resp(code=403), U4: Re
 with mock.patch.object(B, 'PROTO_MAX', 100), mock.patch.object(notify, 'configured', return_value=True), \
         mock.patch.object(notify, 'send', return_value=True) as snd:
     s = Sess(pages)
-    assert B.apply_result(t3, {}, {'protocols': [P(U1), P(U3), P(U4)]}, s, store3, 'S1')
+    assert B.apply_result(t3, {}, {'protocols': [P(U1), P(U3), P(U4)]}, s, store3, '2026-12-01T00:00:00Z')
     ps = {x['url']: x for x in t3['result']['protocols']}
     assert (ps[U1]['fileErr'], ps[U3]['fileErr'], ps[U4]['fileErr']) == ('html', 'http', 'size'), ps
     assert all('file' not in x and x['fileTries'] == 1 for x in ps.values())
+    assert ps[U3]['fileErrAt'] == '2026-12-01T00:00:00Z' and 'fileErrAt' not in ps[U1] and 'fileErrAt' not in ps[U4]
     assert snd.call_args.kwargs['files'] == [], 'html и 403 не уходят вложением'
-    for i in range(B.PROTO_TRIES + 2):  # следующие проверки (в прогоне — не чаще RECHECK_HOURS)
+    for i in range(B.PROTO_TRIES + 2):  # следующие проверки (в прогоне — не чаще RECHECK_HOURS), все в пределах 7 дней
         s = Sess(pages)
-        B.apply_result(t3, t3['result'], {'protocols': [P(U1), P(U3), P(U4)]}, s, store3, 'S%d' % (i + 2))
+        B.apply_result(t3, t3['result'], {'protocols': [P(U1), P(U3), P(U4)]}, s, store3, '2026-12-0%dT00:00:00Z' % (i + 2))
         assert U4 not in s.calls, 'слишком большой — повторно не качаем'
+        assert U3 in s.calls, '403 — временная ошибка: повтор, хотя попыток больше PROTO_TRIES'
     ps = {x['url']: x for x in t3['result']['protocols']}
-    assert ps[U1]['fileTries'] == B.PROTO_TRIES and s.calls == [], (ps, s.calls)
+    assert ps[U1]['fileTries'] == B.PROTO_TRIES and s.calls == [U3], (ps, s.calls)
+    assert ps[U3]['fileErrAt'] == '2026-12-01T00:00:00Z', 'время первой ошибки не сдвигается'
+    s = Sess(pages)  # 7 дней с первой ошибки прошли — стоп
+    B.apply_result(t3, t3['result'], {'protocols': [P(U1), P(U3), P(U4)]}, s, store3, '2026-12-08T00:00:01Z')
+    assert s.calls == [], s.calls
+    # временная ошибка прошла — файл сохранён, отметки об ошибке сняты
+    pages_ok = {**pages, U3: Resp(body=b'%PDF-1')}  # меньше PROTO_MAX (100) в этом блоке
+    t3b = {'id': 'eis-3b'}
+    st3b = B.ProtoStore(new_repo(), PW, SALT)
+    B.apply_result(t3b, {}, {'protocols': [P(U3)]}, Sess(pages), st3b, '2026-12-01T00:00:00Z')
+    B.apply_result(t3b, t3b['result'], {'protocols': [P(U3)]}, Sess(pages_ok), st3b, '2026-12-03T00:00:00Z')
+    p3 = t3b['result']['protocols'][0]
+    assert p3.get('file') and not {'fileErr', 'fileTries', 'fileErrAt'} & set(p3), p3
     assert not os.path.isdir(os.path.join(repo3, 'protocols')) or not os.listdir(os.path.join(repo3, 'protocols'))
     # файл 10–19 МБ: в Telegram уходит (как раньше), на сайт не сохраняется
     t4 = {'id': 'eis-4'}
@@ -165,6 +181,52 @@ with mock.patch.object(B, 'PROTO_MAX', 100), mock.patch.object(notify, 'configur
     B.apply_result(t4, {}, {'protocols': [P(U4)]}, s, store3, 'S1')
     assert snd.call_args.kwargs['files'] == [('protocol.pdf', b'x' * 500)] and s.calls == [U4]
     assert t4['result']['protocols'][0]['fileErr'] == 'size' and 'file' not in t4['result']['protocols'][0]
+
+# 6б) proto_retry: виды ошибок; старые записи (fileTries 4 от 403 до исправления, без fileErrAt) снова качаются;
+#     смена вида ошибки — попытки заново
+R = B.proto_retry
+assert R({}) and not R({'fileErr': 'size'}) and not R({'fileErr': 'blocked'})
+assert R({'fileErr': 'html', 'fileTries': 3}) and not R({'fileErr': 'html', 'fileTries': 4}) and not R({'fileErr': 'markup', 'fileTries': 4})
+assert R({'fileErr': 'http', 'fileTries': 4}) and R({'fileErr': 'net', 'fileTries': 99, 'fileErrAt': '2026-12-01T00:00:00Z'}, '2026-12-07T23:00:00Z')
+assert not R({'fileErr': 'net', 'fileErrAt': '2026-12-01T00:00:00Z'}, '2026-12-08T00:00:00Z')
+pp = {'url': U1, 'fileErr': 'http', 'fileTries': 9, 'fileErrAt': '2026-12-01T00:00:00Z'}
+B.proto_files({'protocols': [pp]}, [], Sess({U1: Resp(body=b'<html>', ctype='text/html')}), B.ProtoStore(new_repo(), PW, SALT),
+              now='2026-12-02T00:00:00Z')
+assert pp['fileErr'] == 'html' and pp['fileTries'] == 1 and 'fileErrAt' not in pp, pp
+
+# 6в) журнал: ни адресов протоколов, ни номеров закупок — только счётчики по видам ошибок (журнал публикуется открыто)
+import logging
+class Cap(logging.Handler):
+    def __init__(self):
+        super().__init__()
+        self.msgs = []
+    def emit(self, rec):
+        self.msgs.append(rec.getMessage())
+cap = Cap()
+logging.getLogger('radar').addHandler(cap)
+logging.getLogger('radar').setLevel(logging.DEBUG)
+stats = {}
+SECRET_ID, SECRET_U = 'eis-СЕКРЕТ-777', 'https://zakupki.gov.ru/secret-proto?id=777'
+pg = {SECRET_U: Resp(code=403), U2: Resp(body=b'<svg onload=x>', ctype='image/svg+xml')}
+with mock.patch.object(notify, 'configured', return_value=False):
+    B.apply_result({'id': SECRET_ID}, {}, {'protocols': [P(SECRET_U), P(U2)]}, Sess(pg), B.ProtoStore(new_repo(), PW, SALT),
+                   '2026-12-01T00:00:00Z', stats=stats)
+    with mock.patch.object(B, 'proto_files', side_effect=RuntimeError(SECRET_U)):
+        B.apply_result({'id': SECRET_ID}, {}, {'protocols': [P(SECRET_U)]}, Sess(pg), None, 'S1', stats=stats)
+with mock.patch.object(notify, 'tg_ready', return_value=True), mock.patch.dict(os.environ, {'TELEGRAM_CHAT_ID': '-1'}), \
+        mock.patch.object(notify, 'tg_call'), mock.patch.object(notify, 'tg_document', side_effect=OSError(SECRET_U)):
+    notify.send({'id': SECRET_ID, 'title': 'x'}, {}, Sess({}), protos=[P(SECRET_U)], files=[('секрет-протокол.pdf', PDF)])
+with mock.patch.object(notify, 'tg_ready', return_value=True), mock.patch.dict(os.environ, {'TELEGRAM_CHAT_ID': '-1'}), \
+        mock.patch.object(notify, 'tg_call', side_effect=OSError(SECRET_U)):
+    notify.send({'id': SECRET_ID, 'title': 'x'}, {}, Sess({}), protos=[P(SECRET_U)], files=[])
+assert stats == {'http': 1, 'markup': 1, 'exc:RuntimeError': 1}, stats
+assert B.proto_stats_text(stats) == 'exc:RuntimeError 1, http 1, markup 1'
+logged = '\n'.join(cap.msgs)
+assert cap.msgs and 'secret' not in logged and 'СЕКРЕТ' not in logged and 'секрет' not in logged and 'zakupki' not in logged, logged
+logging.getLogger('radar').removeHandler(cap)
+src = open(B.__file__, encoding='utf-8').read()  # прежние строки журнала с адресом и номером закупки не вернулись
+for bad in ("url[:120]", "log.warning('Итоги %s", "'Файлы протоколов %s"):
+    assert bad not in src, bad
 
 # 7) лимиты: на закупку — PROTO_PER_TENDER за прогон; за прогон — PROTO_RUN_FILES и PROTO_RUN_BYTES; срок прогона
 urls = ['https://zakupki.gov.ru/f?id=1%d' % i for i in range(7)]
@@ -265,6 +327,112 @@ open(os.path.join(w, 'protocols', 'new.enc.json'), 'w').write('{"n":1}')
 B.push(w, ['protocols/new.enc.json', 'protocols/old.enc.json'], 'upd')
 tree = subprocess.run(['git', '-C', w, 'ls-tree', '-r', '--name-only', 'origin/main'], capture_output=True, text=True).stdout.split()
 assert tree == ['data.enc.json', 'protocols/new.enc.json'], tree
-for d in (repo, repo2, repo3, repo4, repo5, repo6, g):
+# 14) SVG/XML (скрипт выполнился бы в браузере) — 'markup': по типу и по содержимому (после пробелов и BOM)
+for ct in ('image/svg+xml', 'image/svg+xml; charset=utf-8'):
+    assert notify.fetch(Sess({U1: Resp(body=b'<x/>', ctype=ct)}), U1) == {'err': 'markup'}, ct
+assert notify.fetch(Sess({U1: Resp(body=b'<x/>', ctype='application/xhtml+xml')}), U1)['err'] == 'html'
+for body in (b'  \n<?xml version="1.0"?><svg/>', b'<SVG onload="alert(1)">', b'\xef\xbb\xbf <svg>'):
+    assert notify.fetch(Sess({U1: Resp(body=body, ctype='application/octet-stream')}), U1) == {'err': 'markup'}, body
+# XML-протокол ЕИС (не SVG) сохраняется: на сайте файл только скачивается (octet-stream)
+for ct in ('text/xml', 'application/xml'):
+    assert 'err' not in notify.fetch(Sess({U1: Resp(body=b'<?xml version="1.0"?><protocol/>', ctype=ct)}), U1), ct
+assert notify.fetch(Sess({U1: Resp(body=b'\xef\xbb\xbf<html>', ctype='application/pdf')}), U1) == {'err': 'html'}
+assert 'data' in notify.fetch(Sess({U1: Resp(body=b'PK\x03\x04<svg', ctype='application/octet-stream')}), U1)
+
+# 15) внутренние адреса: только http/https; все адреса хоста — внешние; каждый шаг переадресации проверяется; без DNS — 'net'
+DNS = {'ok.ru': ['93.184.216.34'], 'local.ru': ['127.0.0.1'], 'lan.ru': ['10.1.2.3'], 'meta.ru': ['169.254.169.254'],
+       'mix.ru': ['93.184.216.34', '192.168.0.1'], 'v6.ru': ['::1'], 'map.ru': ['::ffff:127.0.0.1'], 'mc.ru': ['224.0.0.1'],
+       'zero.ru': ['0.0.0.0'], 'res.ru': ['240.0.0.1'], 'cg.ru': ['100.64.0.1'], 'v6ok.ru': ['2a00:1450:4010:c05::64'],
+       'ula.ru': ['fd00::1'], 'll6.ru': ['fe80::1%eth0']}
+
+def fake_dns(host, port):
+    try:
+        return [str(__import__('ipaddress').ip_address(host))]  # адрес-литерал — как getaddrinfo
+    except ValueError:
+        pass
+    if host not in DNS:
+        raise OSError('нет DNS')
+    return DNS[host]
+notify._resolve = fake_dns
+try:
+    assert notify._safe_url('https://ok.ru/f') and notify._safe_url('http://v6ok.ru:8080/f')
+    for h in ('local.ru', 'lan.ru', 'meta.ru', 'mix.ru', 'v6.ru', 'map.ru', 'mc.ru', 'zero.ru', 'res.ru', 'cg.ru', 'ula.ru', 'll6.ru'):
+        assert not notify._safe_url('https://' + h + '/f'), h
+        assert notify.fetch(Sess({'https://' + h + '/f': Resp(body=PDF)}), 'https://' + h + '/f') == {'err': 'blocked'}, h
+    for u in ('ftp://ok.ru/f', 'file:///etc/passwd', 'gopher://ok.ru/', 'https:///f', 'https://[::1/f'):
+        assert not notify._safe_url(u), u
+    s = Sess({'http://ok.ru/f': Resp(body=PDF)})
+    assert notify.fetch(Sess({}), 'https://nodns.ru/f') == {'err': 'net'}, 'сбой DNS — временная ошибка'
+    # переадресация: на внутренний адрес — blocked (второй запрос не делается); на внешний — файл; петля — http
+    s = Sess({'https://ok.ru/a': Resp(code=302, ctype='', cd='') , 'http://127.0.0.1/x': Resp(body=PDF)})
+    s.pages['https://ok.ru/a'].headers['location'] = 'http://127.0.0.1/x'
+    assert notify.fetch(s, 'https://ok.ru/a') == {'err': 'blocked'} and s.calls == ['https://ok.ru/a']
+    s.pages['https://ok.ru/a'].headers['location'] = 'https://local.ru/x'
+    assert notify.fetch(s, 'https://ok.ru/a') == {'err': 'blocked'}
+    s = Sess({'https://ok.ru/a': Resp(code=301), 'https://ok.ru/b.pdf': Resp(body=PDF)})
+    s.pages['https://ok.ru/a'].headers['location'] = '/b.pdf'
+    f = notify.fetch(s, 'https://ok.ru/a')
+    assert f.get('data') == PDF and f['name'] == 'b.pdf' and s.calls == ['https://ok.ru/a', 'https://ok.ru/b.pdf'], (f, s.calls)
+    s = Sess({'https://ok.ru/a': Resp(code=302)})
+    s.pages['https://ok.ru/a'].headers['location'] = 'https://ok.ru/a'
+    assert notify.fetch(s, 'https://ok.ru/a') == {'err': 'http'} and len(s.calls) == notify.REDIRECTS + 1
+    # requests сам не переходит: allow_redirects=False передаётся в каждый запрос
+    kws = []
+    class S2(Sess):
+        def get(self, url, **kw):
+            kws.append(kw.get('allow_redirects'))
+            return super().get(url, **kw)
+    notify.fetch(S2({'https://ok.ru/b.pdf': Resp(body=PDF)}), 'https://ok.ru/b.pdf')
+    assert kws == [False]
+    # в роботе: 'blocked' — сразу стоп, без повторов
+    pb = {'url': 'https://local.ru/f'}
+    st = B.ProtoStore(new_repo(), PW, SALT)
+    B.proto_files({'protocols': [pb]}, [], Sess({}), st, now='2026-12-01T00:00:00Z')
+    assert pb['fileErr'] == 'blocked' and not B.proto_retry(pb)
+    # не http(s) — не качается вовсе
+    s = Sess({})
+    pj = {'url': 'javascript:alert(1)'}
+    B.proto_files({'protocols': [pj, {'url': 'httpx://ok.ru/f'}]}, [pj], s, st)
+    assert s.calls == [] and 'fileErr' not in pj
+    # настоящий резолвер: localhost — blocked
+    notify._resolve = REAL_RESOLVE
+    assert not notify._safe_url('http://localhost:8080/x') and not notify._safe_url('http://127.0.0.1/x')
+finally:
+    notify._resolve = lambda host, port: ['93.184.216.34']
+
+# 16) имя файла: символы смены направления текста и прочие Cf/Cc удаляются
+for bad in ('\u202e', '\u200e', '\u200f', '\u202a', '\u202b', '\u202c', '\u202d', '\u2066', '\u2067', '\u2068', '\u2069',
+            '\u200b', '\ufeff', '\u00ad', '\x7f', '\x00', '\x1b'):
+    cdb = "attachment; filename*=UTF-8''" + __import__('urllib.parse').parse.quote('протокол' + bad + 'fdp.exe')
+    nm = notify.fetch(Sess({U1: Resp(body=PDF, cd=cdb)}), U1)['name']
+    assert nm == 'протоколfdp.exe', (bad, nm)
+
+# 17) --dry-run: хранилища нет, файлы не качаются (и notify.send не качает сам: files=[]), в рабочую копию ничего не пишется
+repo7 = new_repo()
+assert B.proto_store(repo7, PW, dry_run=True) is None and isinstance(B.proto_store(repo7, PW), B.ProtoStore)
+assert B.proto_store(tempfile.mkdtemp(), PW) is None  # нет data.enc.json — нет соли
+s = Sess({U1: Resp(body=PDF)})
+with mock.patch.object(notify, 'configured', return_value=True), mock.patch.object(notify, 'send', return_value=True) as snd:
+    t7 = {'id': 'd'}
+    B.apply_result(t7, {}, {'protocols': [P(U1)]}, s, B.proto_store(repo7, PW, dry_run=True), 'S1', fetch=False)
+    assert s.calls == [] and snd.call_args.kwargs['files'] == [] and 'fileErr' not in t7['result']['protocols'][0]
+assert sorted(os.listdir(repo7)) == ['data.enc.json']
+
+# 18) архив не расшифровался — чистка protocols/ не запускается (файлы закупок архива не удаляются)
+repo8 = new_repo()
+subprocess.run(['git', 'init', '-q', repo8], check=True)
+os.makedirs(os.path.join(repo8, 'protocols'))
+keep = 'protocols/' + 'e' * 20 + '.enc.json'
+open(os.path.join(repo8, keep), 'w').write('{}')
+arcp = os.path.join(repo8, 'archive.enc.json')
+json.dump(crypto.encrypt_obj({'tenders': [{'id': 'a'}]}, 'чужой', SALT), open(arcp, 'w'))
+assert B.read_archive(arcp, PW) == ([], False)
+assert B.read_archive(os.path.join(repo8, 'нет.enc.json'), PW) == ([], True)
+json.dump(crypto.encrypt_obj({'tenders': [{'id': 'a'}]}, PW, SALT), open(os.path.join(repo8, 'ok.enc.json'), 'w'))
+assert B.read_archive(os.path.join(repo8, 'ok.enc.json'), PW) == ([{'id': 'a'}], True)
+assert B.proto_commit_files(repo8, None, [], [], False) == [] and os.path.exists(os.path.join(repo8, keep))
+assert B.proto_commit_files(repo8, None, [], [], True) == [keep] and not os.path.exists(os.path.join(repo8, keep))
+
+for d in (repo, repo2, repo3, repo4, repo5, repo6, repo7, repo8, g):
     shutil.rmtree(d, True)
 print('test_proto_files: OK')
