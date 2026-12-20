@@ -204,8 +204,48 @@ def _find_region(text):
     return None
 
 
+def tax_region(kpp, inn):
+    """Регион по налоговым кодам заказчика -> (код субъекта, 'kpp' | 'inn') или None.
+    КПП (первые 2 цифры — субъект налоговой, где организация стоит на учёте сейчас) точнее ИНН (где её когда-то
+    зарегистрировали: «Россети Московский регион» — ИНН 50…, КПП 77…), но КПП крупнейших налогоплательщиков
+    (5–6 цифры «50», инспекции 99xx/77xx) указывает на межрегиональную инспекцию, а не на место — тогда берём ИНН.
+    99 — межрегиональные инспекции ФНС, иностранные организации (ИНН 9909…), Байконур (9901…): региона нет.
+    80–88 — коды бывших автономных округов в старых ИНН (LEGACY_INN). 90–95 — новые субъекты (REGIONS)."""
+    kpp = re.sub(r'\D', '', str(kpp or ''))
+    if len(kpp) == 9 and kpp[4:6] != '50':
+        p = LEGACY_INN.get(kpp[:2], kpp[:2])
+        if p in REG:
+            return p, 'kpp'
+    inn = re.sub(r'\D', '', str(inn or ''))
+    if len(inn) in (10, 12):
+        p = LEGACY_INN.get(inn[:2], inn[:2])
+        if p in REG:
+            return p, 'inn'
+    return None
+
+
+def by_number(tenders):
+    """Закупки без региона берут его у той же закупки с другой площадки (совпадает номер ЕИС: 11 или 19 цифр;
+    короткие номера площадок не сравниваются — у разных площадок они совпадают случайно).
+    Уже определённый регион не трогается. -> сколько закупок получили регион."""
+    keys = lambda t: {v for v in (re.sub(r'\s|№', '', str(t.get(k) or '')) for k in ('number', 'eis')) if re.fullmatch(r'\d{11}|\d{19}', v)}
+    known = {}
+    for t in tenders:
+        if t.get('geo'):
+            for k in keys(t):
+                known.setdefault(k, t['geo'])
+    n = 0
+    for t in tenders:
+        if not t.get('geo'):
+            g = next((known[k] for k in sorted(keys(t)) if k in known), None)
+            if g:
+                t['geo'] = {**g, 'by': 'number'}
+                n += 1
+    return n
+
+
 def locate(t):
-    """{'rg','region','city','lat','lon','by'} или None. Порядок: регион площадки → название закупки → заказчик → ИНН."""
+    """{'rg','region','city','lat','lon','by'} или None. Порядок: регион площадки → название закупки → заказчик → КПП → ИНН."""
     reg_text = str(t.get('region') or t.get('reg') or '').split(';')[0]
     title, cust = str(t.get('title') or t.get('t') or ''), str(t.get('customer') or t.get('c') or '')
     code = city = None
@@ -223,11 +263,9 @@ def locate(t):
             if src == 'region':
                 continue  # город может найтись в названии закупки
     if code is None:
-        inn = re.sub(r'\D', '', str(t.get('inn') or ''))
-        if len(inn) in (10, 12):
-            p = LEGACY_INN.get(inn[:2], inn[:2])
-            if p in REG:
-                code, by = p, 'inn'
+        code = tax_region(t.get('kpp'), t.get('inn'))
+        by = code[1] if code else ''
+        code = code[0] if code else None
     if code is None or code not in REG:
         return None
     r = REG[code]

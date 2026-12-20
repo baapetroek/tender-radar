@@ -174,6 +174,12 @@ MSK = datetime.timezone(datetime.timedelta(hours=3))
 ELECTRO_T = _n(r'электро|подстанц|энерг|кру|ксо|ктп')
 
 
+def http_code(e):
+    """Код ответа HTTP из исключения (requests.HTTPError и т. п.) или None (сеть, таймаут, разбор)."""
+    c = getattr(getattr(e, 'response', None), 'status_code', None)
+    return c if isinstance(c, int) else None
+
+
 def host_of(url):
     return (urlparse(url).netloc or '?').lower() if '//' in (url or '') else '?'
 
@@ -227,6 +233,7 @@ class Klod:
         self.checked = set()   # закупки, загруженные в этом прогоне (уникальные, по ним считается лимит)
         self.run_keys = set()  # закупки, результат которых получен в этом прогоне (не считаются как «из кэша»)
         self.skip_keys = {}    # закупка -> 'budget' | 'empty' (уникальные пропуски)
+        self.hcodes = {}       # сайт -> {код ответа или имя ошибки: сколько} — для журнала
         self._saved = False
         now = time.time()
         for h, st in list(self.hstat.items()):
@@ -305,7 +312,9 @@ class Klod:
         if self.hosts:
             self.stats['hosts'] = '; '.join(
                 f'{h}: проверено {v[0]}, найдено {v[5]}, пропущено как пустой {v[6]} (пустых страниц {v[1]}, ссылок {v[2]}, '
-                f'файлов {v[3]}' + (f', проверка браузера {v[4]}' if v[4] else '') + (f', ошибок {v[7]}' if v[7] else '') + ')'
+                f'файлов {v[3]}' + (f', проверка браузера {v[4]}' if v[4] else '') + (f', ошибок {v[7]}' if v[7] else '') +
+                (' [' + ', '.join(f'{c}×{n}' for c, n in sorted(self.hcodes[h].items(), key=lambda x: -x[1])) + ']'
+                 if self.hcodes.get(h) else '') + ')'
                 for h, v in sorted(self.hosts.items(), key=lambda x: (-x[1][0], -x[1][6])))
         paused = sorted((h, st['until']) for h, st in self.hstat.items() if st.get('until', 0) > now)
         if paused:
@@ -369,14 +378,54 @@ class Klod:
         if okp and not any(w in norm(title) for w in NOT_EE):
             inc('okpd')
             return (True, 'ОКПД2 ' + ', '.join(okp[:3]), 2 + bonus), bonus
-        if not self.deep_on or not it.get('u') or not self.is_candidate(it):
-            return (False, '', 0), bonus  # без ссылки на лот лимит не тратим
+        if not self.deep_on or not it.get('u') or not self.is_candidate(it) or not self.deep_url(it):
+            return (False, '', 0), bonus  # без ссылки на лот (или с заведомо неоткрывающейся) лимит не тратим
         return None, bonus
+
+    ERR_TTL = 86400          # ошибка сети, таймаут, 5xx: повтор через сутки
+    ERR_TTL_4XX = 3 * 86400  # 400/404/410 (страницы нет): повтор через 3 дня — лимит на неё не тратим
+    ERR_4XX_LONG = (400, 404, 410)  # 401/403/408/429 — временный отказ (антибот, частота): сутки, как ошибка сети
 
     def _fresh(self, key):
         c = self.cache.get(key)
-        ttl = 86400 if c and c.get('err') else 14 * 86400
-        return c if c and time.time() - c.get('at', 0) < ttl else None
+        if not c:
+            return None
+        code = c.get('code')
+        if c.get('err'):
+            ttl = self.ERR_TTL_4XX if code in self.ERR_4XX_LONG and not isinstance(code, bool) else self.ERR_TTL
+        else:
+            ttl = 14 * 86400
+        return c if time.time() - c.get('at', 0) < ttl else None
+
+    @staticmethod
+    def _tt_section(url):
+        """Раздел ТЭК-Торг из ссылки www.tektorg.ru/{раздел}/procedures/{id} или None."""
+        m = re.match(r'https?://(?:www\.)?tektorg\.ru/([^/?#]+)/procedures/', url or '')
+        return m[1] if m else None
+
+    @staticmethod
+    def _eis_of(it):
+        from .sources import eis_number
+        return eis_number(it.get('eis')) or eis_number(it.get('n'))
+
+    def deep_url(self, it):
+        """Что открывать при глубокой проверке. ТЭК-Торг, разделы bi_* («закупки других площадок»): своя страница
+        закупки не открывается («процедура более недоступна», 4xx) — берём карточку ЕИС по номеру, а без номера ЕИС
+        не проверяем (None: лимит не тратится). Остальное — ссылка закупки как есть."""
+        u = it.get('u') or ''
+        sec = self._tt_section(u)
+        if sec and sec.startswith('bi'):
+            from .sources import eis_link
+            return eis_link(self._eis_of(it)) or None
+        return u or None
+
+    def _eis_fallback(self, it, url):
+        """Запасная ссылка ЕИС для страницы ТЭК-Торг, ответившей 4xx (если номер ЕИС известен), или ''."""
+        if not self._tt_section(url):
+            return ''
+        from .sources import eis_link
+        alt = eis_link(self._eis_of(it))
+        return alt if alt != url else ''
 
     def match(self, key, it):
         """-> (подходит?, пояснение, баллы). Баллы: название 4–6, документация 3, ОКПД2 2 (+1 приоритетный заказчик)."""
@@ -389,7 +438,7 @@ class Klod:
                 self.stats['cached'] += 1
             return (True, self._why(c['hit'], c.get('pos')), 3 + bonus) if c.get('hit') else (False, '', 0)
         if self.planned:  # очередь уже отработана в prefetch: не проверенная там закупка пропущена
-            self._skip(key, self.skip_keys.get(key, 'budget'), host_of(it['u']))
+            self._skip(key, self.skip_keys.get(key, 'budget'), host_of(self.deep_url(it)))
             return False, '', 0
         hit = self._try_deep(key, it)
         return (True, self._why(*hit), 3 + bonus) if hit else (False, '', 0)
@@ -405,8 +454,13 @@ class Klod:
             self.stats['skipped_budget'] += 1
 
     def _try_deep(self, key, it):
-        """Глубокая проверка одной закупки с учётом лимита, срока и пустых сайтов. -> (hit, pos) или None."""
-        host = host_of(it['u'])
+        """Глубокая проверка одной закупки с учётом лимита, срока и пустых сайтов. -> (hit, pos) или None.
+        Ошибка пишется в журнал с кодом ответа и сайтом; страница ТЭК-Торг с ответом 4xx при известном номере ЕИС
+        сразу проверяется по карточке ЕИС (та же закупка, лимит второй раз не тратится)."""
+        url = self.deep_url(it)
+        if not url:
+            return None
+        host = host_of(url)
         if self.host_paused(host):
             self._skip(key, 'empty', host)
             return None
@@ -416,18 +470,29 @@ class Klod:
         self.checked.add(key)
         self.run_keys.add(key)
         self.stats['deep_checked'] += 1
-        hs = self._h(host)
-        before = list(hs)
-        try:
-            hit, pos = self.deep(it['u'])
-            self.cache[key] = {'at': time.time(), 'hit': hit, 'pos': pos}
-        except Exception as e:
-            self.stats['errors'] += 1
-            hs[1:5] = before[1:5]  # неудачная попытка в статистику сайта не идёт (кроме счётчика ошибок)
-            hs[7] += 1
-            self.cache[key] = {'at': time.time(), 'hit': [], 'err': type(e).__name__}
-            log.info('Глубокая проверка %s: %s', key, type(e).__name__)
-            return None
+        while True:
+            hs = self._h(host)
+            before = list(hs)
+            try:
+                hit, pos = self.deep(url)
+                self.cache[key] = {'at': time.time(), 'hit': hit, 'pos': pos}
+                break
+            except Exception as e:
+                code = http_code(e)
+                hs[1:5] = before[1:5]  # неудачная попытка в статистику сайта не идёт (кроме счётчика ошибок)
+                hs[7] += 1
+                hc = self.hcodes.setdefault(host, {})
+                label = str(code) if code else type(e).__name__
+                hc[label] = hc.get(label, 0) + 1
+                alt = self._eis_fallback(it, url) if code and 400 <= code < 500 else ''
+                log.info('Глубокая проверка %s: %s%s (%s)%s', key, type(e).__name__, f' {code}' if code else '', host,
+                         ' — проверяю карточку ЕИС' if alt else '')
+                if alt and not self.late() and not self.host_paused(host_of(alt)):
+                    url, host = alt, host_of(alt)
+                    continue
+                self.stats['errors'] += 1
+                self.cache[key] = {'at': time.time(), 'hit': [], 'err': type(e).__name__, **({'code': code} if code else {})}
+                return None
         hs[0] += 1  # проверка состоялась
         if not hit and (hs[1] > before[1] or hs[4] > before[4]) and hs[2] == before[2] and hs[3] == before[3]:
             hs[8] += 1  # признаки пустоты: почти пустая страница или проверка браузера, ни ссылок, ни файлов
@@ -478,7 +543,7 @@ class Klod:
             queue.append((self.due_day(it), -self.partial(it), -int(self.is_priority(it)), len(queue), key, it))
         queue.sort(key=lambda q: q[:4])
         for *_, key, it in queue:
-            u = it['u']
+            u = self.deep_url(it)
             if u in urls:  # та же закупка под другим ключом: берём готовый результат, лимит не тратим
                 if urls[u] in self.cache:
                     self.cache[key] = dict(self.cache[urls[u]])

@@ -21,7 +21,7 @@ from radar.klod import Klod
 from radar import klod as klod_mod, smart
 from radar.similar import Similar
 from radar import sources as S
-from radar.geo import foreign_reason, locate
+from radar.geo import foreign_reason, locate, by_number as geo_by_number
 from radar.geocode import Geocoder, extract as extract_addr
 
 log = logging.getLogger('radar')
@@ -170,6 +170,7 @@ def to_tender(platform, it, tids, found):
     num = str(it.get('n') or '').strip()
     return {
         'id': make_id(platform, num), 'title': it.get('t') or '', 'customer': it.get('c') or '', 'inn': it.get('inn') or '',
+        **({'kpp': it['kpp']} if it.get('kpp') else {}),
         'law': it.get('law') or '', 'method': (it.get('m') or '').split(' · ', 1)[-1] if ' · ' in (it.get('m') or '') else '',
         'number': num, 'price': it.get('pr'), 'currency': it.get('cur') or 'RUB', 'platform': platform, 'deadline': it.get('d') or '',
         'region': it.get('reg') or '', 'url': it.get('u') or '', 'templateIds': tids, 'status': 'new', 'foundAt': found,
@@ -775,8 +776,15 @@ def run(a, slug, logfile=None):
         else:
             t.pop('geo', None)
     gc.save()
-    log.info('Регион определён у %d из %d закупок; по адресу из названия — %d (геокодер: новых запросов %d, из кэша %d)',
-             located, len(tenders), addressed, gc.new, gc.hits)
+    borrowed = geo_by_number(tenders)  # та же закупка на другой площадке (номер ЕИС) — регион оттуда
+    located += borrowed
+    from collections import Counter
+    by = Counter((t.get('geo') or {}).get('by') for t in tenders if t.get('geo'))
+    nogeo = Counter(t.get('platform') or '?' for t in tenders if not t.get('geo'))
+    log.info('Регион определён у %d из %d закупок; по адресу из названия — %d, по КПП — %d, по ИНН — %d, по номеру ЕИС с другой '
+             'площадки — %d (геокодер: новых запросов %d, из кэша %d)%s', located, len(tenders), addressed, by['kpp'], by['inn'],
+             borrowed, gc.new, gc.hits,
+             ('; без региона: ' + ', '.join(f'{k} {v}' for k, v in nogeo.most_common())) if nogeo else '')
     new_count = sum(1 for t in tenders if t['id'] not in old_by_id)
     data = {'templates': templates, 'tenders': tenders,
             'meta': {'lastRun': stamp, 'source': ', '.join(ok), 'failed': failed, 'skipped': skipped, 'partial': partial, 'stats': stats,

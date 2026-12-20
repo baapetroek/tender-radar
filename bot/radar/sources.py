@@ -2,7 +2,7 @@
 n — номер, t — название, c — заказчик, inn, pr — цена, cur, d — окончание подачи (ISO, МСК), reg — регион,
 u — ссылка, law — тип торгов, m — способ/площадка, pub — дата объявления (ISO, МСК)."""
 import re, time, html, datetime, logging, threading
-from urllib.parse import urlencode, urljoin
+from urllib.parse import urlencode, urljoin, urlsplit, parse_qs
 import requests
 from bs4 import BeautifulSoup
 from . import anubis
@@ -327,7 +327,7 @@ def _eis_page(s, q, page, any_stage=False, tries=4):
             continue
         number = re.sub(r'\D', '', a.get_text())
         law = ' '.join(b.select_one('.registry-entry__header-top__title').get_text().split()) if b.select_one('.registry-entry__header-top__title') else ''
-        title = cust = ''
+        title = cust = inn = kpp = ''
         for blk in b.select('.registry-entry__body-block'):
             ttl = blk.select_one('.registry-entry__body-title')
             ttl = ttl.get_text(strip=True) if ttl else ''
@@ -337,6 +337,11 @@ def _eis_page(s, q, page, any_stage=False, tries=4):
             elif 'Заказчик' in ttl or 'Организация' in ttl:
                 v = blk.select_one('.registry-entry__body-href a') or blk.select_one('.registry-entry__body-href')
                 cust = ' '.join(v.get_text().split()) if v else ''
+                # 223-ФЗ: ссылка на заказчика «/epz/organization/view223/info.html?&inn=…&kpp=…» — по ним регион (geo.py)
+                qs = parse_qs(urlsplit(v.get('href') or '').query) if v is not None and v.name == 'a' else {}
+                if not inn:  # первый блок — заказчик; блок организатора ИНН/КПП заказчика не затирает
+                    inn = next((x for x in qs.get('inn', []) if re.fullmatch(r'\d{10}|\d{12}', x)), '')
+                    kpp = next((x for x in qs.get('kpp', []) if re.fullmatch(r'\d{9}', x)), '') if inn else ''
         price = b.select_one('.price-block__value')
         dl = pub = ''
         for db in b.select('.data-block__title'):
@@ -346,7 +351,7 @@ def _eis_page(s, q, page, any_stage=False, tries=4):
             elif 'Размещено' in db.get_text():
                 pub = ru_date(v.get_text() if v else '', '00:00')
         lawtype = '44-ФЗ' if '44' in law else ('223-ФЗ' if '223' in law else ('615 ПП РФ' if '615' in law else law[:20]))
-        out.append(dict(n=number, t=title, c=cust, pr=num(price.get_text()) if price else None, cur='RUB', d=dl, pub=pub,
+        out.append(dict(n=number, t=title, c=cust, inn=inn, kpp=kpp, pr=num(price.get_text()) if price else None, cur='RUB', d=dl, pub=pub,
                         u=urljoin(EIS, a.get('href', '')), law=lawtype, m='ЕИС · ' + re.sub(r'^\S+\s*', '', law)))
     return out
 
@@ -425,11 +430,28 @@ def eis(s, kw, cu, inn):
 # ---------------------------------------------------------------- ТЭК-Торг
 TT_SECTIONS = {}  # раздел ТЭК-Торг → [число закупок, пример поля etp] (для журнала)
 EIS_SEARCH = 'https://zakupki.gov.ru/epz/order/extendedsearch/results.html?searchString='
+EIS_NOTICE223 = 'https://zakupki.gov.ru/223/purchase/public/purchase/info/common-info.html?regNumber='  # так ссылается сама выдача ЕИС 223-ФЗ
+
+
+def eis_number(n):
+    """Реестровый номер ЕИС (11 цифр — 223-ФЗ, 19 — 44-ФЗ) или ''."""
+    n = re.sub(r'\s|№', '', str(n or ''))
+    return n if re.fullmatch(r'\d{11}|\d{19}', n) else ''
+
+
+def eis_link(n):
+    """Ссылка на закупку в ЕИС по реестровому номеру или ''. 223-ФЗ (11 цифр) — карточка извещения
+    223/purchase/public/purchase/info/common-info.html?regNumber=…; 44-ФЗ (19 цифр) — поиск по номеру: адрес карточки 44-ФЗ зависит от способа
+    закупки (ea20, ok20, zk20…), а способ по номеру не узнать; поиск ЕИС выдаёт ровно эту закупку со ссылкой на карточку."""
+    n = re.sub(r'\s|№', '', str(n or ''))
+    if not re.fullmatch(r'\d{11,19}', n):
+        return ''
+    return (EIS_NOTICE223 if len(n) == 11 else EIS_SEARCH) + n  # прочие длины (615 ПП и т. п.) — тоже поиск, как раньше
 
 
 def tektorg(s, kw, cu, inn):
     """Разделы bi_* — «закупки других площадок», которые ТЭК-Торг только показывает. Их страницы на ТЭК-Торг
-    часто пишут «Эта процедура более недоступна», поэтому ссылка ведёт в ЕИС по реестровому номеру."""
+    часто пишут «Эта процедура более недоступна», поэтому ссылка ведёт в ЕИС по реестровому номеру (eis_link)."""
     res = []
     for q in kw + cu + inn:
         if time_up():
@@ -447,9 +469,9 @@ def tektorg(s, kw, cu, inn):
                 ts[0] += 1
                 if not ts[1] and x.get('etp'):
                     ts[1] = str(x.get('etp'))[:120]
-                u = (EIS_SEARCH + rn) if agg and re.fullmatch(r'\d{11,19}', rn) else f'https://www.tektorg.ru/{sec}/procedures/{x.get("id")}'
+                u = (agg and eis_link(rn)) or f'https://www.tektorg.ru/{sec}/procedures/{x.get("id")}'
                 res.append(dict(agg=agg, n=x.get('registryNumber'), t=x.get('title'), c=re.sub(r'^.*?«(.*)»$', r'\1', x.get('organizerName') or ''),
-                                inn=x.get('inn') or '', pr=num(x.get('sumPrice')), cur='RUB', d=(x.get('dates') or {}).get('dateEndRegistration') or '',
+                                inn=x.get('inn') or '', kpp=str(x.get('kpp') or ''), pr=num(x.get('sumPrice')), cur='RUB', d=(x.get('dates') or {}).get('dateEndRegistration') or '',
                                 u=u, law='44-ФЗ' if '44' in sec else '223-ФЗ / коммерческие',
                                 m='ТЭК-Торг · ' + (x.get('typeName') or ''), okpd=x.get('okpd2') or '',
                                 pub=first_date(x, 'datePublished', 'publishedAt', 'dates.datePublished', 'dates.datePublication', 'dates.dateCreate',
