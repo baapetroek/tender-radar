@@ -433,6 +433,160 @@ assert B.read_archive(os.path.join(repo8, 'ok.enc.json'), PW) == ([{'id': 'a'}],
 assert B.proto_commit_files(repo8, None, [], [], False) == [] and os.path.exists(os.path.join(repo8, keep))
 assert B.proto_commit_files(repo8, None, [], [], True) == [keep] and not os.path.exists(os.path.join(repo8, keep))
 
+# 19) Б1: адрес, который urlsplit и requests/urllib3 читают по-разному («\», пробелы, управляющие символы) — blocked,
+# и напрямую, и в Location; хост для DNS — тот, что увидит requests
+import http.server, threading, requests as R
+hits = []
+
+class H(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        hits.append((self.path, self.headers.get('Host')))
+        self.send_response(200)
+        self.send_header('content-type', 'application/pdf')
+        self.end_headers()
+        self.wfile.write(PDF)
+
+    def log_message(self, *a):
+        pass
+
+srv = http.server.HTTPServer(('127.0.0.1', 0), H)
+PORT = srv.server_port
+threading.Thread(target=srv.serve_forever, daemon=True).start()
+asked = []
+
+def dns19(host, port):
+    asked.append(host)
+    return {'evil.example': ['93.184.216.34'], 'xn--e1afmkfd.xn--p1ai': ['93.184.216.34']}.get(host) or \
+        REAL_RESOLVE(host, port)
+notify._resolve = dns19
+try:
+    rs = R.Session()
+    rs.trust_env = False
+    bad = f'http://127.0.0.1:{PORT}\\@evil.example/x.pdf'
+    assert not notify._safe_url(bad) and notify.fetch(rs, bad) == {'err': 'blocked'} and hits == []
+    for u in ('http://evil.example/a b.pdf', 'http://evil.example/\tx', 'http://evil.example/\x7f', 'http://evil.example\x00.ru/',
+              'http://evil.example/a\\b'):
+        assert not notify._safe_url(u), repr(u)
+    s = Sess({'https://evil.example/a': Resp(code=302)})
+    s.pages['https://evil.example/a'].headers['location'] = bad
+    assert notify.fetch(s, 'https://evil.example/a') == {'err': 'blocked'} and s.calls == ['https://evil.example/a'] and hits == []
+    # хост requests ≠ хост urlsplit — blocked
+    from urllib3.util import parse_url as pu0
+    with mock.patch('urllib3.util.parse_url', side_effect=lambda u: pu0(u.replace('evil.example', '127.0.0.1'))):
+        assert not notify._safe_url('http://evil.example/x.pdf')
+    # кириллический домен: requests переводит в IDNA — совпадает; DNS спрашивается по имени requests
+    asked.clear()
+    assert notify._safe_url('http://пример.рф/x.pdf') and asked == ['xn--e1afmkfd.xn--p1ai']
+    assert notify._safe_url('http://EVIL.example/x.pdf') and notify._safe_url('https://evil.example:443/x.pdf')
+finally:
+    notify._resolve = lambda host, port: ['93.184.216.34']
+
+# 20) Ж1: соединение — только с проверенным адресом, без повторного DNS (rebinding); Host — по имени; по очереди все адреса
+hits.clear()
+calls20 = []
+
+def dns20(host, port):
+    calls20.append(host)
+    return ['127.0.0.2', '127.0.0.1']  # на 127.0.0.2 никто не слушает — следующий адрес
+with mock.patch.object(notify, '_resolve', dns20), mock.patch.object(notify, '_bad_ip', lambda a: False):
+    rs = R.Session()
+    rs.trust_env = False
+    rs.headers['X-T'] = '1'
+    f = notify.fetch(rs, f'http://pin.invalid:{PORT}/x.pdf')  # .invalid системный DNS не знает: соединение — по проверенному
+    assert f.get('data') == PDF and f['name'] == 'x.pdf', f
+    assert hits == [('/x.pdf', f'pin.invalid:{PORT}')] and calls20 == ['pin.invalid'], (hits, calls20)
+with mock.patch.object(notify, '_resolve', lambda h, p: ['127.0.0.2']), mock.patch.object(notify, '_bad_ip', lambda a: False):
+    assert notify.fetch(rs, f'http://pin.invalid:{PORT}/x.pdf') == {'err': 'net'}  # проверенный адрес не отвечает — не идём на другой
+srv.shutdown()
+
+# 21) Ж3: срок until — перед каждым шагом переадресации и DNS; тайм-аут запроса — не больше остатка
+clock = [1000.0]
+class Clock:
+    @staticmethod
+    def time():
+        return clock[0]
+tmo, dn = [], []
+
+class S3(Sess):
+    def get(self, url, **kw):
+        tmo.append(kw.get('timeout'))
+        clock[0] += 30
+        return super().get(url, **kw)
+s = S3({'https://ok.ru/a': Resp(code=302), 'https://ok.ru/b.pdf': Resp(body=PDF)})
+s.pages['https://ok.ru/a'].headers['location'] = '/b.pdf'
+with mock.patch.object(notify, 'time', Clock), mock.patch.object(notify, '_resolve', lambda h, p: dn.append(h) or ['93.184.216.34']):
+    assert notify.fetch(s, 'https://ok.ru/a', until=1020) == {'err': 'net'}
+    assert s.calls == ['https://ok.ru/a'] and dn == ['ok.ru'] and tmo == [20], (s.calls, dn, tmo)
+    clock[0], tmo[:], dn[:] = 1000.0, [], []
+    assert notify.fetch(S3({}), 'https://ok.ru/a', until=999) == {'err': 'net'} and dn == [] and tmo == []
+    s.calls.clear()
+    assert notify.fetch(s, 'https://ok.ru/a', until=1070).get('data') == PDF and tmo == [60, 40], tmo
+    clock[0], tmo[:] = 1000.0, []
+    assert notify.fetch(s, 'https://ok.ru/a').get('data') == PDF and tmo == [60, 60]
+
+# 22) Ж4: отключённая площадка — для сайта не сохраняется, но новый протокол приложен к сообщению в Telegram, как раньше
+st = B.ProtoStore(new_repo(), PW, SALT)
+TP = 'https://www.tender.pro/f/2'
+s = Sess({TP: Resp(body=PDF)})
+pt = P(TP)
+att = B.proto_files({'protocols': [pt]}, [pt], s, st)
+assert s.calls == [TP] and att and att[0][1] == PDF and st.n == 0 and 'file' not in pt and 'fileErr' not in pt
+s = Sess({TP: Resp(code=500)})
+assert B.proto_files({'protocols': [pt]}, [pt], s, st) == [] and 'fileErr' not in pt  # ошибка не пишется: для сайта не качаем
+s = Sess({TP: Resp(body=PDF)})
+assert B.proto_files({'protocols': [P(TP)]}, [], s, st) == [] and s.calls == []  # прежний — не качается вовсе
+
+# 23) Ж5: файл есть, но не читается (store.load → None) — для Telegram скачивается заново и перезаписывается
+repo9 = new_repo()
+st = B.ProtoStore(repo9, PW, SALT)
+rel = B.proto_path(U1)
+os.makedirs(os.path.join(repo9, 'protocols'))
+with open(os.path.join(repo9, rel), 'w') as fh:
+    fh.write('{"salt": "' + base64.b64encode(SALT).decode() + '", "data": "испорчен"}')
+assert st.exists(rel) and st.load(rel) is None
+s = Sess({U1: Resp(body=PDF, cd=CD)})
+p1 = P(U1)
+att = B.proto_files({'protocols': [p1]}, [p1], s, st)
+assert s.calls == [U1] and att == [('Протокол №1.pdf', PDF)] and p1['file'] == rel and st.load(rel) == ('Протокол №1.pdf', PDF)
+s = Sess({})  # теперь читается — без скачивания
+assert B.proto_files({'protocols': [p1]}, [p1], s, st) == [('Протокол №1.pdf', PDF)] and s.calls == []
+# прежний протокол (не для Telegram) с таким файлом не перечитывается и не качается
+with mock.patch.object(B.ProtoStore, 'load', side_effect=AssertionError('не нужен')):
+    assert B.proto_files({'protocols': [p1]}, [], Sess({}), st) == [] and p1['file'] == rel
+
+# 24) Ж6: SVG и после комментария, DOCTYPE, <?xml — в первых 2048 байтах; XML без SVG и не-разметка проходят
+for body in (b'<!-- comment --><svg/>', b'<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN"><svg>',
+             b'<!--' + b'x' * 1500 + b'--><svg onload=1>', b'\n\n<?xml version="1.0"?>\n<!-- c -->\n<SVG>'):
+    assert notify.fetch(Sess({U1: Resp(body=body, ctype='application/octet-stream')}), U1) == {'err': 'markup'}, body[:30]
+assert 'data' in notify.fetch(Sess({U1: Resp(body=b'<?xml version="1.0"?><!-- c --><protocol/>', ctype='application/xml')}), U1)
+assert 'data' in notify.fetch(Sess({U1: Resp(body=b'%PDF-1.4 <svg', ctype='application/octet-stream')}), U1)
+
+# 25) Ж2: архив не расшифровался — файл не перезаписывается (и в run не коммитится); прочитался — обновляется
+repo10 = new_repo()
+arcp = os.path.join(repo10, 'archive.enc.json')
+json.dump(crypto.encrypt_obj({'tenders': [{'id': 'a'}]}, 'чужой', SALT), open(arcp, 'w'))
+before = open(arcp, 'rb').read()
+olds = [{'id': 'z', 'title': 'закрылась', 'deadline': '2099-01-01T00:00:00Z'}]
+arc, ok = B.write_archive(repo10, PW, olds, [], 'S1', SALT)
+assert not ok and open(arcp, 'rb').read() == before and [t['id'] for t in arc] == ['z']
+json.dump(crypto.encrypt_obj({'tenders': [{'id': 'a', 'deadline': '2099-01-02T00:00:00Z'}]}, PW, SALT), open(arcp, 'w'))
+arc, ok = B.write_archive(repo10, PW, olds, [], 'S1', SALT)
+assert ok and sorted(t['id'] for t in crypto.decrypt_obj(json.load(open(arcp)), PW)['tenders']) == ['a', 'z']
+os.remove(arcp)
+arc, ok = B.write_archive(repo10, PW, olds, [], 'S1', SALT)  # архива ещё нет — создаётся
+assert ok and os.path.exists(arcp)
+src = open(B.__file__, encoding='utf-8').read()
+assert "files = ['data.enc.json'] + (['archive.enc.json'] if arc_ok else []) + [REQ]" in src
+
+# 26) Ж7: журнал — urllib3 только ошибки (его предупреждения содержат адреса)
+logging.getLogger('urllib3').setLevel(logging.NOTSET)
+with mock.patch.object(sys, 'argv', ['radar_bot', '--alert', 'x']), mock.patch.object(B.tgbot, 'say', return_value=True), \
+        mock.patch('builtins.print'):
+    B.main()
+assert logging.getLogger('urllib3').level == logging.ERROR
+
+for d in (repo9, repo10):
+    shutil.rmtree(d, True)
 for d in (repo, repo2, repo3, repo4, repo5, repo6, repo7, repo8, g):
     shutil.rmtree(d, True)
 print('test_proto_files: OK')

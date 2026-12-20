@@ -166,7 +166,9 @@ def _fname(r, url, ctype):
 
 
 MARKUP_TYPES = ('image/svg+xml',)  # SVG может нести скрипт; XML-протоколы ЕИС пропускаем (сайт отдаёт файл только на скачивание)
-REDIRECTS = 5  # переадресаций при скачивании (каждый адрес проверяется _safe_url)
+REDIRECTS = 5  # переадресаций при скачивании (каждый адрес проверяется _vet)
+HEAD = 2048  # сколько первых байт файла смотрим, чтобы узнать HTML/SVG
+FETCH_TIMEOUT = 60  # тайм-аут запроса, с (не больше остатка до until)
 
 
 def _resolve(host, port):
@@ -174,44 +176,146 @@ def _resolve(host, port):
     return [ai[4][0] for ai in socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)]
 
 
-def _safe_url(url):
-    """Адрес можно скачивать: http/https, и все адреса хоста — внешние (не loopback, частные, link-local, multicast,
-    зарезервированные, 0.0.0.0) — ссылка с площадки не должна вести робота во внутреннюю сеть сервера.
+def _bad_ip(a):
+    """Адрес во внутренней сети: loopback, частный, link-local, multicast, зарезервированный, 0.0.0.0."""
+    ip = ipaddress.ip_address(str(a).split('%', 1)[0])
+    if ip.version == 6 and ip.ipv4_mapped:
+        ip = ip.ipv4_mapped
+    return not ip.is_global or ip.is_loopback or ip.is_private or ip.is_link_local or ip.is_multicast \
+        or ip.is_reserved or ip.is_unspecified
+
+
+def _idna(host):
+    try:
+        return requests.models.PreparedRequest._get_idna_encoded_host(host).lower()
+    except Exception:
+        return host
+
+
+def _vet(url):
+    """Проверка адреса перед скачиванием: (хост, порт, адреса) или None — нельзя.
+    Нельзя: не http/https; «\\», пробелы и управляющие символы (urlsplit и requests/urllib3 читают такой адрес
+    по-разному: «http://127.0.0.1\\@evil.example/» — для urlsplit хост evil.example, а requests идёт на 127.0.0.1);
+    хост, который увидит requests, не совпадает с хостом urlsplit; хоть один адрес хоста — во внутренней сети
+    (ссылка с площадки не должна вести робота во внутреннюю сеть сервера). Разрешается имя, которое увидит requests.
     Сбой DNS (OSError) — не «запрещено», а временная ошибка: исключение уходит наверх (в fetch — 'net')."""
+    if any(ch == '\\' or ord(ch) <= 0x20 or ord(ch) == 0x7f for ch in url):
+        return None
     try:
         u = urlsplit(url)
         if u.scheme not in ('http', 'https') or not u.hostname:
-            return False
-        addrs = _resolve(u.hostname, u.port or (443 if u.scheme == 'https' else 80))
-        if not addrs:
-            return False
-        for a in addrs:
-            ip = ipaddress.ip_address(str(a).split('%', 1)[0])
-            if ip.version == 6 and ip.ipv4_mapped:
-                ip = ip.ipv4_mapped
-            if not ip.is_global or ip.is_loopback or ip.is_private or ip.is_link_local or ip.is_multicast \
-                    or ip.is_reserved or ip.is_unspecified:
-                return False
-        return True
+            return None
+        try:
+            from urllib3.util import parse_url
+            pu = parse_url(requests.Request('GET', url).prepare().url)
+        except Exception:
+            return None
+        host = (pu.host or '').lower().strip('[]')
+        mine = u.hostname.lower().strip('[]')
+        if not host or host not in (mine, _idna(mine)):
+            return None
+        port = pu.port or (443 if pu.scheme == 'https' else 80)
+        if port != (u.port or (443 if u.scheme == 'https' else 80)):
+            return None
+        addrs = _resolve(host, port)
+        if not addrs or any(_bad_ip(a) for a in addrs):
+            return None
+        return host, port, [str(a).split('%', 1)[0] for a in addrs]
     except (ValueError, UnicodeError):
-        return False
+        return None
+
+
+def _safe_url(url):
+    """Адрес можно скачивать (см. _vet)."""
+    return _vet(url) is not None
+
+
+def _pinned_adapter(ips):
+    """HTTPAdapter, который соединяется только с уже проверенными адресами ips (защита от DNS rebinding: requests разрешил бы имя
+    заново после проверки). Подменяется только адрес TCP-соединения: заголовок Host, SNI и проверка сертификата
+    по-прежнему по имени хоста. Каждый запрос — новый адаптер (пул соединений не переиспользуется между хостами)."""
+    from requests.adapters import HTTPAdapter
+    from urllib3.connectionpool import HTTPConnectionPool, HTTPSConnectionPool
+
+    def pin(base):
+        class C(base):
+            def _new_conn(self):
+                dns, err = self._dns_host, None  # host (Host, SNI, сертификат) читается из _dns_host — подменяем на время connect
+                try:
+                    for ip in ips:  # как requests: по очереди все адреса хоста (все они проверены)
+                        self._dns_host = ip
+                        try:
+                            return super()._new_conn()
+                        except Exception as e:
+                            err = e
+                    raise err
+                finally:
+                    self._dns_host = dns
+        return C
+
+    http_pool = type('PinnedHTTPPool', (HTTPConnectionPool,), {'ConnectionCls': pin(HTTPConnectionPool.ConnectionCls)})
+    https_pool = type('PinnedHTTPSPool', (HTTPSConnectionPool,), {'ConnectionCls': pin(HTTPSConnectionPool.ConnectionCls)})
+
+    class A(HTTPAdapter):
+        def init_poolmanager(self, *a, **kw):
+            super().init_poolmanager(*a, **kw)
+            self.poolmanager.pool_classes_by_scheme = {'http': http_pool, 'https': https_pool}
+    return A(max_retries=0)
+
+
+def _get(sess, url, ips, timeout):
+    """GET без переадресаций с соединением на проверенные адреса ips. Не requests.Session (поддельная сессия тестов) — sess.get."""
+    if not isinstance(sess, requests.Session):
+        return sess.get(url, timeout=timeout, stream=True, allow_redirects=False)
+    prep = sess.prepare_request(requests.Request('GET', url))  # заголовки и cookie сессии
+    ad = _pinned_adapter(ips)
+    try:
+        r = ad.send(prep, stream=True, timeout=timeout, verify=sess.verify, cert=sess.cert, proxies={})
+    except Exception:
+        ad.close()
+        raise
+    requests.cookies.extract_cookies_to_jar(sess.cookies, prep, r.raw)
+    close = r.close
+
+    def done():
+        try:
+            close()
+        finally:
+            ad.close()
+    r.close = done
+    return r
 
 
 def _markup(ctype, head):
-    """SVG/XML: в браузере может выполнить скрипт — такие файлы не сохраняем и не пересылаем."""
-    return ctype in MARKUP_TYPES or ctype.endswith('svg+xml') or head.startswith(b'<svg') or (head.startswith(b'<?xml') and b'<svg' in head[:2048])
+    """SVG: в браузере может выполнить скрипт — такие файлы не сохраняем и не пересылаем. XML (протоколы ЕИС) пропускаем.
+    head — начало файла (до HEAD байт, без BOM и пробелов, в нижнем регистре): SVG ищем и после <?xml, комментария, DOCTYPE —
+    «<svg» в первых HEAD байтах, если файл начинается с «<»."""
+    return ctype in MARKUP_TYPES or ctype.endswith('svg+xml') or (head.startswith(b'<') and b'<svg' in head[:HEAD])
 
 
 def fetch(sess, url, max_bytes=MAX_FILE, until=None):
     """Скачать файл протокола. {'name', 'type', 'data'} или {'err': причина}: 'html' (страница вместо файла: вход,
-    проверка браузера), 'markup' (SVG/XML), 'size' (больше max_bytes), 'http' (ответ 4xx/5xx, много переадресаций),
-    'net' (сеть, время вышло), 'blocked' (не http/https или адрес во внутренней сети — и на любом шаге переадресации).
-    until — time.time(), после которого скачивание прерывается (у requests timeout — только на паузу между пакетами)."""
+    проверка браузера), 'markup' (SVG; XML пропускается), 'size' (больше max_bytes), 'http' (ответ 4xx/5xx, много
+    переадресаций), 'net' (сеть, время вышло), 'blocked' (не http/https, адрес во внутренней сети или читается
+    по-разному — и на любом шаге переадресации). Соединение — с адресом, который проверен (_vet), без повторного DNS.
+    until — time.time(), после которого скачивание прерывается: проверяется перед каждым шагом и DNS, тайм-аут запроса —
+    не больше остатка (у requests timeout — только на паузу между пакетами, поэтому срок проверяется и при чтении)."""
+    def left():
+        if until is None:
+            return FETCH_TIMEOUT
+        rest = until - time.time()
+        return min(FETCH_TIMEOUT, rest) if rest > 0 else None
     try:
         for _ in range(REDIRECTS + 1):
-            if not _safe_url(url):
+            if left() is None:
+                return {'err': 'net'}
+            v = _vet(url)
+            if not v:
                 return {'err': 'blocked'}
-            r = sess.get(url, timeout=60, stream=True, allow_redirects=False)
+            t = left()
+            if t is None:
+                return {'err': 'net'}
+            r = _get(sess, url, v[2], t)
             if r.status_code in (301, 302, 303, 307, 308) and r.headers.get('location'):
                 url = urljoin(url, r.headers['location'])
                 r.close()
@@ -239,7 +343,7 @@ def fetch(sess, url, max_bytes=MAX_FILE, until=None):
                     return {'err': 'size'}
                 if until and time.time() > until:
                     return {'err': 'net'}
-            head = bytes(data[:512])
+            head = bytes(data[:HEAD + 64])
             if head.startswith(b'\xef\xbb\xbf'):
                 head = head[3:]
             head = head.lstrip().lower()

@@ -448,18 +448,19 @@ def proto_files(nr, new_p, sess, store, deadline=None, now=None, stats=None):
             continue
         rel, to_tg = proto_path(url), url in send
         if store and store.exists(rel):  # уже скачан (этой закупкой или другой с тем же адресом) — не качаем повторно
-            p['file'] = rel
-            _proto_ok(p)
-            if to_tg:
-                f = store.load(rel)
-                if f:
+            f = store.load(rel) if to_tg else True
+            if f:  # для Telegram файл не прочитался (повреждён) — ниже скачаем заново обычным путём и перезапишем
+                p['file'] = rel
+                _proto_ok(p)
+                if to_tg:
                     attach[url] = f
-            continue
+                continue
         if store:
             p.pop('file', None)  # ссылка есть, а файла нет (или он на старой соли) — скачаем заново
-        if proto_host_off(url):
+        off = proto_host_off(url)  # площадка отключена: для сайта не сохраняем, но в Telegram приложим, как раньше
+        if off and not to_tg:
             continue
-        can_save = bool(store) and proto_retry(p, now) and per < PROTO_PER_TENDER and store.room() and not (deadline and time.time() > deadline)
+        can_save = bool(store) and not off and proto_retry(p, now) and per < PROTO_PER_TENDER and store.room() and not (deadline and time.time() > deadline)
         if not (can_save or to_tg):
             continue
         if can_save:
@@ -560,6 +561,21 @@ def read_archive(path, pw):
         return (decrypt_file(path, pw).get('tenders', []) if os.path.exists(path) else []), True
     except Exception:
         return [], False
+
+
+def write_archive(repo, pw, old_tenders, tenders, stamp, salt):
+    """Обновить archive.enc.json. (архив, прочитан ли прежний). Прежний не расшифровался — файл не перезаписывается
+    (и не коммитится: в run он не попадает в files), иначе архив потерялся бы; следующий прогон прочитает его снова."""
+    arc_path = os.path.join(repo, 'archive.enc.json')
+    old_arc, arc_ok = read_archive(arc_path, pw)
+    arc, arc_new = archive.update(old_arc, old_tenders, tenders, stamp)
+    if arc_ok:
+        with open(arc_path, 'w') as fh:
+            json.dump(encrypt_obj({'tenders': arc}, pw, salt), fh)
+        log.info('Архив завершённых: %d (новых %d)', len(arc), arc_new)
+    else:
+        log.warning('Архив завершённых не расшифровался — прежний файл оставляю как есть, не перезаписываю')
+    return arc, arc_ok
 
 
 def proto_commit_files(repo, pstore, tenders, arc, arc_ok, files=()):
@@ -675,6 +691,7 @@ def main():
     a = ap.parse_args()
     slug = os.environ.get('RADAR_REPO', 'baapetroek/tender-radar')
     logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)s %(message)s')
+    logging.getLogger('urllib3').setLevel(logging.ERROR)  # предупреждения urllib3 содержат адреса (журнал публикуется)
     base = os.environ.get('RADAR_BASE', '/opt/tender-radar')
     if a.if_requested:
         try:
@@ -1075,17 +1092,13 @@ def run(a, slug, logfile=None):
     out = os.path.join(repo, 'data.enc.json')
     json.dump(encrypt_obj(data, pw, file_salt(out)), open(out, 'w'))
     # архив завершённых закупок — для поиска по номеру и словам на сайте
-    arc_path = os.path.join(repo, 'archive.enc.json')
-    old_arc, arc_ok = read_archive(arc_path, pw)
-    arc, arc_new = archive.update(old_arc, archive_input(old.get('tenders', []), fresh), tenders, stamp)
-    json.dump(encrypt_obj({'tenders': arc}, pw, file_salt(out)), open(arc_path, 'w'))
-    log.info('Архив завершённых: %d (новых %d)', len(arc), arc_new)
+    arc, arc_ok = write_archive(repo, pw, archive_input(old.get('tenders', []), fresh), tenders, stamp, file_salt(out))
     log.info('Итого %d закупок (новых %d, сохранено со старых площадок %d, убрано с отключённых %d, отброшено не из России %d, старых без срока подачи %d). Не ответили: %s',
              len(tenders), new_count, kept, off_dropped, foreign, stale, ', '.join(failed) or '—')
     if a.dry_run:
         log.info('dry-run: на GitHub не отправляю')
         return
-    files = ['data.enc.json', 'archive.enc.json', REQ]
+    files = ['data.enc.json'] + (['archive.enc.json'] if arc_ok else []) + [REQ]
     files += proto_commit_files(repo, pstore, tenders, arc, arc_ok, files)
     if os.path.exists(os.path.join(repo, REQ)):
         os.remove(os.path.join(repo, REQ))  # запрос с сайта выполнен
