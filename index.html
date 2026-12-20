@@ -1106,7 +1106,7 @@ const GHAPI="https://api.github.com/repos/"+REPO+"/contents/";
 async function repoGet(path,mode){let r=null,src="site";
  if(mode==="api"||(mode==="auto"&&ghTok)){src="api";
   r=await fetch(GHAPI+path+"?ref=main",{headers:{Accept:"application/vnd.github.raw+json",...(ghTok?{Authorization:"Bearer "+ghTok}:{})},cache:ghTok?"no-store":"no-cache"}).catch(()=>null);
-  if(r&&r.status===401&&ghTok)syncNote("Токен GitHub не подходит — проверьте его в настройках пометок");
+  if(r&&r.status===401&&ghTok){if(RELAY_URL){ghTok="";ghSha=null;try{localStorage.removeItem(GHK)}catch{};showAdd();syncNote(relayKey?"Старый токен GitHub больше не действует — удалён, сайт сохраняет через сервер":"Старый токен GitHub удалён — выйдите и войдите по паролю сайта ещё раз")}else syncNote("Токен GitHub не подходит — проверьте его в настройках пометок")}
   if(!r||(!r.ok&&r.status!==404)){r=null;src="site"}}
  if(!r)r=await fetch(path+"?t="+Date.now(),{cache:"no-store"});
  if(!r.ok)return{ok:false,status:r.status,src};
