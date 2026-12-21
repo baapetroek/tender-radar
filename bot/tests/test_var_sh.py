@@ -40,7 +40,7 @@ printf 'KEY' > "$B/server-key.pem"; chmod 600 "$B/server-key.pem"
 printf 'fp' > "$B/server-pub.published"; printf '[]' > "$B/anubis-cookies.json"; printf 'log' > "$B/last-run.log"
 printf '{"after":5}' > "$B/tg-offset.json"; printf '[]' > "$B/relay-seen.json"; printf 'PEM' > "$B/ca-bundle.pem"
 mkdir "$B/probe"; printf 's' > "$B/probe/summary.txt"
-: > "$B/run.lock"; : > "$B/tg.lock"; : > "$B/site.lock"; : > "$B/geocache.json.tmp"; : > "$B/.anubis-cookies.x.tmp"
+: > "$B/run.lock"; : > "$B/tg.lock"; : > "$B/site.lock"; : > "$B/geocache.json.tmp"; : > "$B/.anubis-cookies.x.tmp"; : > "$B/.eis-cursor.x.tmp"
 mkdir -p "$B/releases/0123456789012345678901234567890123456789/bot" "$B/venv" "$B/src" "$B/repo"
 ln -s "$B/releases/0123456789012345678901234567890123456789" "$B/code"
 printf 'abc' > "$B/released"; printf 'abc' > "$B/applied"
@@ -63,7 +63,7 @@ for n, c in want.items():
     assert open(os.path.join(v, n)).read() == c, n
     assert not os.path.exists(os.path.join(b, n.split('/')[0])), 'осталось в $BASE: ' + n
 assert oct(os.stat(os.path.join(v, 'server-key.pem')).st_mode & 0o777) == '0o600'
-for n in ('run.lock', 'tg.lock', 'site.lock', 'geocache.json.tmp', '.anubis-cookies.x.tmp'):
+for n in ('run.lock', 'tg.lock', 'site.lock', 'geocache.json.tmp', '.anubis-cookies.x.tmp', '.eis-cursor.x.tmp'):
     assert not os.path.exists(os.path.join(b, n)), n
 assert os.path.islink(os.path.join(b, 'code')), 'указатель на выпуск должен остаться'
 assert oct(os.stat(v).st_mode & 0o777) == '0o700'

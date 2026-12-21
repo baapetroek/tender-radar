@@ -164,6 +164,9 @@ NET.text=__GOOD__;res.ok=konturRadarSync_(SSI,NOW);res.again=konturRadarSync_(SS
 res.journal=dump('Журнал выгрузки');res.runs=dump('Журнал запусков');res.formulas=SSI.formulas.slice();res.fetched=FETCHED.slice();
 LOCK.free=false;res.busy=konturRadarRun_();res.trig1=TRIGGERS.map(t=>[t.fn,t.after]);res.retryId=PROPS.KONTUR_RETRY_ID;
 res.busy2=konturRadarRun_();res.trig2=TRIGGERS.map(t=>[t.fn,t.after]);res.runsBusy=dump('Журнал запусков').vals.slice(-2);
+// konturRadarRun_ берёт настоящее время (new Date()): файл радара для этого шага — «свежий» относительно него,
+// иначе тест падает, когда с фиксированного updated проходит больше 36 ч
+NET.text=JSON.stringify(Object.assign(JSON.parse(__GOOD__),{updated:new Date().toISOString()}));
 LOCK.free=true;res.free=konturRadarRun_();res.trig3=TRIGGERS.length;res.retryAfter=PROPS.KONTUR_RETRY_ID||'';
 Object.assign(out,res);
 """.replace('__RH__', json.dumps(RH, ensure_ascii=False)).replace('__JH__', json.dumps(JH, ensure_ascii=False)).replace('__GOOD__', json.dumps(json.dumps(good, ensure_ascii=False), ensure_ascii=False))

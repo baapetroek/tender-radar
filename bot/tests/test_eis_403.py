@@ -1,8 +1,9 @@
 """ЕИС: ошибка отдельного запроса не теряет собранное; после 3 ответов 403 подряд площадка завершается досрочно."""
-import os, sys
+import os, sys, tempfile
 from unittest import mock
 from urllib.parse import urlsplit, parse_qs
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
+os.environ['RADAR_VAR'] = tempfile.mkdtemp(prefix='radar-var-')  # место перебора ЕИС (eis-cursor.json) — не в рабочую папку
 import requests
 from radar import sources as S
 

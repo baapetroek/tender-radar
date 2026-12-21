@@ -1,7 +1,7 @@
 """Сборщики закупок с площадок. Каждый возвращает список словарей:
 n — номер, t — название, c — заказчик, inn, pr — цена, cur, d — окончание подачи (ISO, МСК), reg — регион,
 u — ссылка, law — тип торгов, m — способ/площадка, pub — дата объявления (ISO, МСК)."""
-import re, time, html, datetime, logging, threading
+import re, time, html, datetime, logging, threading, os, json, hashlib, tempfile
 from urllib.parse import urlencode, urljoin, urlsplit, parse_qs
 import requests
 from bs4 import BeautifulSoup
@@ -68,8 +68,17 @@ SOFT_LIMIT = 15 * 60          # мягкий лимит на площадку, �
 _ctx = threading.local()      # у каждого потока: срок (deadline) и отметка «собрано не всё» (partial)
 
 
-def begin(deadline=None, run_end=None):
+def begin(deadline=None, run_end=None, grace=None):
     _ctx.deadline, _ctx.run_end, _ctx.partial, _ctx.run_cut = deadline, run_end, '', False
+    _ctx.grace = grace  # сколько collect() ждёт площадку после run_end (None — GRACE)
+
+
+def too_late():
+    """Результат площадки уже не будет принят: collect() перестал ждать (run_end + grace прошло) и отметил её «skip».
+    Тогда площадка не должна менять и свои рабочие файлы (например, место перебора ЕИС)."""
+    re_ = getattr(_ctx, 'run_end', None)
+    g = getattr(_ctx, 'grace', None)
+    return bool(re_) and time.time() > re_ + (GRACE if g is None else g)
 
 
 def mark_partial(why):
@@ -130,7 +139,7 @@ def collect(names, kw, cu, inn, run_end=None, soft=None, workers=None, sources=N
         dl = t0 + sl if sl else None
         if run_end:
             dl = min(dl, run_end) if dl else run_end
-        begin(dl, run_end)
+        begin(dl, run_end, grace)
         try:
             raw = sources[name](session(), kw, cu, inn)
             if partial():  # сборщик сам прервал перебор по time_up(); закончившая целиком, но поздно, — не неполная
@@ -384,42 +393,151 @@ def _eis_repass(s):
         log.warning('ЕИС: повторная проверка браузера не удалась: %s', str(e)[:200])
 
 
+EIS_429_PAUSE = 90     # при ответе 429 (слишком много запросов) — подождать столько секунд и повторить тот же запрос
+EIS_429_RETRIES = 2    # столько таких пауз за прогон; дальше 429 — обычная ошибка
+EIS_PAUSE_MAX = 5.0    # после паузы по 429 пауза между запросами удваивается, но не больше этого, с
+EIS_CURSOR = 'eis-cursor.json'  # RADAR_VAR: с какого запроса начать следующий прогон (перебор по кругу)
+
+
+def _time_left():
+    """Сколько секунд осталось до срока площадки (None — срока нет)."""
+    d = getattr(_ctx, 'deadline', None)
+    return None if not d else d - time.time()
+
+
+def _eis_key(qs):
+    return hashlib.sha256(json.dumps(qs, ensure_ascii=False).encode('utf-8')).hexdigest()[:16]
+
+
+def _eis_cursor_load(qs):
+    """Индекс запроса, с которого начать: из RADAR_VAR/eis-cursor.json (с запасным чтением прежнего места).
+    Файла нет, он битый или список запросов другой — 0."""
+    try:
+        with open(paths.read_path(EIS_CURSOR), encoding='utf-8') as f:
+            c = json.load(f)
+        n = c.get('next') if isinstance(c, dict) and c.get('key') == _eis_key(qs) else 0
+        return n if isinstance(n, int) and not isinstance(n, bool) and 0 <= n < len(qs) else 0
+    except FileNotFoundError:
+        return 0
+    except Exception as e:
+        log.warning('ЕИС: место прошлого прогона не прочитано (%s) — начинаю с начала', str(e)[:200])
+        return 0
+
+
+def _eis_err(e):
+    """Ошибка запроса для журнала (уходит в публичную ветку diag): без адреса — в нём текст запроса или ИНН."""
+    code = status_of(e)
+    if code:
+        return f'HTTP {code}'
+    return re.sub(r'https?://\S+|/epz/\S+', '<адрес>', str(e))[:200]
+
+
+def _eis_cursor_save(qs, nxt):
+    tmp = None
+    try:
+        path = paths.path(EIS_CURSOR)
+        fd, tmp = tempfile.mkstemp(prefix='.eis-cursor.', suffix='.tmp', dir=os.path.dirname(path) or '.')
+        with os.fdopen(fd, 'w', encoding='utf-8') as f:
+            json.dump({'key': _eis_key(qs), 'next': nxt,
+                       'at': datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='seconds')}, f)
+        os.replace(tmp, path)
+        tmp = None
+    except Exception as e:
+        log.warning('ЕИС: место для следующего прогона не сохранено: %s', str(e)[:200])
+    finally:
+        if tmp:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+
+
 def eis(s, kw, cu, inn):
     """Ошибка отдельного запроса не теряет собранное: запрос пропускается и записывается в журнал. После EIS_MAX_403
     ответов 403 подряд площадка завершается досрочно и возвращает собранное (площадка отмечается как неполная:
-    прежние закупки ЕИС сохраняются). Если не удался ни один запрос — исключение, как раньше («не ответила»)."""
+    прежние закупки ЕИС сохраняются). Если не удался ни один запрос — исключение, как раньше («не ответила»).
+
+    Перебор по кругу: ЕИС часто останавливает робота ответами 429/403 на середине списка, поэтому следующий прогон
+    начинает с первого непроверенного запроса (RADAR_VAR/eis-cursor.json), а не с начала, — так за несколько
+    прогонов проверяются все запросы. Ответ 429 сначала пережидается (EIS_429_PAUSE, не больше EIS_429_RETRIES раз
+    за прогон), запрос повторяется. В быстром режиме (FAST, поиск по запросу из бота) место не запоминается и 429 не пережидается."""
+    qs = list(kw) + list(inn)
+    if not qs:
+        return []
+    m = len(qs)
+    start = 0 if FAST else _eis_cursor_load(qs)
+    if not FAST:
+        log.info('ЕИС: начинаю с запроса %d из %d', start + 1, m)  # без текста: журнал публичный
     res, done, errors, row403, row_err, last = [], 0, 0, 0, 0, None
-    stop = ''
-    for q in kw + inn:
-        if stop or time_up():
+    stop, pause, waits429 = '', EIS_PAUSE, 0
+    stop_at, streak_from = None, None  # stop_at — номер (от start) первого непроверенного запроса; streak_from — начало ошибок подряд
+    for j in range(m):
+        q = qs[(start + j) % m]
+        if time_up():
+            stop_at = j if streak_from is None else streak_from
             break
-        for page in (1, 2):
+        page, complete = 1, True
+        while page <= 2:
             if time_up():
+                complete = False
                 break
             try:
                 items = _eis_page(s, q, page, tries=2)
             except Exception as e:
+                if status_of(e) == 429 and not FAST and waits429 < EIS_429_RETRIES:
+                    left = _time_left()
+                    if left is not None and left < EIS_429_PAUSE + pause:
+                        log.warning('ЕИС: ответ 429 (слишком много запросов), до конца лимита площадки меньше паузы — останавливаюсь')
+                        stop, complete = 'ответ 429 в конце лимита', False
+                        mark_partial('ответ 429')
+                        break
+                    waits429 += 1
+                    pause = min(pause * 2, EIS_PAUSE_MAX)
+                    log.warning('ЕИС: ответ 429 (слишком много запросов) на запросе %d из %d — пауза %d с, затем повтор (пауза %d из %d)',
+                                (start + j) % m + 1, m, EIS_429_PAUSE, waits429, EIS_429_RETRIES)
+                    time.sleep(EIS_429_PAUSE)
+                    continue  # та же страница того же запроса
                 errors, row_err, last = errors + 1, row_err + 1, e
+                if streak_from is None:
+                    streak_from = j
                 is403 = status_of(e) == 403
                 if is403:
                     row403 += 1
-                log.warning('ЕИС: запрос «%s», стр. %d не выполнен: %s', q, page, str(e)[:200])
+                log.warning('ЕИС: запрос %d из %d, стр. %d не выполнен: %s', (start + j) % m + 1, m, page, _eis_err(e))
                 if row403 >= EIS_MAX_403:
                     stop = f'{row403} ответа 403 подряд'
                 elif row_err >= EIS_MAX_ERRORS:
                     stop = f'{row_err} ошибок подряд'
                 elif is403:
                     _eis_repass(s)
-                time.sleep(EIS_PAUSE)
+                time.sleep(pause)
                 break
             done += 1
             row403 = row_err = 0
+            streak_from = None
             res += items
-            time.sleep(EIS_PAUSE)
+            time.sleep(pause)
             if len(items) < 50:
                 break
+            page += 1
+        if stop or not complete:
+            # остановка (ошибки подряд, лимит времени, 429 в конце лимита): следующий прогон начнёт с этого запроса,
+            # а если перед ним были ошибки подряд — с первого из них (они тоже не проверены)
+            stop_at = j if streak_from is None else streak_from
+            break
+    if not FAST:
+        nxt = 0 if stop_at is None else (start + stop_at) % m
+        if too_late():  # collect() уже отметил ЕИС пропущенной: собранное не войдёт в данные — место не сдвигаем
+            log.warning('ЕИС: закончила после конца лимита опроса, результат не принят — место перебора не меняю')
+        else:
+            _eis_cursor_save(qs, nxt)
+            log.info('ЕИС: проверено запросов %d из %d, следующий прогон начнёт с %d', m if stop_at is None else stop_at, m, nxt + 1)
     if errors and not done:
-        raise last
+        # в журнал (публичная ветка diag) — без адреса: в нём текст запроса или ИНН; тип и код ответа сохраняются
+        msg = "ЕИС: ни один запрос не выполнен, последняя ошибка: " + _eis_err(last)
+        if isinstance(last, requests.HTTPError):
+            raise requests.HTTPError(msg, response=last.response) from None
+        raise RuntimeError(msg) from None
     if stop:
         log.warning('ЕИС: %s — площадка завершена досрочно, собранное (%d) сохранено', stop, len(res))
     if errors:

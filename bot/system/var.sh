@@ -10,6 +10,7 @@ VAR_FILES="deep-cache.json geocache.json anubis-cookies.json server-key.pem serv
 VAR_DIRS="probe"
 # блокировки и недописанные временные файлы — не переносим (робот создаст заново в var)
 VAR_JUNK="run.lock tg.lock site.lock geocache.json.tmp"
+# плюс по шаблону (имя со случайной частью — временные файлы атомарной записи): .anubis-cookies.*.tmp, .eis-cursor.*.tmp — см. move_to_var
 # файлы root в $BASE: только обычные файлы root (подмену — удаляем; update.sh/apply.sh пересоздадут)
 ROOT_FILES="released applied rejected req.hash .hardened-v1 update.lock code.new"
 # службы, в которых работает код робота (на время переноса — ни одна не должна выполняться)
@@ -96,7 +97,7 @@ move_to_var() {  # $1=BASE $2=пользователь: перенести пр�
     fi
   done
   for n in $VAR_JUNK; do rm -f "$B/$n"; done
-  rm -f "$B"/.anubis-cookies.*.tmp
+  rm -f "$B"/.anubis-cookies.*.tmp "$B"/.eis-cursor.*.tmp
   [ -n "$moved" ] && echo "   рабочие файлы робота перенесены в $V:$moved"
   return 0
 }
