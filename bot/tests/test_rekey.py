@@ -94,7 +94,7 @@ class Base(unittest.TestCase):
         self.lock = os.path.join(self.dir, 'update.lock')
         self.calls = []
         # ActiveState юнитов (как systemctl show -p ActiveState --value); у бота — включён ли он (is-enabled)
-        self.states = {'tender-radar.timer': 'active', 'tender-radar-poll.timer': 'active', 'tender-radar-tg.service': 'active'}
+        self.states = {'tender-radar.timer': 'active', 'tender-radar-poll.timer': 'active', 'tender-radar-kontur.timer': 'active', 'tender-radar-tg.service': 'active'}
         self.enabled = {'tender-radar-tg.service'}
         self.lock_held_at_stop = []
 
@@ -175,7 +175,7 @@ class TestRekey(Base):
         # службы: остановлены и запущены обратно; бот стартует после замены env
         stops = [c[1] for c in self.calls if c[0] == 'stop']
         starts = [c[1] for c in self.calls if c[0] == 'start']
-        self.assertEqual(set(stops), {'tender-radar.timer', 'tender-radar-poll.timer', 'tender-radar-tg.service'})
+        self.assertEqual(set(stops), {'tender-radar.timer', 'tender-radar-poll.timer', 'tender-radar-kontur.timer', 'tender-radar-tg.service'})
         self.assertEqual(set(starts), set(stops))
         self.assertNotIn('tender-radar.service', starts, 'прогон сам по себе не запускается')
         self.assertTrue(self.lock_held_at_stop and all(self.lock_held_at_stop), 'блокировка автообновления взята до остановки служб')
@@ -194,7 +194,7 @@ class TestRekey(Base):
         self.assertEqual(gh.tip(), before, 'main на GitHub не сдвинут')
         self.assertEqual(self.env(), ENV_TEXT, 'env не тронут')
         self.assertEqual(self.leftovers(), [], 'временный файл удалён')
-        self.assertEqual(self.active, {'tender-radar.timer', 'tender-radar-poll.timer', 'tender-radar-tg.service'}, 'службы запущены обратно')
+        self.assertEqual(self.active, {'tender-radar.timer', 'tender-radar-poll.timer', 'tender-radar-kontur.timer', 'tender-radar-tg.service'}, 'службы запущены обратно')
 
     def test_push_answer_lost_but_applied(self):
         """Ответ на перенос main потерялся, а main уже переставлен — считаем успехом, env меняем."""
@@ -317,7 +317,7 @@ class TestRekey(Base):
         with self.assertRaisesRegex(rekey.Abort, 'идёт прогон'):
             self.run_rekey(gh)
         self.assertEqual(gh.n, 0)
-        self.assertEqual(self.active, {'tender-radar.timer', 'tender-radar-poll.timer', 'tender-radar-tg.service'})
+        self.assertEqual(self.active, {'tender-radar.timer', 'tender-radar-poll.timer', 'tender-radar-kontur.timer', 'tender-radar-tg.service'})
 
     def test_tg_auto_restart_started_back(self):
         """Бот в auto-restart (activating) и выключен из автозапуска — всё равно запускается обратно."""
@@ -492,7 +492,7 @@ class TestRekey(Base):
                 self.run_rekey(gh)
         self.assertEqual(gh.n, 0)
         self.assertEqual(self.env(), ENV_TEXT)
-        self.assertEqual(self.active, {'tender-radar.timer', 'tender-radar-poll.timer', 'tender-radar-tg.service'}, 'всё запущено обратно')
+        self.assertEqual(self.active, {'tender-radar.timer', 'tender-radar-poll.timer', 'tender-radar-kontur.timer', 'tender-radar-tg.service'}, 'всё запущено обратно')
         self.assertFalse(self.lock_held())
 
     def test_dry_run(self):

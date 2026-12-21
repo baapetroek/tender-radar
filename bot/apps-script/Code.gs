@@ -1,8 +1,9 @@
 /**
- * Тендерный радар — загрузчик скрипта Google (вставляется в редактор ОДИН раз).
+ * Тендерный радар — загрузчик скрипта Google (вставляется в редактор при первой установке и при изменении Code.gs).
  * Сам код бота лежит на GitHub (bot/apps-script/radar.gs) и загружается отсюда при каждом запуске
- * (с кэшем на 10 минут), поэтому обновления приходят сами — вставлять новый код больше не нужно.
- * Функции для запуска вручную: setup (первый раз и после смены токенов), sheetSync (дописать таблицу сейчас).
+ * (с кэшем на 10 минут), поэтому изменения radar.gs приходят сами — вставлять заново нужно только новый Code.gs.
+ * Функции для запуска вручную: setup (первый раз и после смены токенов), sheetSync (дописать таблицу сейчас),
+ * konturRadarSync (закупки радара во вкладку «Журнал выгрузки» для сверки с Контуром).
  * Проверка кода: свойство скрипта RADAR_GS_SHA256 — SHA-256 утверждённого radar.gs (см. README, «Обновления скрипта»).
  */
 var SRC_URL = 'https://raw.githubusercontent.com/baapetroek/tender-radar/main/bot/apps-script/radar.gs';
@@ -46,7 +47,8 @@ function load_() {
   }
   if (!want) warn = 'RADAR_GS_SHA256 не задан — код radar.gs выполняется без проверки хеша (переходный режим)';
   var m = new Function(src + '\nreturn {setup: setup, poll: poll, sheetSync: sheetSync, VERSION: VERSION,' +
-    ' doPost: typeof doPost === "function" ? doPost : null, status: typeof status_ === "function" ? status_ : null};')();
+    ' doPost: typeof doPost === "function" ? doPost : null, status: typeof status_ === "function" ? status_ : null,' +
+    ' konturRadarSync: typeof konturRadarRun_ === "function" ? konturRadarRun_ : null};')();
   // Предупреждение — отдельным полем gsWarn в status.json (не LAST_ERROR), не чаще раза в час, без записи в свойства.
   if (warn) {
     if (!c.get('gs_warn_flag')) {
@@ -62,9 +64,20 @@ function load_() {
   return m;
 }
 
-function setup() { var m = load_(); m.setup(); Logger.log('Загрузчик: код бота версии ' + m.VERSION + ' с GitHub, обновляется сам.'); }
+function setup() {
+  var m = load_();
+  if (!m.konturRadarSync) Logger.log('Внимание: radar.gs без сверки — обновите RADAR_GS_SHA256 и повторите setup');
+  m.setup({kontur: !!m.konturRadarSync});
+  Logger.log('Загрузчик: код бота версии ' + m.VERSION + ' с GitHub, обновляется сам.');
+}
 function poll() { load_().poll(); }
 function sheetSync() { load_().sheetSync(); }
+// Сверка с Контур.Закупками: закупки радара во вкладку «Журнал выгрузки» (триггер 08:20 МСК ставит setup)
+function konturRadarSync() {
+  var m = load_();
+  if (!m.konturRadarSync) throw new Error('Код radar.gs на GitHub ещё без сверки с Контуром');
+  return m.konturRadarSync();
+}
 // Ретранслятор записей сайта (веб-приложение: «Развернуть» → «Новое развёртывание» → «Веб-приложение»,
 // выполнять от имени: меня, доступ: все). Подробно — в шапке radar.gs.
 function doPost(e) {

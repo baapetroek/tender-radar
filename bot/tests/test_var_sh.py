@@ -144,7 +144,7 @@ uroot = blk[blk.index('if [ "$(owner_uid "$BASE")" = 0 ]'):blk.index('elif')]
 assert 'make_var' in uroot and 'move_to_var "$BASE" radar' in uroot, 'ветка «уже root» доводит перенос'
 # ловушка и RUN_UNITS — из var.sh
 r, t, b = sh('echo "$RUN_UNITS|$RADAR_TIMERS"')
-assert r.stdout.strip() == 'tender-radar.service tender-radar-poll.service|tender-radar.timer tender-radar-poll.timer', r.stdout
+assert r.stdout.strip() == 'tender-radar.service tender-radar-poll.service tender-radar-kontur.service|tender-radar.timer tender-radar-poll.timer tender-radar-kontur.timer', r.stdout
 r, t, b = sh('radar_busy "$RUN_UNITS" || echo rc=$?', STATE='inactive')
 assert 'rc=1' in r.stdout, r.stdout
 assert 'bot/radar/paths.py' in ap, 'перенос только когда код уже новой версии'
@@ -698,10 +698,10 @@ def untouched(b, log, why):
 
 def resumed(log, why):
     lines = log.split('\n')
-    stop = 'systemctl stop tender-radar.timer tender-radar-poll.timer tender-radar-tg.service'
+    stop = 'systemctl stop tender-radar.timer tender-radar-poll.timer tender-radar-kontur.timer tender-radar-tg.service'
     assert stop in lines, (why, log)
     after = lines[lines.index(stop):]
-    assert 'systemctl enable --now tender-radar.timer tender-radar-poll.timer' in after, (why, log)
+    assert 'systemctl enable --now tender-radar.timer tender-radar-poll.timer tender-radar-kontur.timer' in after, (why, log)
     assert 'systemctl start tender-radar-tg.service' in after, (why, log)
 
 
@@ -743,7 +743,7 @@ if HAVE_SSH:
     assert os.path.isfile(os.path.join(b, '.verified-v1')) and not os.path.exists(os.path.join(b, '.reverify-try'))
     assert os.path.isfile(os.path.join(t, 'units', 'tender-radar.service'))
     lines = log.split('\n')
-    assert lines.index('systemctl stop tender-radar.timer tender-radar-poll.timer tender-radar-tg.service') < \
+    assert lines.index('systemctl stop tender-radar.timer tender-radar-poll.timer tender-radar-kontur.timer tender-radar-tg.service') < \
         [i for i, x in enumerate(lines) if 'new-venv-pip' in x][0], log
     assert 'systemctl restart tender-radar-tg.service' in lines, log
     # следующий запуск (метка есть): перепроверки нет, таймеры не останавливаются
@@ -816,7 +816,7 @@ if HAVE_SSH:
     lines = log.split('\n')
     i_root = lines.index('chown root:root ' + b)
     i_pip = [i for i, x in enumerate(lines) if 'new-venv-pip' in x][0]
-    enable = 'systemctl enable --now tender-radar.timer tender-radar-poll.timer'
+    enable = 'systemctl enable --now tender-radar.timer tender-radar-poll.timer tender-radar-kontur.timer'
     stops = [i for i, x in enumerate(lines) if x.startswith('systemctl stop ')]
     assert stops and stops[0] < i_root < i_pip, log
     assert enable not in lines[stops[0]:i_pip], ('таймеры включены до перепроверки', log)

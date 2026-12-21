@@ -41,7 +41,7 @@ if id radar >/dev/null 2>&1; then
     echo "   перенос рабочих файлов в $BASE/var отложен: идёт $BUSY (повторю при следующей проверке обновлений)"
   else
     RESUME=1
-    trap '[ "${RESUME:-0}" = 1 ] && { systemctl enable --now $RADAR_TIMERS; systemctl start tender-radar-tg.service; } >/dev/null 2>&1; true' EXIT
+    trap '[ "${RESUME:-0}" = 1 ] && { systemctl enable --now $RADAR_TIMERS || systemctl enable --now $RADAR_TIMERS_CORE; systemctl start tender-radar-tg.service; } >/dev/null 2>&1; true' EXIT
     trap 'exit 1' TERM INT HUP   # остановка службы по тайм-ауту — ловушка EXIT всё равно вернёт таймеры и бота
     systemctl stop $RADAR_TIMERS tender-radar-tg.service >/dev/null 2>&1 || true
     if BUSY=$(radar_busy); then   # прогон успел начаться
@@ -56,7 +56,7 @@ if id radar >/dev/null 2>&1; then
     # Но если дальше перепроверка (после перевода метки нет — secure_base её удаляет), не включаем: она снова их
     # остановит; вернёт их она сама или ловушка EXIT
     if base_secured "$BASE" && [ -f "$BASE/$VERIFIED_MARK" ]; then
-      systemctl enable --now $RADAR_TIMERS >/dev/null 2>&1 || true
+      { systemctl enable --now $RADAR_TIMERS || systemctl enable --now $RADAR_TIMERS_CORE; } >/dev/null 2>&1 || true
     fi
   fi
 fi
@@ -81,7 +81,7 @@ if id radar >/dev/null 2>&1 && [ ! -f "$BASE/$VERIFIED_MARK" ]; then
   fi
   date +%s > "$BASE/$REVERIFY_TRY"
   RESUME=1
-  trap '[ "${RESUME:-0}" = 1 ] && { systemctl enable --now $RADAR_TIMERS; systemctl start tender-radar-tg.service; } >/dev/null 2>&1; true' EXIT
+  trap '[ "${RESUME:-0}" = 1 ] && { systemctl enable --now $RADAR_TIMERS || systemctl enable --now $RADAR_TIMERS_CORE; systemctl start tender-radar-tg.service; } >/dev/null 2>&1; true' EXIT
   trap 'exit 1' TERM INT HUP
   systemctl stop $RADAR_TIMERS tender-radar-tg.service >/dev/null 2>&1 || true
   if ! BUSY=$(wait_idle "$RUN_UNITS" 480); then
@@ -97,7 +97,7 @@ if id radar >/dev/null 2>&1 && [ ! -f "$BASE/$VERIFIED_MARK" ]; then
   elif [ "$RV" != 0 ]; then
     echo "ОШИБКА: перепроверка папки $BASE не завершена (выпуск, окружение Python и службы не тронуты)"; exit 1
   fi
-  systemctl enable --now $RADAR_TIMERS >/dev/null 2>&1 || true   # бот — в конце apply.sh (или ловушкой)
+  { systemctl enable --now $RADAR_TIMERS || systemctl enable --now $RADAR_TIMERS_CORE; } >/dev/null 2>&1 || true   # бот — в конце apply.sh (или ловушкой)
 fi
 
 # Код хранится по версиям: $BASE/releases/<коммит>, указатель $BASE/code переключается на новую версию мгновенно,
@@ -235,6 +235,37 @@ RestartSec=30
 WantedBy=multi-user.target
 UNIT
 
+# Сверка с Контур.Закупками: закупки радара за 2 суток — файл sheet/kontur-radar.json в закрытом TG_REPO (в Google сервер
+# не ходит; файл забирает проект бота в Google, radar.gs, в 08:20 МСК). Выгрузку из Контура делает ПК пользователя. 07:50 — после прогона 07:01.
+unit tender-radar-kontur.service <<UNIT
+[Unit]
+Description=Тендерный радар — закупки радара для сверки с Контуром (файл в TG_REPO)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=radar
+EnvironmentFile=$ENVF
+WorkingDirectory=$BASE
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=$BASE/venv/bin/python $C/bot/radar_bot.py --kontur-sheet
+TimeoutStartSec=10min
+Nice=10
+UNIT
+
+unit tender-radar-kontur.timer <<UNIT
+[Unit]
+Description=Тендерный радар — сверка с Контуром раз в сутки (07:50 МСК)
+
+[Timer]
+OnCalendar=*-*-* 07:50:00 Europe/Moscow
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+UNIT
+
 # Автообновление: раз в 5 минут забирать новую версию с GitHub и применять (этот же файл)
 unit tender-radar-update.service <<UNIT
 [Unit]
@@ -285,7 +316,7 @@ if [ ! -f "$BASE/.hardened-v1" ]; then
 fi
 
 [ "$CHANGED" = 1 ] && systemctl daemon-reload
-systemctl enable --now tender-radar.timer tender-radar-poll.timer tender-radar-update.timer >/dev/null 2>&1
+systemctl enable --now tender-radar.timer tender-radar-poll.timer tender-radar-update.timer tender-radar-kontur.timer >/dev/null 2>&1
 systemctl enable tender-radar-tg.service >/dev/null 2>&1
 systemctl restart tender-radar-tg.service   # бот команд — сразу на новом коде
 RESUME=0

@@ -689,6 +689,7 @@ def main():
     ap.add_argument('--install-template', metavar='ID', help='добавить встроенный шаблон (например dilerstvo-klod) в templates.enc.json; существующий не перезаписывается')
     ap.add_argument('--tg-loop', action='store_true', help='служба Telegram-бота: команды из группы каждые 20 с')
     ap.add_argument('--sheet-export', action='store_true', help='выгрузить актуальные закупки для Google-таблицы и выйти')
+    ap.add_argument('--kontur-sheet', action='store_true', help='закупки радара за 2 суток — в таблицу сверки с Контуром (служба tender-radar-kontur)')
     ap.add_argument('--alert', metavar='TEXT', help='отправить тревогу в рабочую группу Telegram и выйти (для update.sh)')
     ap.add_argument('--if-requested', action='store_true', help='запустить прогон, только если на сайте нажали «Обновить»')
     a = ap.parse_args()
@@ -732,6 +733,23 @@ def main():
         n = sheet.export(data)
         print(f'Выгружено для Google-таблицы: {n} актуальных закупок. Теперь в скрипте Google запустите sheetSync.' if n is not None
               else 'Не настроено: нужен TG_REPO (Telegram через GitHub) в /etc/tender-radar.env')
+        return
+    if a.kontur_sheet:
+        from radar import kontur_sheet
+        pw = os.environ['RADAR_PASSWORD']
+        try:
+            try:  # опубликованная версия с GitHub; запасной путь — рабочая копия (с повтором, если её как раз пишут)
+                data, _ = tgbot.load_data(pw)
+                if not data.get('tenders'):
+                    raise ValueError('пусто')
+            except Exception as e:
+                log.warning('Сверка с Контуром: data.enc.json с GitHub не получен (%s), читаю рабочую копию', type(e).__name__)
+                data = kontur_sheet.read_local(os.path.join(os.environ.get('RADAR_DIR', '/opt/tender-radar/repo'), 'data.enc.json'), pw)
+            kontur_sheet.export(data)
+        except Exception as e:
+            log.warning('Сверка с Контуром не выполнена: %s', diag.redact(str(e))[:300])
+            tgbot.send_summary('Сверка с Контуром: закупки радара для таблицы не выложены — ' + diag.redact(str(e))[:200])
+            sys.exit(1)
         return
     if a.tg_check:
         notify.tg_check()

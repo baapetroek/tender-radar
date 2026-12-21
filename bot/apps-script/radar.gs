@@ -27,7 +27,7 @@
  * Этот файл НЕ вставляется в редактор: его загружает Code.gs (загрузчик) с GitHub, поэтому
  * обновления приходят сами в течение ~15 минут. Функции здесь — обычные; загрузчик вызывает setup/poll/sheetSync.
  */
-var VERSION = '11';
+var VERSION = '12';
 var P = PropertiesService.getScriptProperties();
 var KEEP = 300;            // сколько последних сообщений хранить в in/queue.json
 var HEARTBEAT_MIN = 60;    // как часто обновлять status.json без событий
@@ -85,8 +85,9 @@ function ghDelete_(path, sha) {
   return r.getResponseCode() < 300 || r.getResponseCode() === 404;
 }
 
-/** Один раз вручную: проверить токены, записать status.json, включить запуск раз в минуту. */
-function setup() {
+/** Один раз вручную: проверить токены, записать status.json, включить запуск раз в минуту.
+ *  opts.kontur — загрузчик знает konturRadarSync (новый Code.gs): ставится и её триггер. */
+function setup(opts) {
   var me = tg_('getMe');
   if (!me.ok) throw new Error('Telegram не принял токен: ' + me.description + '. Скопируйте токен из @BotFather ещё раз в TG_TOKEN.');
   var r = gh_('get', '');
@@ -103,6 +104,14 @@ function setup() {
     if (t.getHandlerFunction() === 'sheetSync') ScriptApp.deleteTrigger(t);
   });
   ScriptApp.newTrigger('sheetSync').timeBased().everyDays(1).atHour(17).nearMinute(0).inTimezone('Europe/Moscow').create();
+  if (opts && opts.kontur) {
+    ScriptApp.getProjectTriggers().forEach(function (t) {
+      if (t.getHandlerFunction() === 'konturRadarSync') ScriptApp.deleteTrigger(t);
+    });
+    P.deleteProperty('KONTUR_RETRY_ID');
+    ScriptApp.newTrigger('konturRadarSync').timeBased().everyDays(1).atHour(8).nearMinute(20).inTimezone('Europe/Moscow').create();
+    Logger.log('Сверка с Контуром: закупки радара будут дописываться во вкладку «' + KONTUR_JOURNAL + '» каждый день около 08:20 МСК.');
+  }
   try { SpreadsheetApp.openById(P.getProperty('SHEET_ID') || SHEET_ID).getName(); }
   catch (e) { Logger.log('Внимание: нет доступа к Google-таблице — ' + (e.message || e) + '. Нужен доступ на редактирование для этого аккаунта.'); }
   P.setProperty('BOT', JSON.stringify({username: me.result.username, privacy: !me.result.can_read_all_group_messages}));
@@ -516,6 +525,121 @@ function sheetSync() {
     status_(false, 'Таблица: ' + (e.message || e));
     throw e;
   } finally { lock.releaseLock(); }
+}
+
+
+/* ------------------------------------------------------------------ сверка с Контур.Закупками (задача Контура)
+ * Сервер кладёт sheet/kontur-radar.json (закупки радара за 2 суток) в закрытый репозиторий; здесь (у этого проекта
+ * уже есть токен к нему и доступ к таблице) закупки дописываются во вкладку «Журнал выгрузки» без дублей по номеру.
+ * Сравнение и цвета считает скрипт, привязанный к таблице (scripts/kontur/sheet.gs в штабе), — без GitHub.
+ * Ошибки (нет файла, файл старше 36 ч, неверный формат) — строкой во вкладку «Журнал запусков». */
+var KONTUR_RADAR_FILE = 'sheet/kontur-radar.json', KONTUR_JOURNAL = 'Журнал выгрузки', KONTUR_RUNS = 'Журнал запусков';
+var KONTUR_JOURNAL_HEAD = ['Дата выгрузки', 'Номер', 'Наименование', 'Заказчик', 'ЭТП', 'Дата публикации', 'Шаблон радара', 'Ссылка', 'Номер ЕИС'];
+var KONTUR_RUNS_HEAD = ['Дата запуска', 'Шаблон', 'Окно с', 'Окно по', 'В Контуре за окно', 'Добавлено', 'Уже были',
+                        'Только в Контуре', 'Только в радаре', 'Статус', 'Комментарий'];
+var KONTUR_MAX_AGE_H = 36;
+
+/** Триггер 08:20 МСК: Code.gs → konturRadarSync → сюда. Своё имя (не konturRadarSync): загрузчик ищет функцию в этом
+ *  коде через typeof, а одноимённая функция Code.gs видна глобально — старый radar.gs вызвал бы сам себя. */
+function konturRadarRun_() {
+  var lock = LockService.getScriptLock(), ss = SpreadsheetApp.openById(P.getProperty('SHEET_ID') || SHEET_ID);
+  if (!lock.tryLock(60000)) {  // не теряем молча: строка в «Журнал запусков» и разовый повтор через 20 минут
+    konturRetry_(true);
+    konturRun_(ss, [new Date(), 'Тендерный радар', '', '', '', '', '', '', '', 'занято', 'занято, повтор через 20 минут']);
+    return 'занято';
+  }
+  try {
+    konturRetry_(false);
+    var msg = konturRadarSync_(ss, new Date());
+    Logger.log('Сверка с Контуром: ' + msg);
+    return msg;
+  } catch (e) {
+    status_(false, 'Сверка с Контуром: ' + (e.message || e));
+    throw e;
+  } finally { lock.releaseLock(); }
+}
+
+var KONTUR_RETRY_MIN = 20;
+
+/** Разовый триггер повтора konturRadarSync: прежний (по id в свойствах) удаляется; again — поставить новый. */
+function konturRetry_(again) {
+  var id = P.getProperty('KONTUR_RETRY_ID');
+  if (id) {
+    ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getUniqueId() === id) ScriptApp.deleteTrigger(t); });
+    P.deleteProperty('KONTUR_RETRY_ID');
+  }
+  if (again) {
+    var t = ScriptApp.newTrigger('konturRadarSync').timeBased().after(KONTUR_RETRY_MIN * 60000).create();
+    P.setProperty('KONTUR_RETRY_ID', t.getUniqueId());
+  }
+}
+
+function konturNorm_(v) {  // как normNum_ в sheet.gs
+  if (typeof v === 'number') v = Number.isInteger(v) ? v.toFixed(0) : String(v);
+  var s = String(v === null || v === undefined ? '' : v).replace(/\u00a0/g, ' ').toUpperCase().replace(/№/g, '');
+  s = s.replace(/\s+/g, '').replace(/^'+/, '');
+  if (/^[\d\-.\/]+$/.test(s)) {
+    var d = s.replace(/\D/g, '');
+    if (d.length === 11 || d.length === 19) return d;
+  }
+  return s;
+}
+
+function konturEsc_(v) { return typeof v === 'string' && /^[=+\-@]/.test(v) ? "'" + v : v; }
+
+function konturWrite_(sh, row, values, textCols) {
+  if (!values.length) return;
+  var w = values[0].length, mr = sh.getMaxRows(), mc = sh.getMaxColumns(), end = row + values.length - 1;
+  if (end > mr) sh.insertRowsAfter(mr, end - mr);
+  if (w > mc) sh.insertColumnsAfter(mc, w - mc);
+  textCols.forEach(function (c) { sh.getRange(row, c + 1, values.length, 1).setNumberFormat('@'); });
+  sh.getRange(row, 1, values.length, w).setValues(values.map(function (r) {
+    return r.map(function (v, i) { v = v === null || v === undefined ? '' : v; return textCols.indexOf(i) >= 0 ? String(v) : konturEsc_(v); });
+  }));
+}
+
+function konturRun_(ss, row) {
+  var r = ss.getSheetByName(KONTUR_RUNS);
+  if (!r) { r = ss.insertSheet(KONTUR_RUNS); konturWrite_(r, 1, [KONTUR_RUNS_HEAD], []); }
+  konturWrite_(r, r.getLastRow() + 1, [row], []);
+}
+
+function konturRadarSync_(ss, now) {
+  var fail = function (why) {
+    konturRun_(ss, [now, 'Тендерный радар', '', '', '', '', '', '', '', 'ошибка', why]);
+    return 'ошибка: ' + why;
+  };
+  var r = gh_('get', KONTUR_RADAR_FILE, null, true);
+  if (r.getResponseCode() === 404) return fail('нет файла радара ' + KONTUR_RADAR_FILE + ' (сервер ещё не выложил)');
+  if (r.getResponseCode() !== 200) return fail('GitHub: чтение файла радара — HTTP ' + r.getResponseCode());
+  var f;
+  try { f = JSON.parse(r.getContentText()); } catch (e) { f = null; }
+  if (!f || f.v !== 1 || !Array.isArray(f.radar)) return fail('неверный формат файла радара');
+  var upd = new Date(f.updated);
+  if (isNaN(upd.getTime()) || now - upd > KONTUR_MAX_AGE_H * 3600000) return fail('файл радара старше ' + KONTUR_MAX_AGE_H + ' ч (от ' + f.updated + ')');
+  var j = ss.getSheetByName(KONTUR_JOURNAL);
+  if (!j || String(j.getRange(1, 1).getValue()) !== KONTUR_JOURNAL_HEAD[0] || String(j.getRange(1, 2).getValue()) !== KONTUR_JOURNAL_HEAD[1]) {
+    return fail('вкладка «' + KONTUR_JOURNAL + '» ещё не переведена в список закупок радара — выполните setup в скрипте таблицы');
+  }
+  var last = j.getLastRow(), have = {};
+  if (last >= 2) {
+    j.getRange(2, 2, last - 1, 8).getValues().forEach(function (x) {
+      [x[0], x[7]].forEach(function (v) { var n = konturNorm_(v); if (n) have[n] = 1; });
+    });
+  }
+  var out = [];
+  f.radar.forEach(function (t) {
+    var keys = [konturNorm_(t.number), konturNorm_(t.eis)].filter(String);
+    if (!keys.length || keys.some(function (k) { return have[k]; })) return;
+    keys.forEach(function (k) { have[k] = 1; });
+    out.push([now, String(t.number), t.title || '', t.customer || '', t.etp || '', t.published || '', t.template || '',
+              t.url || '', String(t.eis || '')]);
+  });
+  konturWrite_(j, last + 1, out, [1, 8]);
+  var tz = 'Europe/Moscow', from = new Date(upd.getTime() - (Number(f.hours) || 48) * 3600000);
+  konturRun_(ss, [now, 'Тендерный радар', Utilities.formatDate(from, tz, 'dd.MM.yyyy'), Utilities.formatDate(upd, tz, 'dd.MM.yyyy'),
+                  '', out.length, f.radar.length - out.length, '', '', 'ok', 'закупки радара с сервера в «' + KONTUR_JOURNAL + '»']);
+  return 'добавлено ' + out.length + ' из ' + f.radar.length;
 }
 
 
