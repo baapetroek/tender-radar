@@ -202,7 +202,7 @@ def fmt_dt(iso, with_time=True):
 
 
 def short(t):
-    parts = [('№ ' + t['number']) if t.get('number') else '', t.get('platform') or '', t.get('customer') or '']
+    parts = [('№ ' + t['number']) if t.get('number') else '', t.get('etp') or t.get('platform') or '', t.get('customer') or '']
     return '«' + (t.get('title') or '')[:150] + '»\n' + ' · '.join(p for p in parts if p)
 
 
@@ -359,7 +359,7 @@ def by_words(q, pw, ctx, limit=5):
         return []
     out = []
     for t, w in _pool(pw, ctx):
-        hay = norm(' '.join(str(t.get(k) or '') for k in ('title', 'customer', 'number', 'platform', 'region')))
+        hay = norm(' '.join(str(t.get(k) or '') for k in ('title', 'customer', 'number', 'platform', 'etp', 'region')))
         if all(x in hay for x in words):
             out.append((t, w))
     order = {'radar': 0, 'found': 1, 'archive': 2}

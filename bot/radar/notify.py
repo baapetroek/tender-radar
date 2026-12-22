@@ -128,7 +128,7 @@ def tg_status():
 def _text(t, r, plain=False, protos=None, head='Итоги закупки'):
     e = (lambda x: x) if plain else html.escape
     lines = [(head if plain else f'<b>{e(head)}</b>'), e(t.get('title') or '')]
-    meta = ' · '.join(x for x in [('№ ' + str(t['number'])) if t.get('number') else '', t.get('platform') or '', t.get('customer') or ''] if x)
+    meta = ' · '.join(x for x in [('№ ' + str(t['number'])) if t.get('number') else '', t.get('etp') or t.get('platform') or '', t.get('customer') or ''] if x)
     if meta:
         lines.append(e(meta))
     if r.get('stage'):

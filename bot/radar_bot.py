@@ -185,6 +185,50 @@ def to_tender(platform, it, tids, found):
     }
 
 
+def etp_links(raw_by_platform):
+    """Карта «реестровый номер ЕИС → (площадка, ссылка на карточку)» по сырым записям ВСЕХ площадок (до отбора по шаблонам).
+    Номер ЕИС дают: РАД (eisNumber в поле n), Фабрикант (eis), ТЭК-Торг и ЭТП ТМК (registryNumber в n). У Росэлторга, ЭТП ГПБ,
+    B2B-Center, Bidzaar, Tender.Pro номера ЕИС в выдаче нет. Не берём ЕИС, агрегаторные записи ТЭК-Торг (bi_*: ссылка у них в ЕИС)
+    и ссылки в zakupki.gov.ru."""
+    out = {}
+    for name, items in raw_by_platform:
+        if name == 'ЕИС':
+            continue
+        for it in items:
+            u = it.get('u') or ''
+            if it.get('agg') or not u.startswith('https://') or 'zakupki.gov.ru' in u:
+                continue
+            n = next((str(k).strip() for k in (it.get('eis'), it.get('eisNumber'), it.get('n'))
+                      if re.fullmatch(r'\d{11}|\d{19}', str(k or '').strip())), '')
+            if n and n not in out:  # номер ЕИС — из eis/eisNumber, иначе из n, если n строго 11 или 19 цифр
+                out[n] = (name, u)
+    return out
+
+
+def relink_eis(fresh, links, old_by_id=None):
+    """Записи ЕИС (platform и id остаются прежними — на них держатся пометки, carry_over и dedupe): основная ссылка url — на площадку
+    проведения, её название — в etp, ссылка на ЕИС — в eisUrl. Номера нет в карте, но в прошлом прогоне ссылка уже была на площадку
+    (площадка в этот раз не вернула закупку) — берём прежнюю. Возвращает число записей со ссылкой на площадку."""
+    old_by_id = old_by_id or {}
+    n = 0
+    for t in fresh.values():
+        if t.get('platform') != 'ЕИС':
+            continue
+        cur = t.get('url') or ''
+        eis_u = t.get('eisUrl') or (cur if 'zakupki.gov.ru' in cur else '') or S.eis_link(t.get('number'))
+        hit = links.get(str(t.get('number') or ''))
+        if not hit:
+            prev = old_by_id.get(t['id']) or {}
+            if prev.get('etp') and prev.get('url') and 'zakupki.gov.ru' not in prev['url']:
+                hit = (prev['etp'], prev['url'])
+        if hit:
+            t['etp'], t['url'] = hit
+            if eis_u:
+                t['eisUrl'] = eis_u
+            n += 1
+    return n
+
+
 NO_DEADLINE_DAYS = 60
 RUN_T0 = time.time()
 RUN_BUDGET = int(os.environ.get('RADAR_RUN_BUDGET_MIN', '38')) * 60  # служба: TimeoutStartSec=50min
@@ -908,6 +952,7 @@ def run(a, slug, logfile=None):
         except Exception as e:
             log.warning('Клод: очередь глубокой проверки не сработала (%s) — проверяю в порядке опроса', type(e).__name__)
     part_why = {}
+    links = etp_links((nm, g[1]) for nm, g in got.items() if g and g[0] not in ('skip', 'err') and isinstance(g[1], list))
     for name in want:
         if name not in got:
             continue
@@ -1007,6 +1052,8 @@ def run(a, slug, logfile=None):
         log.info('Отключённые площадки (%s): прежних закупок без пометок убрано %d', ', '.join(S.DISABLED), off_dropped)
     # дубли — после возврата прежних закупок, иначе у неполной площадки они вернулись бы через kept
     dedupe(fresh, tracked, marked)
+    n_etp = relink_eis(fresh, links, old_by_id)
+    log.info('Ссылки на площадку вместо ЕИС: %d', n_etp)
     for t in fresh.values():
         if t['id'] in tracked:
             t['pinned'] = True

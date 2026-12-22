@@ -16,7 +16,7 @@ ARCHIVE_MAX = 20000
 FOUND_MAX = 1000
 FIND = 'requests/find.json'
 KEEP = ('id', 'number', 'title', 'customer', 'inn', 'price', 'currency', 'law', 'method', 'platform', 'deadline', 'published',
-        'url', 'region', 'geo', 'templateIds', 'foundAt', 'result')
+        'url', 'etp', 'eisUrl', 'region', 'geo', 'templateIds', 'foundAt', 'result')
 
 
 def _dt(s):

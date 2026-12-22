@@ -64,7 +64,7 @@ def radar_items(data, now=None, hours=HOURS):
             tpl = ('вид: ' + t['kind']) if t.get('kind') else 'без шаблона'
         pub = _dt(t.get('published'))
         out.append({'number': num, 'eis': str(t.get('eis') or '').strip(), 'inn': str(t.get('inn') or '').strip(),
-                    'title': t.get('title') or '', 'customer': t.get('customer') or '', 'etp': t.get('platform') or '',
+                    'title': t.get('title') or '', 'customer': t.get('customer') or '', 'etp': t.get('etp') or t.get('platform') or '',
                     'published': pub.astimezone(MSK).strftime('%d.%m.%Y') if pub else '', 'template': tpl,
                     'url': t.get('url') or ''})
     return out

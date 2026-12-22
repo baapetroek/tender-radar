@@ -597,7 +597,7 @@ function filtered(o={}){
   if(tab==="results"&&!isTracked(t))return false;
   if(tab!=="active"&&tab!=="all"&&tab!=="results"&&(t.status||"new")!==tab)return false;
   if(ft&&!(t.templateIds||[]).includes(ft))return false;
-  if(fp&&t.platform!==fp)return false;
+  if(fp&&(t.etp||t.platform)!==fp)return false;
   if(fr&&(fr==="none"?!!t.geo:(!t.geo||t.geo.rg!==fr)))return false;
   if(fl&&lawGroup(t.law)!==fl)return false;
   if(fk&&(fk==="none"?!!t.kind:t.kind!==fk))return false;
@@ -674,18 +674,18 @@ function row(t){
   ${dlCell(dl)}
   <div class="mid"><h3>${kont?`<a href="${esc(kont)}" target="_blank" rel="noopener">${esc(t.title)}</a>`:esc(t.title)}</h3>
   <div class="cust">${esc(t.customer||"Заказчик не указан")}</div>
-  <div class="info">${t.law?`<span class="law">${esc(t.law)}</span>`:""}${t.platform?`<span>${esc(t.platform)}</span>`:""}${t.method?`<span>${esc(t.method)}</span>`:""}${num?`<span>№ ${esc(num)}</span>`:""}${Date.parse(t.published)?`<span title="Дата объявления закупки">объявлена ${esc(new Date(t.published).toLocaleDateString("ru-RU",{timeZone:"Europe/Moscow"}))}</span>`:""}${placeOf(t)?`<span title="${esc(t.geo?t.geo.region:t.region)}">${esc(placeOf(t))}</span>`:""}${excluded(t)?`<span class="flag ex">слово-исключение</span>`:""}${t.why?`<span title="Почему робот нашёл эту закупку">${esc(t.why)}</span>`:""}${t.tier==="maybe"?`<span title="Совпадение слабое: только заказчик или косвенный признак">возможно</span>`:""}${tags}</div></div>
+  <div class="info">${t.law?`<span class="law">${esc(t.law)}</span>`:""}${(t.etp||t.platform)?`<span>${esc(t.etp||t.platform)}</span>`:""}${t.method?`<span>${esc(t.method)}</span>`:""}${num?`<span>№ ${esc(num)}</span>`:""}${Date.parse(t.published)?`<span title="Дата объявления закупки">объявлена ${esc(new Date(t.published).toLocaleDateString("ru-RU",{timeZone:"Europe/Moscow"}))}</span>`:""}${placeOf(t)?`<span title="${esc(t.geo?t.geo.region:t.region)}">${esc(placeOf(t))}</span>`:""}${excluded(t)?`<span class="flag ex">слово-исключение</span>`:""}${t.why?`<span title="Почему робот нашёл эту закупку">${esc(t.why)}</span>`:""}${t.tier==="maybe"?`<span title="Совпадение слабое: только заказчик или косвенный признак">возможно</span>`:""}${tags}</div></div>
   <div class="right"><div class="price${hasPrice?"":" na"}">${hasPrice?money(t.price,t.currency):"цена не указана"}</div>${t.priceRub&&t.currency&&t.currency!=="RUB"?`<div class="note">≈ ${money(t.priceRub)}</div>`:""}${t.advance?`<div class="note">Аванс ${esc(t.advance)}</div>`:""}
   ${t.deadline?`<div class="dl">до ${esc(fmtDl(t.deadline))}</div>`:""}</div>
   ${resultBox(t,L)}<div class="ctl"><select data-st aria-label="Пометка">${labels.map(l=>`<option value="${esc(l.id)}"${l.id===st?" selected":""}>${esc(l.name)}</option>`).join("")}${labels.some(l=>l.id===st)?"":`<option value="${esc(st)}" selected>${esc(st)}</option>`}</select>
   <input data-note value="${esc(t.note||"")}" placeholder="Добавить заметку" aria-label="Заметка">
-  ${kont?`<a href="${esc(kont)}" target="_blank" rel="noopener">${esc(okUrl(t.url)?(/zakupki\.gov\.ru/.test(t.url)?"ЕИС":(t.platform||"Открыть")):"Контур")} ↗</a>`:""}${eis&&!/zakupki\.gov\.ru/.test(t.url||"")?`<a href="${esc(eis)}" target="_blank" rel="noopener">ЕИС ↗</a>`:""}${okUrl(t.platformUrl)?`<a href="${esc(t.platformUrl)}" target="_blank" rel="noopener">Площадка ↗</a>`:""}</div>
+  ${kont?`<a href="${esc(kont)}" target="_blank" rel="noopener">${esc(okUrl(t.url)?(/zakupki\.gov\.ru/.test(t.url)?"ЕИС":(t.etp||t.platform||"Открыть")):"Контур")} ↗</a>`:""}${eis&&!/zakupki\.gov\.ru/.test(t.url||"")?`<a href="${esc(okUrl(t.eisUrl)||eis)}" target="_blank" rel="noopener">ЕИС ↗</a>`:""}${okUrl(t.platformUrl)?`<a href="${esc(t.platformUrl)}" target="_blank" rel="noopener">Площадка ↗</a>`:""}</div>
  </article>`;
 }
 function renderList(){
  renderTabs();
  {const ft=$("fTpl").value,tn=ft?(tpls.find(x=>x.id===ft)||{}).name:"";$("vTitle").textContent=tn||(tab==="active"?"Все закупки":tab==="all"?"Все закупки, включая скрытые":tab==="results"?"Итоги":lab(tab).name);document.title=(tn?tn+" — ":"")+"Тендерный радар"}
- {const sel=$("fPlat"),v=sel.value,ps=[...new Set(tenders.map(t=>t.platform).filter(Boolean))].sort();sel.innerHTML='<option value="">Все площадки</option>'+ps.map(p=>`<option>${esc(p)}</option>`).join('');sel.value=ps.includes(v)?v:''}
+ {const sel=$("fPlat"),v=sel.value,ps=[...new Set(tenders.map(t=>t.etp||t.platform).filter(Boolean))].sort();sel.innerHTML='<option value="">Все площадки</option>'+ps.map(p=>`<option>${esc(p)}</option>`).join('');sel.value=ps.includes(v)?v:''}
  {const sel=$("fReg"),v=sel.value,m=new Map();let nn=0;for(const t of tenders){if(t.geo)m.set(t.geo.rg,[t.geo.region,(m.get(t.geo.rg)?.[1]||0)+1]);else nn++}
   const rs=[...m.entries()].sort((a,b)=>a[1][0].localeCompare(b[1][0],"ru"));
   sel.innerHTML='<option value="">Все регионы</option>'+rs.map(([k,[n,c]])=>`<option value="${esc(k)}">${esc(n)} (${c})</option>`).join("")+(nn?`<option value="none">Без региона (${nn})</option>`:"");
@@ -825,7 +825,7 @@ function renderCard(){
  const hasPrice=t.price!=null&&t.price!==""&&isFinite(Number(t.price));
  const tpl=(t.templateIds||[]).map(id=>(tpls.find(x=>x.id===id)||{}).name).filter(Boolean);
  const d=iso=>Date.parse(iso)?new Date(iso).toLocaleDateString("ru-RU",{timeZone:"Europe/Moscow"}):"";
- const F=[["Номер",num?"№ "+esc(num):""],["Площадка",esc(t.platform||"")],["Тип торгов",esc(t.law||"")],["Способ",esc(t.method||"")],
+ const F=[["Номер",num?"№ "+esc(num):""],["Площадка",esc(t.etp||t.platform||"")],["Тип торгов",esc(t.law||"")],["Способ",esc(t.method||"")],
   ["Цена",hasPrice?money(t.price,t.currency)+(t.priceRub&&t.currency&&t.currency!=="RUB"?" (≈ "+money(t.priceRub)+")":""):"не указана"],
   ["Подача до",t.deadline?esc(fmtDl(t.deadline))+(dl!=null?` <span class="hint">(${dl<0?"завершена":Math.floor(dl)===0?"меньше суток":"через "+Math.floor(dl)+" "+plural(Math.floor(dl),["день","дня","дней"])})</span>`:""):""],
   ["Объявлена",d(t.published)],["В радаре с",d(t.foundAt)],["Регион",esc(t.geo?[t.geo.region,t.geo.city].filter(Boolean).join(", "):(t.region||""))],["Адрес",t.geo&&t.geo.addr?esc(t.geo.addr)+' <span class="hint">(на карте — по адресу)</span>':""],
@@ -837,7 +837,7 @@ function renderCard(){
  <select id="cSt" aria-label="Пометка">${labels.map(l=>`<option value="${esc(l.id)}"${l.id===st?" selected":""}>${esc(l.name)}</option>`).join("")}${labels.some(l=>l.id===st)?"":`<option value="${esc(st)}" selected>${esc(st)}</option>`}</select>
  <textarea id="cNote" placeholder="Заметка к закупке" aria-label="Заметка">${esc(t.note||"")}</textarea>
  ${resultBox(t,L)}
- <div class="lnks">${u?`<a href="${esc(u)}" target="_blank" rel="noopener">${esc(/zakupki\.gov\.ru/.test(u)?"ЕИС":(t.platform||"Площадка"))} ↗</a>`:""}${eis&&t.platform!=="ЕИС"&&!/zakupki\.gov\.ru/.test(u||"")?`<a href="${esc(eis)}" target="_blank" rel="noopener">ЕИС ↗</a>`:""}${num?`<a href="https://drive.google.com/drive/search?q=${encodeURIComponent(num)}" target="_blank" rel="noopener" title="Папка закупки в «05_Файлы закупок» (файлы из Telegram)">Файлы на Диске ↗</a><a href="#" id="cCopy">Копировать номер</a>`:""}</div>
+ <div class="lnks">${u?`<a href="${esc(u)}" target="_blank" rel="noopener">${esc(/zakupki\.gov\.ru/.test(u)?"ЕИС":(t.etp||t.platform||"Площадка"))} ↗</a>`:""}${eis&&(t.etp||t.platform)!=="ЕИС"&&!/zakupki\.gov\.ru/.test(u||"")?`<a href="${esc(okUrl(t.eisUrl)||eis)}" target="_blank" rel="noopener">ЕИС ↗</a>`:""}${num?`<a href="https://drive.google.com/drive/search?q=${encodeURIComponent(num)}" target="_blank" rel="noopener" title="Папка закупки в «05_Файлы закупок» (файлы из Telegram)">Файлы на Диске ↗</a><a href="#" id="cCopy">Копировать номер</a>`:""}</div>
  ${num?`<p class="hint">В Telegram-группе: «${esc(num)} участвуем» — пометка поменяется здесь.</p>`:""}`;
  $("cSt").onchange=async e=>{await patch(t.id,{status:e.target.value});renderAll()};
  $("cNote").onchange=async e=>{await patch(t.id,{note:e.target.value.trim()});renderList()};
@@ -1293,7 +1293,7 @@ function renderMap(a){
 function mItem(t){const dl=daysLeft(t.deadline),lv=lvlOf(t),u=okUrl(t.url),hp=t.price!=null&&t.price!==""&&isFinite(Number(t.price));
  return `<div class="mitem${seen.has(t.id)?"":" un"}" data-id="${esc(t.id)}">${u?`<a href="${esc(u)}" target="_blank" rel="noopener">${esc(t.title)}</a>`:`<a>${esc(t.title)}</a>`}
  <div class="m2">${esc(t.customer||"Заказчик не указан")}${t.geo&&t.geo.city?" · "+esc(t.geo.city):""}</div>
- <div class="m3"><span class="${lv}">${dl==null?"срок не указан":dl<0?"подача закрыта":"до "+esc(fmtDl(t.deadline))}</span><b>${hp?money(t.price,t.currency):"цена не указана"}</b><span>${esc(t.platform||"")}${t.number?" · № "+esc(t.number):""}</span></div></div>`}
+ <div class="m3"><span class="${lv}">${dl==null?"срок не указан":dl<0?"подача закрыта":"до "+esc(fmtDl(t.deadline))}</span><b>${hp?money(t.price,t.currency):"цена не указана"}</b><span>${esc(t.etp||t.platform||"")}${t.number?" · № "+esc(t.number):""}</span></div></div>`}
 function showPoint(p){const it=[...p.items].sort((x,y)=>(Date.parse(x.deadline)||9e15)-(Date.parse(y.deadline)||9e15));
  $("mapSide").innerHTML=`<h4>${esc(p.name)}</h4><div class="msub"><span>${p.city&&p.city!==p.region?esc(p.region)+" · ":""}${it.length} ${plural(it.length,["закупка","закупки","закупок"])}</span><button type="button" class="btn sm" data-reg="${esc(p.rg)}">Весь регион списком</button></div>`+it.slice(0,150).map(mItem).join("")}
 document.querySelector(".seg").addEventListener("click",e=>{const b=e.target.closest("[data-v]");if(!b||b.dataset.v===view)return;view=b.dataset.v;shown=40;renderList()});

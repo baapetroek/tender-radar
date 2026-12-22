@@ -43,7 +43,7 @@ def rows(data, labels=None):
         out.append({
             'id': t['id'], 'number': str(t.get('number') or ''), 'title': t.get('title') or '', 'customer': t.get('customer') or '',
             'inn': str(t.get('inn') or ''), 'price': t.get('price'), 'currency': t.get('currency') or 'RUB',
-            'law': t.get('law') or '', 'method': t.get('method') or '', 'platform': t.get('platform') or '',
+            'law': t.get('law') or '', 'method': t.get('method') or '', 'platform': t.get('etp') or t.get('platform') or '',
             'region': g.get('region') or t.get('region') or '', 'city': g.get('city') or '', 'address': g.get('addr') or '',
             'published': _msk(t.get('published'), False), 'deadline': _msk(dl), 'url': t.get('url') or '',
             'templates': ', '.join(n for n in (names.get(i, i) for i in t.get('templateIds') or []) if n),
