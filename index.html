@@ -328,6 +328,17 @@ button.stat[data-q=all][aria-pressed=true]{box-shadow:none;border-color:var(--li
 .dacts .del{margin-right:auto;color:var(--red)}
 .toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--ink);color:var(--panel);padding:10px 16px;border-radius:8px;font-size:14px;z-index:10}
 .toast[hidden]{display:none}
+/* массовая пометка */
+.row.selm{padding-left:46px}
+.selc{position:absolute;left:14px;top:16px;display:flex;align-items:center;justify-content:center;width:24px;height:24px;cursor:pointer}
+.selc input{width:18px;height:18px;margin:0;cursor:pointer}
+.row.picked{background:var(--soft)}
+.bulkbar{position:sticky;bottom:0;z-index:6;display:flex;flex-wrap:wrap;gap:8px 10px;align-items:center;padding:10px 14px;background:var(--panel);border-top:1px solid var(--line);box-shadow:0 -4px 12px rgba(0,0,0,.06)}
+.bulkbar[hidden]{display:none}
+.bulkbar select{min-height:32px;border-radius:6px;border:1px solid var(--line);background:var(--panel);padding:0 6px;font-size:13px;color:inherit}
+.toast.bt{bottom:74px;display:flex;gap:12px;align-items:center}.toast.bt[hidden]{display:none}
+.toast.bt button{background:transparent;border:1px solid currentColor;color:inherit;border-radius:6px;padding:2px 10px;font-size:13px;cursor:pointer}
+@media(max-width:900px){.row.selm{padding-left:42px}.selc{left:10px;top:14px}}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
 .links{display:grid;gap:6px;margin-top:8px}
 #ovLogin{align-items:center;background:radial-gradient(circle at 50% 42%,#20324a 0,#0e151c 70%)}
@@ -398,12 +409,21 @@ button.stat[data-q=all][aria-pressed=true]{box-shadow:none;border-color:var(--li
      <label><input type="checkbox" id="excl"> показать исключённые</label>
     </div>
     <div class="trr"><button type="button" class="btn sm" id="aiOpen" title="Поиск закупок по описанию с помощью ИИ и карточка выбранной закупки">ИИ-поиск</button><div class="seg" role="group" aria-label="Вид"><button type="button" data-v="list" aria-pressed="true">Список</button><button type="button" data-v="map" aria-pressed="false">Карта</button></div>
+    <button type="button" class="btn sm" id="selMode" aria-pressed="false" title="Отметить галочками несколько закупок и поставить им пометку одним действием">Выбрать</button>
     <button class="btn sm" id="seeAll" title="Отметить все закупки текущего списка просмотренными">Отметить все просмотренными</button></div>
    </div>
   </div>
   <div id="aiNote" class="ainote" hidden></div>
   <div id="list"><div class="empty">Загружаю закупки…</div></div>
   <button class="btn more" id="more" hidden>Показать ещё</button>
+  <div id="bulkBar" class="bulkbar" role="region" aria-label="Массовая пометка" hidden>
+   <b id="bulkCnt" aria-live="polite">Выбрано: 0</b>
+   <button type="button" class="btn sm" id="bulkAll">Выбрать все по фильтру</button>
+   <button type="button" class="btn sm" id="bulkNone">Снять выбор</button>
+   <select id="bulkLab" aria-label="Пометка для выбранных закупок"></select>
+   <button type="button" class="btn sm pri" id="bulkGo">Применить</button>
+   <button type="button" class="btn sm ghost" id="bulkX" title="Выйти из режима выбора (Esc)">Готово</button>
+  </div>
   <div id="mapWrap" class="mapw" hidden><div id="map" role="region" aria-label="Карта закупок"></div><aside id="mapSide" class="mside"></aside></div>
   <p id="mapNone" class="mnone" hidden></p>
  </section>
@@ -493,6 +513,7 @@ button.stat[data-q=all][aria-pressed=true]{box-shadow:none;border-color:var(--li
  </div>
 </div>
 <div class="toast" id="toast" hidden></div>
+<div class="toast bt" id="bulkToast" hidden role="status"></div>
 
 <script>
 {
@@ -510,6 +531,7 @@ const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&
 const lines=s=>s.split(/\n|;/).map(x=>x.trim()).filter(Boolean);
 const csv=s=>s.split(",").map(x=>x.trim()).filter(Boolean);
 const okUrl=u=>typeof u==="string"&&u.startsWith("https://")?u:"";
+let selMode=false,selIds=new Set();
 let db=null,live=false,tplBusy=false,tpls=[],tenders=[],meta={},editing=null,shown=40,tab="active";
 const LK="radar-local-v1";let local={};try{local=JSON.parse(localStorage.getItem(LK)||"{}")}catch{}
 const saveLocal=()=>{try{localStorage.setItem(LK,JSON.stringify(local))}catch{}};
@@ -670,7 +692,8 @@ function row(t){
  const kont=okUrl(t.url)||(isGov?"https://zakupki.kontur.ru/"+num:"");
  const hasPrice=t.price!=null&&t.price!==""&&isFinite(Number(t.price));
  const L=lab(st);
- return `<article class="row st-${esc(st)}${L.hide?" hid":""}${L.track?" trk":""} ${seen.has(t.id)?"seen":"un"}" data-id="${esc(t.id)}"${st!=="new"?` style="--lc:${esc(L.color)}"`:""}>
+ return `<article class="row st-${esc(st)}${L.hide?" hid":""}${L.track?" trk":""} ${seen.has(t.id)?"seen":"un"}${selMode?" selm":""}${selMode&&selIds.has(t.id)?" picked":""}" data-id="${esc(t.id)}"${st!=="new"?` style="--lc:${esc(L.color)}"`:""}>
+  ${selMode?`<label class="selc"><input type="checkbox" data-sel aria-label="Выбрать закупку: ${esc(t.title)}"${selIds.has(t.id)?" checked":""}></label>`:""}
   ${dlCell(dl)}
   <div class="mid"><h3>${kont?`<a href="${esc(kont)}" target="_blank" rel="noopener">${esc(t.title)}</a>`:esc(t.title)}</h3>
   <div class="cust">${esc(t.customer||"Заказчик не указан")}</div>
@@ -691,7 +714,9 @@ function renderList(){
   sel.innerHTML='<option value="">Все регионы</option>'+rs.map(([k,[n,c]])=>`<option value="${esc(k)}">${esc(n)} (${c})</option>`).join("")+(nn?`<option value="none">Без региона (${nn})</option>`:"");
   sel.value=(v==="none"&&nn)||m.has(v)?v:"";sel.hidden=!m.size}
  const a=filtered();
- const isMap=view==="map";$("list").hidden=isMap;$("mapWrap").hidden=!isMap;if(!isMap)$("mapNone").hidden=true;
+ if(selMode)for(const id of [...selIds])if(!a.some(t=>t.id===id))selIds.delete(id); // выбор только среди видимых после фильтра
+ const isMap=view==="map";bulkRender(a.length,isMap);
+$("list").hidden=isMap;$("mapWrap").hidden=!isMap;if(!isMap)$("mapNone").hidden=true;
  for(const b of document.querySelectorAll(".seg [data-v]"))b.setAttribute("aria-pressed",String(b.dataset.v===view));
  if(isMap&&tenders.length){$("more").hidden=true;renderMap(a);return}
  if(!tenders.length){$("list").innerHTML=`<div class="empty">Закупок пока нет. Напишите Claude в чате «обнови тендеры» — он прогонит активные шаблоны и добавит найденное сюда.</div>`;$("more").hidden=true;return}
@@ -790,10 +815,46 @@ $("list").addEventListener("click",e=>{const a=e.target.closest("a[href]")||e.ta
 $("seeAll").onclick=()=>{const ids=filtered().map(t=>t.id);if(!ids.length){toast("В текущем списке нечего отмечать");return}markSeen(ids);renderAll();toast("Отмечено просмотренными: "+ids.length)};
 $("list").addEventListener("change",async e=>{
  const r=e.target.closest(".row");if(!r)return;
+ if(e.target.matches("[data-sel]")){bulkPick(r,e.target.checked);return}
  markSeen([r.dataset.id]);
  if(e.target.matches("[data-st]")){await patch(r.dataset.id,{status:e.target.value});renderAll()}
  else if(e.target.matches("[data-note]"))await patch(r.dataset.id,{note:e.target.value.trim()});
 });
+
+/* массовая пометка: выбор галочками и одна запись state (ghQueue склеивает запись в один коммит «Пометки закупок») */
+function bulkRender(nVis,isMap){
+ $("selMode").setAttribute("aria-pressed",String(selMode));$("selMode").textContent=selMode?"Выход из выбора":"Выбрать";
+ const bar=$("bulkBar");bar.hidden=!selMode||!!isMap;if(bar.hidden)return;
+ $("bulkCnt").textContent="Выбрано: "+selIds.size;$("bulkAll").textContent="Выбрать все по фильтру ("+nVis+")";
+ const sel=$("bulkLab"),h='<option value="">Пометка…</option>'+labels.map(l=>`<option value="${esc(l.id)}">${esc(l.id==="new"?"Снять пометку (Новая)":l.name)}</option>`).join("");
+ if(sel.dataset.h!==h){const v=sel.value;sel.innerHTML=h;sel.dataset.h=h;sel.value=labels.some(l=>l.id===v)?v:""}}
+function bulkPick(r,on){on?selIds.add(r.dataset.id):selIds.delete(r.dataset.id);r.classList.toggle("picked",on);$("bulkCnt").textContent="Выбрано: "+selIds.size}
+function bulkMode(on){selMode=on;selIds.clear();renderList()}
+/* ставит статус сразу многим: один проход, одна запись в localStorage, один ghQueue. Возвращает прежние статусы для отмены */
+function bulkSet(map){
+ const prev={},now=new Date().toISOString(),sets=[];
+ for(const[id,status]of Object.entries(map)){const t=findT(id);if(!t)continue;prev[id]=t.status||"new";
+  const data={status,updatedAt:now};Object.assign(t,data);local[id]={...(local[id]||{}),...data};
+  if(live){const st={...(state[id]||{}),...data};state[id]=st;sets.push([id,st])}}
+ saveLocal();ghQueue();
+ if(sets.length&&db){(async()=>{try{for(let i=0;i<sets.length;i+=400){const part=sets.slice(i,i+400),b=db.batch?db.batch():null;
+   if(b){for(const[id,st]of part)b.set(db.doc("state/"+id),st);await b.commit()}else await Promise.all(part.map(([id,st])=>db.doc("state/"+id).set(st)))}}
+  catch{toast("Не удалось сохранить изменение")}})()}
+ return prev}
+function bulkToastShow(msg,undo){const el=$("bulkToast");el.textContent="";const sp=document.createElement("span");sp.textContent=msg;el.append(sp);
+ if(undo){const b=document.createElement("button");b.type="button";b.textContent="Отменить";b.onclick=()=>{clearTimeout(bulkToastShow.t);el.hidden=true;undo()};el.append(b)}
+ el.hidden=false;clearTimeout(bulkToastShow.t);bulkToastShow.t=setTimeout(()=>el.hidden=true,undo?10000:2600)}
+function bulkApply(){
+ const v=$("bulkLab").value;if(!selIds.size){toast("Сначала выберите закупки");return}if(!v){toast("Выберите пометку");return}
+ if(!canEdit()){toast("Правки сохранятся только в этом браузере: "+needSync())}
+ const ids=[...selIds],map={};for(const id of ids)map[id]=v;
+ markSeen(ids);const prev=bulkSet(map),n=Object.keys(prev).length;selIds.clear();renderAll();
+ bulkToastShow("Пометка «"+lab(v).name+"» поставлена "+n+" "+plural(n,["закупке","закупкам","закупкам"]),()=>{bulkSet(prev);renderAll();toast("Массовая пометка отменена")})}
+$("selMode").onclick=()=>bulkMode(!selMode);
+$("bulkAll").onclick=()=>{for(const t of filtered())selIds.add(t.id);renderList()};
+$("bulkNone").onclick=()=>{selIds.clear();renderList()};
+$("bulkGo").onclick=bulkApply;$("bulkX").onclick=()=>bulkMode(false);
+document.addEventListener("keydown",e=>{if(e.key==="Escape"&&selMode&&["ov","ovL","ovS","ovLogin","ovV"].every(i=>!$(i)||$(i).hidden))bulkMode(false)},true);
 
 /* правая панель: карточка закупки и ИИ-поиск (Gemini) */
 let selTid="",aiOnly=false,aiRank=new Map(),aiRes=null,aiBusy=false,aiErr="",aiProg="";
