@@ -170,6 +170,17 @@ DOC_EXT = ('.docx', '.xlsx', '.pdf')
 DOC_PRIO = re.compile(r'тз|техническ|специфик|задани|описани|опросн|приложени|характеристик|ведомост', re.I)
 
 
+def doc_links(soup, url, exts=DOC_EXT):
+    """Ссылки на файлы документации на странице закупки: [(приоритет, подпись, адрес)]; приоритет 0 — ТЗ, спецификации и т. п.
+    Общий сбор: глубокая проверка Клода (exts=DOC_EXT) и кнопка «Документация» на сайте (radar.docs, шире список расширений)."""
+    links = []
+    for a in soup.find_all('a', href=True):
+        h, label = a['href'], a.get_text(' ', strip=True)
+        if any(x in (h.split('?')[0] + ' ' + label).lower() for x in exts):
+            links.append((0 if DOC_PRIO.search(label + ' ' + h) else 1, label or h, urljoin(url, h)))
+    return links
+
+
 MSK = datetime.timezone(datetime.timedelta(hours=3))
 ELECTRO_T = _n(r'электро|подстанц|энерг|кру|ксо|ктп')
 
@@ -601,11 +612,7 @@ class Klod:
                 r = self.s.get(url, timeout=20)
         r.raise_for_status()
         soup = BeautifulSoup(r.text, 'html.parser')
-        links = []
-        for a in soup.find_all('a', href=True):
-            h, label = a['href'], a.get_text(' ', strip=True)
-            if any(x in (h.split('?')[0] + ' ' + label).lower() for x in DOC_EXT):
-                links.append((0 if DOC_PRIO.search(label + ' ' + h) else 1, label or h, urljoin(url, h)))
+        links = doc_links(soup, url)
         for sc in soup(['script', 'style', 'nav', 'footer']):
             sc.decompose()
         text = soup.get_text('\n', strip=True)[:300000]

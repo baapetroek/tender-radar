@@ -9,6 +9,7 @@ import base64, datetime, json, logging, os, time
 import requests
 
 from .crypto import decrypt_obj, encrypt_obj
+from . import docs
 
 log = logging.getLogger('radar')
 ARCHIVE_DAYS = 400
@@ -58,7 +59,7 @@ _etag = {}
 
 
 def pending(slug, conditional=False):
-    """Список номеров из requests/find.json и sha или None.
+    """(номера, слова, sha, id закупок для «Документации», отметка времени запроса) из requests/find.json или None.
     conditional=True — запрос с If-None-Match: если файл не менялся, GitHub отвечает 304 и это не тратит лимит API."""
     h = _hdr()
     if conditional and _etag.get(FIND):
@@ -73,7 +74,8 @@ def pending(slug, conditional=False):
         req = json.loads(base64.b64decode(j['content']))
         nums = [str(n).strip() for n in req.get('numbers', []) if str(n).strip()][:10]
         qs = [' '.join(str(q).split())[:100] for q in req.get('queries', []) if len(str(q).strip()) >= 3][:3]
-        return (nums, qs, j['sha']) if nums or qs else None
+        ids = [i for i in (str(x) for x in req.get('docs', []) if isinstance(x, str)) if docs.ID_RE.fullmatch(i)][:docs.IDS_MAX]
+        return (nums, qs, j['sha'], ids, str(req.get('at') or '')[:40]) if nums or qs or ids else None
     except Exception:
         return None
 
@@ -221,15 +223,19 @@ def lookup(slug, pw, numbers, sources, to_tender, eis_any_stage=None, queries=()
 
 
 def serve_site(slug, sources, to_tender, conditional=True):
-    """Запрос «Найти на площадках» с сайта: проверить requests/find.json, найти, ответить, удалить запрос."""
+    """Запрос «Найти на площадках» и «Документация» с сайта: проверить requests/find.json, найти, ответить, удалить запрос."""
     pw = os.environ.get('RADAR_PASSWORD')
     pf = pending(slug, conditional) if pw else None
     if not pf:
         return
-    nums, qs, sha = pf
+    nums, qs, sha, ids, at = pf
     try:
-        n, miss = lookup(slug, pw, nums, sources, to_tender, queries=qs)
-        log.info('Поиск с сайта %s: найдено %d, не найдено %s', ', '.join(nums + [f'«{q}»' for q in qs]), n, ', '.join(miss) or '—')
+        if nums or qs:
+            n, miss = lookup(slug, pw, nums, sources, to_tender, queries=qs)
+            log.info('Поиск с сайта %s: найдено %d, не найдено %s', ', '.join(nums + [f'«{q}»' for q in qs]), n, ', '.join(miss) or '—')
     except Exception as e:
         log.warning('Поиск по номеру не удался: %s', str(e)[:300])
     done(slug, sha)
+    if ids:  # «Документация»: сбор до 3 минут — в фоновом потоке, запрос из очереди уже удалён
+        log.info('Запрос документации с сайта: закупок %d', len(ids))
+        docs.submit(slug, pw, ids, sources, req=at)

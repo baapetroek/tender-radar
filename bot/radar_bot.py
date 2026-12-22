@@ -49,7 +49,7 @@ def sync_repo(repo, slug, token):
     url = f'https://x-access-token:{token}@github.com/{slug}.git' if token else f'https://github.com/{slug}.git'
     if not os.path.isdir(os.path.join(repo, '.git')):
         os.makedirs(os.path.dirname(repo), exist_ok=True)
-        subprocess.run(['git', 'clone', '-q', url, repo], check=True)
+        subprocess.run(['git', 'clone', '-q', '--single-branch', '--branch', 'main', url, repo], check=True)  # ветку docs (архивы документации) не качаем
     git(repo, 'remote', 'set-url', 'origin', url)
     git(repo, 'fetch', '-q', 'origin', 'main')
     git(repo, 'reset', '-q', '--hard', 'origin/main')
