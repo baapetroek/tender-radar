@@ -701,4 +701,109 @@ finally:
 msg = [m for m in cap.msgs if 'не расшифровался' in m]
 assert msg and msg[0].endswith('не попали в архив закупок: 2') and 'секрет-id-2' not in msg[0] and "'z'" not in msg[0], cap.msgs
 
+# 33) давно закрытая закупка (старше TRACK_DAYS) с протоколом без файла: раньше пропускалась навсегда — теперь докачка по прежним ссылкам
+import datetime
+NOW = datetime.datetime(2026, 12, 22, 12, 0, tzinfo=datetime.timezone.utc)
+old_t = {'id': 'x', 'platform': 'ЕИС', 'deadline': '2026-08-01T10:00:00Z'}
+r_nofile = {'checkedAt': '2026-08-05T00:00:00Z', 'sentAt': 'S0', 'sentUrls': [U1], 'protocols': [P(U1)]}
+assert B.result_plan(old_t, r_nofile, NOW) == 'files'
+assert B.result_plan(old_t, {**r_nofile, 'protocols': [P(U1, file='protocols/' + 'a' * 20 + '.enc.json')]}, NOW) == 'old'
+assert B.result_plan(old_t, {**r_nofile, 'protocols': [P(U1, fileErr='size')]}, NOW) == 'old'
+assert B.result_plan(old_t, {**r_nofile, 'protocols': [P(U1, fileErr='html', fileTries=4)]}, NOW) == 'old'
+assert B.result_plan(old_t, {}, NOW) == 'old'
+assert B.result_plan({**old_t, 'deadline': '2026-12-01T00:00:00Z'}, r_nofile, NOW) == 'full'
+assert B.result_plan({**old_t, 'deadline': '2027-01-01T00:00:00Z'}, r_nofile, NOW) == 'open'
+assert B.result_plan({**old_t, 'deadline': None}, r_nofile, NOW) == 'open'
+assert B.result_plan({**old_t, 'deadline': '2026-12-01T00:00:00Z'}, {**r_nofile, 'checkedAt': '2026-12-22T10:00:00Z'}, NOW) == 'recent'
+with mock.patch.object(B.S, 'DISABLED', {'ЕИС'}):
+    assert B.result_plan(old_t, r_nofile, NOW) == 'off'
+# докачка действительно сохраняет файл и не шлёт в Telegram повторно
+repo33 = new_repo()
+try:
+    st33 = B.proto_store(repo33, PW)
+    s33 = Sess({U1: Resp(body=PDF, cd=CD)})
+    t33 = dict(old_t)
+    with mock.patch.object(notify, 'configured', return_value=True), mock.patch.object(notify, 'send') as snd:
+        assert not B.apply_result(t33, r_nofile, {'stage': '', 'protocols': r_nofile['protocols']}, s33, st33, 'S9')
+    assert not snd.called and s33.calls == [U1]
+    p33 = t33['result']['protocols'][0]
+    assert p33['file'] == B.proto_path(U1) and p33['size'] == len(PDF) and os.path.exists(os.path.join(repo33, p33['file']))
+finally:
+    shutil.rmtree(repo33, True)
+
+# 34) ссылка протокола ведёт на страницу ЕИС: вложения (223-ФЗ и 44-ФЗ) находятся, скачиваются, сохраняются; не ЕИС — не разбирается
+from radar import sources as SRC
+B.PROTO_PAGE_PAUSE = 0
+E = 'https://zakupki.gov.ru'
+H223 = ('<a href="/223/purchase/public/download/download.html?id=777">Протокол итогов.pdf</a>'
+        '<a href="/epz/order/notice/notice223/common-info.html?id=1">карточка</a>')
+H44 = ('<a href="https://zakupki.gov.ru/44fz/filestore/public/1.0/download/priz/file.html?uid=ABC">Протокол №1.docx</a>'
+       '<a href="//evil.example/44fz/filestore/public/1.0/download/priz/file.html?uid=X">чужой</a>')
+HTAB = '<a href="/epz/order/notice/ea20/view/protocol-info.html?regNumber=5">Протокол подведения итогов</a>'
+assert [f['url'] for f in SRC.eis_files(H223, E + '/p')] == [E + '/223/purchase/public/download/download.html?id=777']
+assert [f['url'] for f in SRC.eis_files(H44, E + '/p')] == [E + '/44fz/filestore/public/1.0/download/priz/file.html?uid=ABC']
+assert SRC.eis_files(H223, 'https://other.ru/p') == []  # страница не ЕИС
+assert SRC.eis_protocol_pages(HTAB, E + '/tab') == [E + '/epz/order/notice/ea20/view/protocol-info.html?regNumber=5']
+assert SRC.eis_protocol_pages(HTAB, 'https://other.ru/tab') == []
+
+
+def run34(pages_html, url, files, n_pages_max=None):
+    repo = new_repo()
+    try:
+        st = B.proto_store(repo, PW)
+        pg = {u: Resp(body=PDF, cd=CD) for u in files}
+        pg.update({u: Resp(body=h.encode(), ctype='text/html; charset=utf-8') for u, h in pages_html.items()})
+        s34 = Sess(pg)
+        t34 = {'id': 'y'}
+        before = dict(B.EIS_STATS)
+        with mock.patch.object(notify, 'configured', return_value=False):
+            B.apply_result(t34, {'sentAt': 'S0', 'sentUrls': [url], 'protocols': [P(url)]}, {'protocols': [P(url)]}, s34, st, 'S1')
+        return t34['result'], s34.calls, before, repo
+    finally:
+        shutil.rmtree(repo, True)
+
+
+PG = E + '/epz/order/notice/notice223/protocols.html?id=1'
+res, got, before, _ = run34({PG: H223}, PG, [E + '/223/purchase/public/download/download.html?id=777'])
+ps = res['protocols']
+assert got == [PG, E + '/223/purchase/public/download/download.html?id=777'] and ps[0]['expanded'] and not ps[0].get('fileErr') and ps[0]['url'] == PG
+assert len(ps) == 2 and ps[1]['parent'] == PG and ps[1]['file'] == B.proto_path(ps[1]['url']) and ps[1]['name'] == 'Протокол итогов.pdf'
+assert res['sentUrls'] == sorted([PG, ps[1]['url']])  # вложение отдельно в Telegram не уйдёт
+assert B.EIS_STATS['pages'] == before['pages'] + 1 and B.EIS_STATS['files'] == before['files'] + 1
+# 44-ФЗ
+F44 = E + '/44fz/filestore/public/1.0/download/priz/file.html?uid=ABC'
+res, got, _, _ = run34({PG: H44}, PG, [F44])
+assert [p.get('file') and 1 for p in res['protocols']] == [None, 1]
+# вкладка «Протоколы»: на 1 уровень вглубь (всего не больше 3 страниц)
+SUB = E + '/epz/order/notice/ea20/view/protocol-info.html?regNumber=5'
+res, got, _, _ = run34({PG: HTAB, SUB: H44}, PG, [F44])
+assert got == [PG, SUB, F44] and res['protocols'][1]['url'] == F44 and res['protocols'][1].get('file')
+res, got, _, _ = run34({PG: HTAB, SUB: HTAB.replace('5', '6')}, PG, [])
+assert len(got) <= 3 + 1 and len(res['protocols']) == 1 and res['protocols'][0]['fileErr'] == 'html'
+# не ЕИС: страница не разбирается, ошибка html как раньше
+OTH = 'https://other.example.ru/proto'
+res, got, _, _ = run34({OTH: H223}, OTH, [])
+assert got == [OTH] and res['protocols'][0]['fileErr'] == 'html' and len(res['protocols']) == 1
+
+# 35) страница через notify.fetch: редирект на чужой хост не загружается, лимит размера, срок
+R302 = Resp(code=302); R302.headers['location'] = 'https://evil.example.ru/p'
+s35 = Sess({PG: R302, 'https://evil.example.ru/p': Resp(body=b'<html>' + H223.encode(), ctype='text/html')})
+assert notify.fetch(s35, PG, want_html=True, host_ok=SRC.is_eis_url) == {'err': 'blocked'} and s35.calls == [PG]
+assert 'html' in notify.fetch(Sess({PG: Resp(body=H223.encode(), ctype='text/html')}), PG, want_html=True, host_ok=SRC.is_eis_url)
+big = Resp(body=b'<html>' + b'x' * (notify.HTML_MAX + 10), ctype='text/html')
+assert notify.fetch(Sess({PG: big}), PG, want_html=True) == {'err': 'size'}
+assert notify.fetch(Sess({PG: Resp(body=H223.encode(), ctype='text/html')}), PG) == {'err': 'html'}  # без want_html — как раньше
+assert notify.fetch(Sess({PG: Resp(body=H223.encode(), ctype='text/html')}), PG, want_html=True, html_ok=lambda u: False) == {'err': 'blocked'}
+# eis_expand: срок вышел — страницы не запрашиваются; страница-ответ редиректом на чужой хост не разбирается
+s35b = Sess({PG: Resp(body=H223.encode(), ctype='text/html')})
+assert B.eis_expand(s35b, PG, [3], deadline=time.time() - 1) == [] and s35b.calls == []
+s35c = Sess({PG: R302})
+assert B.eis_expand(s35c, PG, [3]) == [] and s35c.calls == [PG]
+# вложения с parent не считаются новыми для Telegram
+tt = {'id': 'z'}
+with mock.patch.object(notify, 'configured', return_value=True), mock.patch.object(notify, 'send') as snd:
+    B.apply_result(tt, {'sentAt': 'S0', 'sentUrls': [PG], 'protocols': [P(PG, expanded=True), P(U1, parent=PG)]},
+                   {'protocols': [P(PG)]}, Sess({}), None, 'S2')
+assert not snd.called
+
 print('test_proto_files: OK')

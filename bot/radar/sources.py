@@ -1074,6 +1074,47 @@ def _proto_links(html_text, base):
     return out[:6]
 
 
+# Вложения на страницах ЕИС: 223-ФЗ — /223/purchase/public/download/download.html?id=…, 44-ФЗ — /44fz/filestore/public/1.0/download/priz/file.html?uid=…
+EIS_FILE = re.compile(r'/(?:223/purchase/public/download/download\.html\?(?:[^#]*&)?id=|(?:[^?#]*/)?filestore/public/[^?#]*download/[^?#]*file\.html\?(?:[^#]*&)?uid=)', re.I)
+
+
+def is_eis_url(url):
+    try:
+        u = urlsplit(url)
+    except ValueError:
+        return False
+    h = (u.hostname or '').lower()
+    return u.scheme in ('http', 'https') and (h == 'zakupki.gov.ru' or h.endswith('.zakupki.gov.ru'))
+
+
+def eis_files(html_text, base):
+    """Ссылки на файлы-вложения (шаблоны ЕИС 223-ФЗ и 44-ФЗ) на странице ЕИС: [{'name', 'url'}]. Не страница ЕИС — пусто."""
+    if not is_eis_url(base):
+        return []
+    out, seen = [], set()
+    for a in BeautifulSoup(html_text, 'html.parser').find_all('a', href=True):
+        u = urljoin(base, a['href'])
+        if u in seen or not is_eis_url(u) or not EIS_FILE.search(u):
+            continue
+        seen.add(u)
+        out.append({'name': ' '.join((a.get_text() or a.get('title') or '').split())[:140], 'url': u})
+    return out
+
+
+def eis_protocol_pages(html_text, base):
+    """Ссылки на страницы отдельных протоколов (…protocol….html) на странице ЕИС (вкладка «Протоколы»)."""
+    if not is_eis_url(base):
+        return []
+    out = []
+    for a in BeautifulSoup(html_text, 'html.parser').find_all('a', href=True):
+        u = urljoin(base, a['href'])
+        sp = urlsplit(u)
+        if (is_eis_url(u) and re.search(r'protocol[^/]*\.html$', sp.path, re.I) and not EIS_FILE.search(u)
+                and u.split('#')[0] != base.split('#')[0] and u not in out):
+            out.append(u)
+    return out
+
+
 def _past(deadline):
     return bool(deadline) and time.time() > deadline
 

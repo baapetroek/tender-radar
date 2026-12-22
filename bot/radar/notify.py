@@ -168,6 +168,7 @@ def _fname(r, url, ctype):
 MARKUP_TYPES = ('image/svg+xml',)  # SVG может нести скрипт; XML-протоколы ЕИС пропускаем (сайт отдаёт файл только на скачивание)
 REDIRECTS = 5  # переадресаций при скачивании (каждый адрес проверяется _vet)
 HEAD = 2048  # сколько первых байт файла смотрим, чтобы узнать HTML/SVG
+HTML_MAX = 2 * 1024 * 1024  # страница (want_html) больше — 'size'
 FETCH_TIMEOUT = 60  # тайм-аут запроса, с (не больше остатка до until)
 
 
@@ -322,13 +323,16 @@ def _markup(ctype, head):
     return ctype in MARKUP_TYPES or ctype.endswith('svg+xml') or (head.startswith(b'<') and b'<svg' in head[:HEAD])
 
 
-def fetch(sess, url, max_bytes=MAX_FILE, until=None):
+def fetch(sess, url, max_bytes=MAX_FILE, until=None, want_html=False, host_ok=None, html_ok=None):
     """Скачать файл протокола. {'name', 'type', 'data'} или {'err': причина}: 'html' (страница вместо файла: вход,
     проверка браузера), 'markup' (SVG; XML пропускается), 'size' (больше max_bytes), 'http' (ответ 4xx/5xx, много
     переадресаций), 'net' (сеть, время вышло), 'blocked' (не http/https, адрес во внутренней сети или читается
     по-разному — и на любом шаге переадресации). Соединение — с адресом, который проверен (_vet), без повторного DNS.
     until — time.time(), после которого скачивание прерывается: проверяется перед каждым шагом и DNS, тайм-аут запроса —
-    не больше остатка (у requests timeout — только на паузу между пакетами, поэтому срок проверяется и при чтении)."""
+    не больше остатка (у requests timeout — только на паузу между пакетами, поэтому срок проверяется и при чтении).
+    want_html=True — вместо ошибки 'html' вернуть {'html': текст, 'url': конечный адрес} (разбор страницы, не файл); host_ok(url) —
+    проверка адреса на каждом шаге, включая переадресации (нет — 'blocked'); html_ok(url) — то же, но только если ответ оказался
+    страницей (файлы с любого хоста качаются как обычно); страница больше HTML_MAX — 'size'."""
     def left():
         if until is None:
             return FETCH_TIMEOUT
@@ -339,7 +343,7 @@ def fetch(sess, url, max_bytes=MAX_FILE, until=None):
             if left() is None:
                 return {'err': 'net'}
             v = _vet(url)
-            if not v:
+            if not v or (host_ok and not host_ok(url)):
                 return {'err': 'blocked'}
             t = left()
             if t is None:
@@ -364,8 +368,10 @@ def fetch(sess, url, max_bytes=MAX_FILE, until=None):
             if r.status_code >= 300:
                 return {'err': 'http'}
             ctype = r.headers.get('content-type', '').split(';')[0].strip().lower()
-            if 'html' in ctype:
+            if 'html' in ctype and not want_html:
                 return {'err': 'html'}
+            if want_html and 'html' in ctype:
+                max_bytes = min(max_bytes, HTML_MAX)
             if _markup(ctype, b''):
                 return {'err': 'markup'}
             try:
@@ -380,6 +386,10 @@ def fetch(sess, url, max_bytes=MAX_FILE, until=None):
                     return {'err': 'size'}
                 if until and time.time() > until:
                     return {'err': 'net'}
+            if want_html and ('html' in ctype or bytes(data[:HEAD + 64]).lstrip(b'\xef\xbb\xbf \r\n\t').lower().startswith((b'<!doctype html', b'<html'))):
+                if html_ok and not html_ok(url):
+                    return {'err': 'blocked'}
+                return {'html': bytes(data).decode(getattr(r, 'encoding', None) or 'utf-8', 'replace'), 'url': url}
             head = bytes(data[:HEAD + 64])
             if head.startswith(b'\xef\xbb\xbf'):
                 head = head[3:]

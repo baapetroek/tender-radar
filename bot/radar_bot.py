@@ -467,12 +467,47 @@ def proto_retry(p, now=None):
     return age is None or age < datetime.timedelta(days=PROTO_RETRY_DAYS)
 
 
-PROTO_KEYS = ('file', 'size', 'fileErr', 'fileTries', 'fileErrAt')
+PROTO_KEYS = ('file', 'size', 'fileErr', 'fileTries', 'fileErrAt', 'expanded', 'parent')
 
 
 def _proto_ok(p):
     for k in ('fileErr', 'fileTries', 'fileErrAt'):
         p.pop(k, None)
+
+
+PROTO_PAGES = 3          # страниц ЕИС на закупку за прогон при разборе протокола (сама ссылка + до двух вглубь)
+PROTO_PAGE_PAUSE = 1     # пауза между запросами страниц, с
+EIS_STATS = {'pages': 0, 'files': 0}  # за прогон: страниц ЕИС разобрано, файлов-вложений найдено (в журнал — только числа)
+
+
+def eis_expand(sess, url, pages, deadline=None, first_html=None):
+    """Ссылка протокола ведёт на страницу ЕИС, а не на файл: разобрать её и найти вложения ([{'name', 'url'}]).
+    Нет вложений — смотрим страницы протоколов с неё (на 1 уровень вглубь). pages — [осталось страниц на закупку];
+    first_html — страница url, уже полученная (второй раз не запрашиваем). Страницы — через notify.fetch (проверка адреса и
+    переадресаций, только ЕИС, до HTML_MAX, срок deadline)."""
+    files, todo, seen = [], [(url, 0)], {url}
+    while todo and pages[0] > 0:
+        if deadline and time.time() > deadline:
+            break
+        u, lvl = todo.pop(0)
+        if first_html is not None and u == url:
+            h, first_html = first_html, None
+        else:
+            pages[0] -= 1
+            time.sleep(PROTO_PAGE_PAUSE)
+            f = notify.fetch(sess, u, max_bytes=notify.HTML_MAX, until=deadline, want_html=True, host_ok=S.is_eis_url)
+            if 'html' not in f:
+                continue
+            h = f['html']
+        EIS_STATS['pages'] += 1
+        for f in S.eis_files(h, u):
+            if f['url'] not in {x['url'] for x in files}:
+                files.append(f)
+        if not files and lvl == 0:
+            todo += [(x, 1) for x in S.eis_protocol_pages(h, u) if x not in seen][:2]
+            seen.update(x for x, _ in todo)
+    EIS_STATS['files'] += len(files)
+    return files[:PROTO_PER_TENDER]
 
 
 def proto_files(nr, new_p, sess, store, deadline=None, now=None, stats=None):
@@ -484,9 +519,12 @@ def proto_files(nr, new_p, sess, store, deadline=None, now=None, stats=None):
     from urllib.parse import urlsplit
     stats = {} if stats is None else stats
     send = [p['url'] for p in new_p[:2]]
-    attach, per = {}, 0
-    for p in sorted(nr.get('protocols', []), key=lambda p: p.get('url') not in send):
+    attach, per, pages = {}, 0, [PROTO_PAGES]
+    queue = sorted(nr.get('protocols', []), key=lambda p: p.get('url') not in send)
+    for p in queue:  # вложения, найденные на странице ЕИС, дописываются в конец и скачиваются в этом же проходе
         url = p.get('url') or ''
+        if p.get('expanded'):
+            continue  # страница уже разобрана, её файлы — отдельные записи ниже
         try:
             if urlsplit(url).scheme not in ('http', 'https'):
                 continue
@@ -511,11 +549,28 @@ def proto_files(nr, new_p, sess, store, deadline=None, now=None, stats=None):
             continue
         if can_save:
             per += 1
-        f = notify.fetch(sess, url, max_bytes=notify.MAX_FILE if to_tg else PROTO_MAX, until=time.time() + PROTO_FETCH_SEC)
-        if 'err' not in f and to_tg:
+        eis = can_save and S.is_eis_url(url) and not p.get('parent') and pages[0] > 0
+        f = notify.fetch(sess, url, max_bytes=notify.MAX_FILE if to_tg else PROTO_MAX, until=time.time() + PROTO_FETCH_SEC,
+                         want_html=eis, html_ok=S.is_eis_url if eis else None)
+        page_html = f.get('html')
+        if 'err' not in f and 'html' not in f and to_tg:
             attach[url] = (f['name'], f['data'])
         if not can_save:
             continue
+        if page_html is not None:
+            f = {'err': 'html'}  # страница (не файл): разбираем, а если вложений нет — обычная ошибка
+            subs = eis_expand(sess, url, pages, deadline=deadline, first_html=page_html)
+            if subs:
+                have = {x.get('url') for x in nr['protocols']}
+                for sf in subs:
+                    if sf['url'] not in have:
+                        c = {'name': sf['name'] or p.get('name') or 'Протокол', 'url': sf['url'], 'date': p.get('date', ''),
+                             'final': p.get('final', False), 'parent': url}
+                        nr['protocols'].append(c)
+                        queue.append(c)
+                p['expanded'] = True
+                _proto_ok(p)
+                continue
         if 'err' not in f and len(f['data']) > PROTO_MAX:
             f = {'err': 'size'}
         if 'err' in f:
@@ -551,6 +606,49 @@ def proto_stats_text(stats):
     return ', '.join(f'{k} {v}' for k, v in sorted(stats.items()))
 
 
+def need_files(r, now=None):
+    """У результата есть протокол, файл которого ещё можно скачать (нет file, повтор после ошибок не исчерпан, площадка не отключена)."""
+    from urllib.parse import urlsplit
+    for p in r.get('protocols') or []:
+        url = p.get('url') or ''
+        try:
+            ok = urlsplit(url).scheme in ('http', 'https')
+        except ValueError:
+            ok = False
+        if ok and not p.get('file') and not p.get('expanded') and not proto_host_off(url) and proto_retry(p, now):
+            return True
+    return False
+
+
+def result_plan(t, r, now_utc, force=False):
+    """Что делать с отслеживаемой закупкой при проверке итогов: 'open' (подача идёт), 'off' (площадка отключена), 'old' (закрыта
+    давно, TRACK_DAYS), 'recent' (проверена меньше RECHECK_HOURS назад) — пропустить; 'full' — запросить страницу площадки;
+    'files' — только докачать файлы по уже известным ссылкам (закупка давно закрыта, а у протоколов нет файла: без этого
+    протоколы, найденные до появления файлов на сайте, оставались бы одной ссылкой навсегда)."""
+    if S.is_open(t.get('deadline')):
+        return 'open'
+    if t.get('platform') in S.DISABLED:
+        return 'off'
+    stale = False
+    try:
+        dl = datetime.datetime.fromisoformat((t.get('deadline') or '').replace('Z', '+00:00'))
+        if dl.tzinfo is None:
+            dl = dl.replace(tzinfo=S.MSK)
+        stale = now_utc - dl > datetime.timedelta(days=TRACK_DAYS)
+    except ValueError:
+        pass
+    if r.get('checkedAt'):
+        try:
+            age = now_utc - datetime.datetime.fromisoformat(r['checkedAt'].replace('Z', '+00:00'))
+            if age < datetime.timedelta(hours=RECHECK_HOURS) and not force:
+                return 'recent'
+        except ValueError:
+            pass
+    if stale:
+        return 'files' if need_files(r, now=now_utc.isoformat()) else 'old'
+    return 'full'
+
+
 def apply_result(t, r, nr, sess, store, stamp, deadline=None, stats=None, fetch=True):
     """Итоги закупки t после проверки: r — прежние (t['result']), nr — свежие с площадки. Переносит сведения о файлах,
     скачивает файлы протоколов (proto_files), присылает новые протоколы (каждый — один раз), пишет t['result'].
@@ -569,9 +667,9 @@ def apply_result(t, r, nr, sess, store, stamp, deadline=None, stats=None, fetch=
                     p[k] = o[k]
     if nr.get('protocols') is not r.get('protocols'):  # скачанный протокол пропал со страницы площадки — файл оставляем
         urls = {p.get('url') for p in nr.get('protocols', [])}
-        nr['protocols'] = nr.get('protocols', []) + [p for p in r.get('protocols', []) if p.get('file') and p.get('url') not in urls]
+        nr['protocols'] = nr.get('protocols', []) + [p for p in r.get('protocols', []) if (p.get('file') or p.get('parent')) and p.get('url') not in urls]
     done = set(r.get('sentUrls') or ([p['url'] for p in r.get('protocols', [])] if r.get('sentAt') else []))
-    new_p = [p for p in nr.get('protocols', []) if p['url'] not in done]
+    new_p = [p for p in nr.get('protocols', []) if p['url'] not in done and not p.get('parent')]  # вложения страницы протокола в Telegram отдельно не шлём
     if not fetch:
         att = []  # --dry-run: без скачивания (и notify.send не качает сам)
     else:
@@ -581,12 +679,16 @@ def apply_result(t, r, nr, sess, store, stamp, deadline=None, stats=None, fetch=
             k = 'exc:' + type(e).__name__
             stats[k] = stats.get(k, 0) + 1
             att = None
+    sent_set = done | {p['url'] for p in new_p}  # вложения страницы протокола отдельно не рассылаем: родитель уже учтён
+    kids = {p['url'] for p in nr.get('protocols', []) if p.get('parent') in sent_set}
+    if kids - sent_set and not new_p and done:
+        nr['sentUrls'] = sorted(sent_set | kids)
     if new_p:
         nr.setdefault('foundAt', stamp)
         head = 'Итоги закупки' if any(p.get('final') for p in new_p) else 'Новый протокол по закупке'
         if notify.configured() and notify.send(t, nr, sess, protos=new_p, head=head, files=att):
             nr['sentAt'] = stamp
-            nr['sentUrls'] = sorted(done | {p['url'] for p in new_p})
+            nr['sentUrls'] = sorted(sent_set | kids)
             sent = True
     t['result'] = nr
     return sent
@@ -1063,7 +1165,7 @@ def run(a, slug, logfile=None):
     # Протоколы отслеживаемых закупок («Отследить», «Участвуем»): присылаем каждый новый протокол и сохраняем файлы для сайта
     sent = checked = 0
     pstore = proto_store(repo, pw, a.dry_run)
-    pstats, res_err = {}, {}
+    pstats, res_err, skipped = {}, {}, {}
     now_utc = datetime.datetime.now(datetime.timezone.utc)
     s_res = S.session()
     for t in sorted((fresh[i] for i in tracked if i in fresh), key=lambda t: t.get('deadline') or ''):
@@ -1073,28 +1175,16 @@ def run(a, slug, logfile=None):
             log.warning('Итоги: крайний срок прогона (%d мин) — остальные проверю в следующий раз', POST_DEADLINE // 60)
             break
         r = t.get('result') or {}
-        if S.is_open(t.get('deadline')):
-            continue  # подача ещё идёт — протоколов нет
-        if t.get('platform') in S.DISABLED:
-            continue  # площадка отключена (Tender.Pro: проверка браузера) — страницу не запрашиваем
-        try:
-            dl = datetime.datetime.fromisoformat((t.get('deadline') or '').replace('Z', '+00:00'))
-            if dl.tzinfo is None:
-                dl = dl.replace(tzinfo=S.MSK)
-            if now_utc - dl > datetime.timedelta(days=TRACK_DAYS):
-                continue  # давно закрыта — больше не проверяем
-        except ValueError:
-            pass
-        if r.get('checkedAt'):
-            try:
-                age = now_utc - datetime.datetime.fromisoformat(r['checkedAt'].replace('Z', '+00:00'))
-                if age < datetime.timedelta(hours=RECHECK_HOURS) and not a.sources:
-                    continue
-            except ValueError:
-                pass
+        plan = result_plan(t, r, now_utc, bool(a.sources))
+        if plan in ('open', 'off', 'old', 'recent'):
+            skipped[plan] = skipped.get(plan, 0) + 1
+            continue
         checked += 1
         try:
-            nr = S.result_for(s_res, t, deadline=RUN_T0 + POST_DEADLINE, tries=2)
+            if plan == 'files':  # закупка давно закрыта, но у протоколов нет файла: страницу площадки не запрашиваем, докачиваем по прежним ссылкам
+                nr = {'stage': r.get('stage', ''), 'protocols': r.get('protocols', [])}
+            else:
+                nr = S.result_for(s_res, t, deadline=RUN_T0 + POST_DEADLINE, tries=2)
         except Exception as e:  # без номера закупки и текста ошибки (там адрес): журнал публикуется открыто
             res_err[type(e).__name__] = res_err.get(type(e).__name__, 0) + 1
             nr = {'stage': r.get('stage', ''), 'protocols': r.get('protocols', [])}
@@ -1104,6 +1194,10 @@ def run(a, slug, logfile=None):
     if tracked:
         log.info('Итоги: проверено %d, отправлено протоколов %d, файлов для сайта сохранено %d (%.1f МБ)', checked, sent,
                  pstore.n if pstore else 0, (pstore.bytes if pstore else 0) / 1048576)
+    if EIS_STATS['pages'] or EIS_STATS['files']:
+        log.info('Протоколы ЕИС: страниц разобрано %d, файлов найдено %d', EIS_STATS['pages'], EIS_STATS['files'])
+    if tracked and skipped:  # почему отслеживаемые закупки не проверялись: подача идёт / площадка отключена / давно закрыта / проверена недавно
+        log.info('Итоги: не проверялись — %s', proto_stats_text(skipped))
     if res_err:
         log.warning('Итоги: ошибка проверки у %d закупок (%s)', sum(res_err.values()), proto_stats_text(res_err))
     if pstats:
