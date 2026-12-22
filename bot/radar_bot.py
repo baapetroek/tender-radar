@@ -27,7 +27,7 @@ from radar.geo import foreign_reason, locate, by_number as geo_by_number
 from radar.geocode import Geocoder, extract as extract_addr
 
 log = logging.getLogger('radar')
-PREFIX = {'ЕИС': 'eis', 'ТЭК-Торг': 'tek', 'РАД': 'rad', 'B2B-Center': 'b2b', 'Bidzaar': 'bz', 'Tender.Pro': 'tp', 'Фабрикант': 'fb', 'Росэлторг': 'rt', 'ЭТП ГПБ': 'gpb'}
+PREFIX = {'ЕИС': 'eis', 'ТЭК-Торг': 'tek', 'РАД': 'rad', 'B2B-Center': 'b2b', 'Bidzaar': 'bz', 'Tender.Pro': 'tp', 'Фабрикант': 'fb', 'Росэлторг': 'rt', 'ЭТП ГПБ': 'gpb', 'ЭТП ТМК': 'tmk'}
 KEEP_DAYS_AFTER_DEADLINE = 3
 MAX_RESULT_CHECKS = 40
 RECHECK_HOURS = 6

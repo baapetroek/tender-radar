@@ -696,6 +696,93 @@ def bidzaar(s, kw, cu, inn):
     return res
 
 
+# ---------------------------------------------------------------- ЭТП ТМК (zakupki.tmk-group.com, закупки Группы ТМК)
+# robots.txt площадки (Disallow: /) по решению владельца не соблюдаем, но: только открытая часть без входа, капчу и защиту
+# не обходим, при 403/429/капче/ответе не JSON — прекращаем обход (mark_partial), ретраев нет, пауза 2 с между запросами.
+TMK = 'https://zakupki.tmk-group.com'
+TMK_PAUSE = 2
+
+
+def _utc_key(d):
+    try:
+        dt = datetime.datetime.fromisoformat(d.replace('Z', '+00:00'))
+        return (dt if dt.tzinfo else dt.replace(tzinfo=MSK)).timestamp()
+    except ValueError:
+        return 0
+
+
+def in_collect():
+    """Вызвана ли площадка из collect() (там всегда begin()). Поиск по запросу (archive.search_*, потоки без begin()) — нет."""
+    return hasattr(_ctx, 'deadline')
+
+
+def tmk(s, kw, cu, inn):
+    """Поиск по запросу (вне collect() или S.FAST): серверный фильтр query и одна страница (25), статус 2.
+    Обычный прогон (collect): все закупки со статусом «приём заявок»; отбор по словам и заказчикам делает общий matcher (как у Bidzaar).
+    ИНН и регион в API нет: «только Россия» проверяет общий geo.foreign_reason (по валюте и тексту)."""
+    search = (not in_collect() or FAST) and bool(kw)
+    res, seen, seen_n, total = [], set(), set(), None
+    hdr = {'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest', 'Referer': TMK + '/'}
+
+    def stop(why):
+        log.warning('ЭТП ТМК: обход остановлен (%s), собрано %d', why, len(res))
+        mark_partial('ЭТП ТМК: ' + why)
+        return res
+
+    try:
+        r = s.get(TMK + '/', timeout=30)  # выдаёт куки
+        if r.status_code != 200:
+            return stop(f'HTTP {r.status_code}')
+        for page in range(1 if search else 60):
+            if time_up():
+                break
+            time.sleep(TMK_PAUSE)
+            flt = {'start': page * 25, 'limit': 25, 'sort': 'date_published', 'dir': 'DESC', 'status': 2}
+            if search:
+                flt['query'] = str(kw[0])
+            body = {'action': 'Procedure', 'method': 'list', 'type': 'rpc', 'tid': 1, 'data': [flt]}
+            r = s.post(TMK + '/index.php?rpctype=direct&module=default', json=body, headers=hdr, timeout=30)
+            if r.status_code != 200:
+                return stop(f'HTTP {r.status_code}')
+            try:
+                j = r.json()
+                result = j['result']
+                items = result['procedures']
+                total = int(result['totalCount'])
+            except (ValueError, KeyError, TypeError):
+                return stop('ответ не JSON или без списка')
+            for x in items:
+                if not isinstance(x, dict) or x.get('id') in seen or (x.get('registry_number') and x['registry_number'] in seen_n):
+                    continue
+                seen.add(x.get('id'))
+                seen_n.add(x.get('registry_number'))
+                sample('ЭТП ТМК', x)
+                title = ' '.join(str(x.get('title') or '').split())
+                lots = [l for l in x.get('lots') or [] if isinstance(l, dict)]
+                subj = []
+                for l in lots:
+                    sb = ' '.join(str(l.get('subject') or '').split())
+                    if sb and sb != title and sb not in subj:
+                        subj.append(sb)
+                if subj:
+                    title = (title + ': ' if title else '') + '; '.join(subj)
+                opened = [l for l in lots if l.get('status') == 2]
+                prs = [v for v in (num(l.get('start_price')) for l in opened) if v]
+                pr = sum(prs) if prs else num(x.get('total_price'))  # сумма цен открытых лотов; «0.00» — цена не раскрыта, num() даёт None
+                dates = [d for d in (any_date(l.get('date_end_registration')) for l in (opened or lots)) if d]
+                res.append(dict(n=str(x.get('registry_number') or x.get('id')), t=title, c=x.get('short_name') or '', pr=pr,
+                                cur=x.get('currency_name') or 'RUB', d=max(dates, key=_utc_key) if dates else '',
+                                reg='', u=f"{TMK}/#com/procedure/view/procedure/{x.get('id')}", law='Коммерческие', m='ЭТП ТМК',
+                                pub=any_date(x.get('date_published'))))
+            if search or (page + 1) * 25 >= total:
+                break
+            if not items:
+                return stop('пустая страница')
+    except requests.RequestException as e:
+        return stop('сбой сети ' + type(e).__name__)
+    return res
+
+
 # ---------------------------------------------------------------- Tender.Pro
 def tenderpro(s, kw, cu, inn):
     res = []
@@ -942,6 +1029,7 @@ SOURCES = {
     'Фабрикант': fabrikant,
     'Росэлторг': roseltorg,
     'ЭТП ГПБ': etpgpb,
+    'ЭТП ТМК': tmk,
 }
 
 # Отключённые площадки: сборщик не вызывается (collect их пропускает), в meta.disabled пишется причина.

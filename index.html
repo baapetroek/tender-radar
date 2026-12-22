@@ -407,7 +407,7 @@ button.stat[data-q=all][aria-pressed=true]{box-shadow:none;border-color:var(--li
   <div id="mapWrap" class="mapw" hidden><div id="map" role="region" aria-label="Карта закупок"></div><aside id="mapSide" class="mside"></aside></div>
   <p id="mapNone" class="mnone" hidden></p>
  </section>
- <p class="foot">Обновляется каждые 2 часа круглосуточно (01:01, 03:01 … 23:01 по МСК), а также по кнопке «Обновить». Площадки: ЕИС, ТЭК-Торг, РАД, Росэлторг, ЭТП ГПБ, B2B-Center, Bidzaar, Фабрикант. Tender.Pro отключён: его закупки приходят через ЕИС.</p>
+ <p class="foot">Обновляется каждые 2 часа круглосуточно (01:01, 03:01 … 23:01 по МСК), а также по кнопке «Обновить». Площадки: ЕИС, ТЭК-Торг, РАД, Росэлторг, ЭТП ГПБ, B2B-Center, Bidzaar, Фабрикант, ЭТП ТМК. Tender.Pro отключён: его закупки приходят через ЕИС.</p>
 </main>
 <aside class="insp" id="insp" aria-label="ИИ-поиск и карточка закупки">
  <div class="ih"><b>ИИ-поиск и карточка</b><button type="button" class="ix" id="inspX" aria-label="Закрыть панель">×</button></div>
@@ -981,7 +981,7 @@ async function findOnPlatforms(num,words){
 let vKey=null,vSalt=null,vRows=[],vExists=null,vSha=null,vDirty=false,vPw="",vAccess=null;
 const VPLAT=[[/еис|zakupki\.gov/i,"ЕИС","https://zakupki.gov.ru"],[/тэк|tektorg/i,"ТЭК-Торг","https://www.tektorg.ru"],[/росэлторг|roseltorg|россети|русгидро/i,"Росэлторг","https://www.roseltorg.ru"],
  [/газпромбанк|этп\s*гпб|etpgpb|гпб/i,"ЭТП ГПБ","https://etpgpb.ru"],[/рад\b|lot-online|российский аукционный/i,"РАД","https://lot-online.ru"],[/b2b/i,"B2B-Center","https://www.b2b-center.ru"],
- [/bidzaar|бидзаар/i,"Bidzaar","https://bidzaar.com"],[/tender\.?pro|тендер\s*про/i,"Tender.Pro","https://www.tender.pro"],[/фабрикант|fabrikant/i,"Фабрикант","https://www.fabrikant.ru"],
+ [/bidzaar|бидзаар/i,"Bidzaar","https://bidzaar.com"],[/тмк|tmk-group/i,"ЭТП ТМК","https://zakupki.tmk-group.com"],[/tender\.?pro|тендер\s*про/i,"Tender.Pro","https://www.tender.pro"],[/фабрикант|fabrikant/i,"Фабрикант","https://www.fabrikant.ru"],
  [/сбер|sberbank-ast|сбербанк-аст/i,"Сбербанк-АСТ","https://www.sberbank-ast.ru"],[/ртс|rts-tender/i,"РТС-тендер","https://www.rts-tender.ru"],[/контур|kontur/i,"Контур.Закупки","https://zakupki.kontur.ru"]];
 function vPlat(s,url){const x=(s||"")+" "+(url||"");for(const[rx,n,u]of VPLAT)if(rx.test(x))return[n,u];return[s||"",url||""]}
 const VITER=600000;let vIter=VITER;
