@@ -1,5 +1,6 @@
 """Отправка итоговых протоколов: Telegram и/или почта (что настроено в /etc/tender-radar.env)."""
 import os, re, smtplib, logging, html, mimetypes, socket, ipaddress, unicodedata
+from email.header import decode_header, make_header
 from urllib.parse import urljoin, urlsplit
 from email.message import EmailMessage
 import requests
@@ -144,23 +145,59 @@ def _text(t, r, plain=False, protos=None, head='Итоги закупки'):
     return '\n'.join(lines)
 
 
-def _fname(r, url, ctype):
-    """Имя файла: из Content-Disposition (filename* или filename), иначе из адреса; без папок, с расширением."""
-    name = ''
-    cd = r.headers.get('content-disposition', '')
+def _clean_name(name):
+    """Без символов управления (Cc), форматирования (Cf: U+200E/U+200F, U+202A–U+202E, U+2066–U+2069 — смена направления
+    текста прячет настоящее расширение: «протокол\u202Efdp.exe») и одиночных суррогатов (Cs: не кодируются в zip)."""
+    return ''.join(ch for ch in name if unicodedata.category(ch) not in ('Cc', 'Cf', 'Cs'))
+
+
+def _base_name(name):
+    """Очищенное имя без папок; может быть пустым."""
+    return _clean_name(name).replace('\\', '/').rsplit('/', 1)[-1].strip(' .')
+
+
+def _cut(name, limit=150):
+    """Не длиннее limit: укорачивается основа, расширение (до 10 знаков) остаётся."""
+    if len(name) <= limit:
+        return name
+    base, dot, ext = name.rpartition('.')
+    if not dot or len(ext) > 10:
+        return name[:limit]
+    return base[:limit - len(ext) - 1] + '.' + ext
+
+
+def _rfc2047(name):
+    """«=?UTF-8?B?…?=» (так отдаёт имя РАД) -> текст; не такое или не разбирается — None."""
+    if '=?' not in name or '?=' not in name:
+        return None
+    try:
+        out = str(make_header(decode_header(name)))
+    except Exception:
+        return None
+    return out if out != name else None
+
+
+def _header_name(cd):
+    """Имя из Content-Disposition (filename* в UTF-8 или filename, в том числе RFC 2047); None — извлечь не удалось."""
     m = re.search(r"filename\*\s*=\s*(?:UTF-8|utf-8)''([^;]+)", cd) or re.search(r'filename\s*=\s*"?([^";]+)', cd)
-    if m:
+    if not m:
+        return None
+    name = _rfc2047(m[1].strip())  # до отрезания папок: «/» бывает в самом base64
+    if name is None:
         name = requests.utils.unquote(m[1].strip())
         try:  # requests читает заголовки как latin-1: имя в UTF-8 (так отдаёт ЕИС) превращается в «кракозябры»
             name = name.encode('latin-1').decode('utf-8')
         except (UnicodeEncodeError, UnicodeDecodeError):
             pass
-    elif '.' in url.rsplit('/', 1)[-1]:
-        name = requests.utils.unquote(url.rsplit('/', 1)[-1].split('?')[0])
-    # символы управления (Cc) и форматирования (Cf: U+200E/U+200F, U+202A–U+202E, U+2066–U+2069 — смена направления
-    # текста прячет настоящее расширение: «протокол\u202Efdp.exe»), без папок
-    name = ''.join(ch for ch in name if unicodedata.category(ch) not in ('Cc', 'Cf'))
-    name = name.replace('\\', '/').rsplit('/', 1)[-1].strip(' .')[:150] or 'protocol'
+    return name
+
+
+def _fname(r, url, ctype):
+    """Имя файла: из Content-Disposition (filename* или filename, в том числе RFC 2047), иначе из адреса; без папок, с расширением."""
+    name = _header_name(r.headers.get('content-disposition', ''))
+    if name is None:
+        name = requests.utils.unquote(url.rsplit('/', 1)[-1].split('?')[0]) if '.' in url.rsplit('/', 1)[-1] else ''
+    name = _cut(_base_name(name)) or 'protocol'
     if '.' not in name:
         name += mimetypes.guess_extension(ctype or '') or '.bin'
     return name
@@ -325,7 +362,7 @@ def _markup(ctype, head):
 
 
 def fetch(sess, url, max_bytes=MAX_FILE, until=None, want_html=False, host_ok=None, html_ok=None):
-    """Скачать файл протокола. {'name', 'type', 'data'} или {'err': причина}: 'html' (страница вместо файла: вход,
+    """Скачать файл протокола. {'name', 'type', 'data', 'named'} или {'err': причина}: 'html' (страница вместо файла: вход,
     проверка браузера), 'markup' (SVG; XML пропускается), 'size' (больше max_bytes), 'http' (ответ 4xx/5xx, много
     переадресаций), 'net' (сеть, время вышло), 'blocked' (не http/https, адрес во внутренней сети или читается
     по-разному — и на любом шаге переадресации). Соединение — с адресом, который проверен (_vet), без повторного DNS.
@@ -399,7 +436,8 @@ def fetch(sess, url, max_bytes=MAX_FILE, until=None, want_html=False, host_ok=No
                 return {'err': 'html'}  # страница входа под видом файла
             if _markup(ctype, head):
                 return {'err': 'markup'}
-            return {'name': _fname(r, url, ctype), 'type': ctype or 'application/octet-stream', 'data': bytes(data)}
+            return {'name': _fname(r, url, ctype), 'type': ctype or 'application/octet-stream', 'data': bytes(data),
+                    'named': bool(_base_name(_header_name(r.headers.get('content-disposition', '')) or ''))}  # имя прислал сервер
         finally:
             r.close()
     except Exception:

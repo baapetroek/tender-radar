@@ -5,7 +5,8 @@
 сбор занимает до 3 минут, а служба в это время должна отвечать на команды).
 
 Робот открывает страницу закупки (notify.fetch: проверка адреса и переадресаций, лимиты, срок), собирает ссылки на файлы
-(klod.doc_links — тот же сбор, что у Клода, список расширений шире; для ЕИС ещё вкладка документов и sources.eis_files),
+(klod.doc_links — тот же сбор, что у Клода, список расширений шире; для ЕИС ещё вкладка документов и sources.eis_files;
+у РАД страница пустая без JavaScript — список файлов берётся из JSON API площадки, rad_files),
 скачивает их через notify.fetch и кладёт в zip в памяти (zip/rar внутри документации — как есть).
 Результат — по решению пользователя 22.12 БЕЗ шифрования: <hash>.zip и рядом <hash>.json в ВЕТКЕ docs (не main: сервер клонирует
 только main, а история с десятками МБ архивов в main недопустима; ветка пересоздаётся orphan-коммитом, см. cleanup) (число файлов, размер, время,
@@ -15,6 +16,7 @@
 Готовый архив моложе CACHE_HOURS отдаётся повторно без скачивания; старше KEEP_DAYS — удаляется вместе с .json.
 В журнал (публичный) идут только числа и коды: ни номеров закупок, ни адресов."""
 import base64, hashlib, io, json, logging, os, queue, re, threading, time, zipfile
+from urllib.parse import parse_qs, urlencode, urlsplit
 import requests
 
 from . import notify
@@ -38,6 +40,11 @@ EXTS = ('.pdf', '.doc', '.docx', '.xls', '.xlsx', '.xlsm', '.rtf', '.odt', '.ods
         '.xml', '.dwg', '.dxf', '.jpg', '.jpeg', '.png', '.tif', '.tiff', '.ppt', '.pptx', '.sig')
 PACKED = ('.zip', '.rar', '.7z', '.pdf', '.docx', '.xlsx', '.pptx', '.jpg', '.jpeg', '.png', '.odt', '.ods')  # не сжимаем повторно
 
+RAD_HOST = 'tender.lot-online.ru'
+RAD_API = f'https://{RAD_HOST}/api-gateway/etp/procedure/'
+RAD_FILE = f'https://{RAD_HOST}/etp/downloadppf?'   # не /api-gateway/…: тот гостю отвечает 401
+RAD_JSON_MAX = 8 * 1024 * 1024
+
 QUEUE_MAX = 20
 _jobs = queue.Queue(maxsize=QUEUE_MAX)
 _lock = threading.Lock()   # очередь и жизнь потока: постановка и выход потока не должны разминуться
@@ -60,6 +67,56 @@ def _eis_docs_pages(url):
     return []
 
 
+def _rad_api(url):
+    """Адрес JSON закупки РАД по адресу её страницы (/procedure?procedureNumber=…&lotNumber=…) или None."""
+    try:
+        u = urlsplit(url)
+        if u.hostname != RAD_HOST or u.path.rstrip('/') != '/procedure':
+            return None
+        q = parse_qs(u.query)
+    except ValueError:
+        return None
+    num, lot = q.get('procedureNumber', [''])[0], q.get('lotNumber', ['1'])[0]
+    if not re.fullmatch(r'[A-Za-z0-9]{1,40}', num) or not re.fullmatch(r'[0-9]{1,6}', lot):
+        return None
+    return f'{RAD_API}{num}/{lot}'
+
+
+def _rad_dtos(j):
+    """Все fileDTO (объекты с uuid и fileName) из любых веток JSON, в порядке документа, без external и дублей uuid."""
+    out, seen, stack = [], set(), [j]
+    while stack:
+        x = stack.pop()
+        if isinstance(x, list):
+            stack += reversed(x)
+        elif isinstance(x, dict):
+            uuid = x.get('uuid')
+            if 'fileName' in x and isinstance(uuid, str) and re.fullmatch(r'[A-Za-z0-9]{1,64}', uuid) and x.get('external') is not True and uuid not in seen:
+                seen.add(uuid)
+                out.append((notify._clean_name(str(x['fileName'] or '')) or 'файл', uuid))
+            stack += reversed(list(x.values()))
+    return out
+
+
+def rad_files(sess, url, until):
+    """Файлы закупки РАД из API -> ([(имя, адрес скачивания)], None). Не РАД — (None, None). API не ответил — (None, код):
+    'net' (сеть, время) или 'page' (ошибка HTTP, не JSON, больше лимита); тогда разбирается страница."""
+    api = _rad_api(url)
+    if not api:
+        return None, None
+    f = notify.fetch(sess, api, max_bytes=RAD_JSON_MAX, until=until, host_ok=lambda u: urlsplit(u).hostname == RAD_HOST)
+    time.sleep(PAUSE)
+    if 'err' in f:
+        return None, 'net' if f['err'] == 'net' else 'page'
+    try:
+        j = json.loads(f['data'])
+    except (ValueError, RecursionError):
+        return None, 'page'
+    if not isinstance(j, (dict, list)):
+        return None, 'page'
+    return [(name, RAD_FILE + urlencode({'uuid': uuid})) for name, uuid in _rad_dtos(j)], None
+
+
 def _page(sess, url, until):
     """HTML страницы или код ошибки. «Проверка браузера» (Anubis) проходится как у остальных площадок."""
     from . import anubis
@@ -80,10 +137,11 @@ def _page(sess, url, until):
 
 
 def collect_links(sess, urls, until):
-    """-> (ссылки [(подпись, адрес)] не больше MAX_FILES, страниц открыто, код ошибки страницы или None, если открыта хоть одна)."""
+    """-> (ссылки [(подпись, адрес)] не больше MAX_FILES, страниц открыто, код ошибки страницы или None, если открыта хоть одна).
+    Ссылок нет, а API РАД не ответил — код 'page' или 'rad_net', даже если пустая страница приложения открылась."""
     from bs4 import BeautifulSoup
     from . import klod, sources
-    found, seen, opened, err = [], set(), 0, None
+    found, seen, opened, err, rad_err = [], set(), 0, None, None
     todo = []
     for u in urls:
         todo += [u] + _eis_docs_pages(u)
@@ -91,6 +149,15 @@ def collect_links(sess, urls, until):
         if time.time() > until:
             err = err or 'net'
             break
+        rad, e = rad_files(sess, u, until)
+        rad_err = e or rad_err
+        if rad is not None:
+            opened += 1
+            for label, href in sorted(rad, key=lambda x: not klod.DOC_PRIO.search(x[0])):  # как ниже: ТЗ и спецификации вперёд
+                if href not in seen:
+                    seen.add(href)
+                    found.append((label, href))
+            continue
         f, e = _page(sess, u, until)
         time.sleep(PAUSE)
         if not f:
@@ -105,11 +172,13 @@ def collect_links(sess, urls, until):
             if href not in seen and href.startswith(('http://', 'https://')):
                 seen.add(href)
                 found.append((label, href))
+    if rad_err and not found:  # список файлов не получен — это не «файлов нет»
+        return [], opened, 'rad_net' if rad_err == 'net' else 'page'
     return found[:MAX_FILES], opened, (None if opened else err)
 
 
 def _safe_name(name, used):
-    name = re.sub(r'[\\/:*?"<>|\x00-\x1f]', '_', str(name or '')).strip(' .')[:150] or 'файл'
+    name = notify._cut(re.sub(r'[\\/:*?"<>|\x00-\x1f]', '_', str(name or '')).strip(' .')) or 'файл'
     base, dot, ext = name.rpartition('.')
     if not dot:
         base, ext = name, ''
@@ -135,7 +204,12 @@ def build_zip(sess, links, until):
             if 'err' in f:
                 errs[f['err']] = errs.get(f['err'], 0) + 1
                 continue
-            name = _safe_name(f['name'], used)
+            # РАД без имени в ответе: в адресе только uuid — берём fileName из JSON (подпись ссылки)
+            name = f['name']
+            if href.startswith(RAD_FILE) and not f['named']:
+                # у fileName без расширения — то, что вывел _fname по типу содержимого
+                name = label if re.search(r'\.(?=[0-9]*[A-Za-z])[A-Za-z0-9]{1,5}$', label) else label + os.path.splitext(name)[1]
+            name = _safe_name(name, used)
             comp = zipfile.ZIP_STORED if name.lower().endswith(PACKED) else zipfile.ZIP_DEFLATED
             z.writestr(zipfile.ZipInfo(name, time.localtime(time.time())[:6]), f['data'], compress_type=comp)
             total += len(f['data'])
@@ -151,7 +225,7 @@ def make(sess, urls, until=None):
     links, pages, perr = collect_links(sess, urls, until)
     stat = {'pages': pages, 'links': len(links)}
     if perr:
-        return {'ok': False, 'err': 'login' if perr == 'html' else 'page', **stat}
+        return {'ok': False, 'err': {'html': 'login', 'rad_net': 'net'}.get(perr, 'page'), **stat}
     if not links:
         return {'ok': False, 'err': 'none', **stat}
     data, n, size, errs = build_zip(sess, links, until)

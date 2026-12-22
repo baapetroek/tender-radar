@@ -101,6 +101,120 @@ class T(unittest.TestCase):
         self.assertNotIn('eis-1', h)
 
 
+class TRad(unittest.TestCase):
+    URL = 'https://tender.lot-online.ru/procedure?procedureNumber=RAD1&lotNumber=2'
+    API = 'https://tender.lot-online.ru/api-gateway/etp/procedure/RAD1/2'
+    DL = 'https://tender.lot-online.ru/etp/downloadppf?uuid='
+
+    @staticmethod
+    def js(obj):
+        return Resp(body=json.dumps(obj).encode(), ctype='application/json')
+
+    @staticmethod
+    def dto(uuid, name, **kw):
+        return {'fileDTO': {'uuid': uuid, 'fileName': name, 'external': False, **kw}}
+
+    @staticmethod
+    def rfc(name):
+        return '=?UTF-8?B?' + base64.b64encode(name.encode()).decode() + '?='
+
+    def test_nested_duplicates_external(self):
+        j = {'notices': [{'fileSignResponse': [self.dto('dbfile1', 'Приглашение.zip'), self.dto('dbfile2', 'b.pdf', external=True),
+                                               self.dto(None, 'c.pdf'), self.dto('', 'd.pdf'), None]}],
+             'protocols': {'deep': [[self.dto('dbfile3', 'Протокол.pdf')]]}, 'again': self.dto('dbfile1', 'Приглашение.zip'),
+             'stages': [{'stageList': [{'docsInfo': None}]}]}
+        s = Sess({self.API: self.js(j)})
+        links, opened, err = docs.collect_links(s, [self.URL], time.time() + 60)
+        self.assertEqual(links, [('Приглашение.zip', self.DL + 'dbfile1'), ('Протокол.pdf', self.DL + 'dbfile3')])
+        self.assertEqual((opened, err), (1, None))
+        self.assertEqual(s.calls, [self.API])  # пустую страницу приложения не открываем
+
+    def test_build_and_names(self):
+        j = [self.dto('u1', 'из-json.zip'), self.dto('u2', 'Без имени\u202e.docx')]
+        s = Sess({self.API: self.js(j),
+                  self.DL + 'u1': Resp(body=b'PK1', ctype='application/x-zip-compressed',
+                                       cd=f'attachment; filename="{self.rfc("Приглашение.zip")}"'),
+                  self.DL + 'u2': Resp(body=b'PK2', ctype='application/octet-stream')})
+        r = docs.make(s, [self.URL])
+        self.assertTrue(r['ok'], r)
+        self.assertEqual(names(r['zip']), ['Без имени.docx', 'Приглашение.zip'])
+
+    def test_default_lot_and_no_files(self):
+        url = 'https://tender.lot-online.ru/procedure?procedureNumber=RAD1'
+        s = Sess({self.API[:-1] + '1': self.js({'notices': []})})
+        self.assertEqual(docs.make(s, [url])['err'], 'none')
+
+    def test_bad_number(self):
+        base = 'https://tender.lot-online.ru/procedure'
+        for q in ('', '?procedureNumber=', '?procedureNumber=..%2F..%2Fx', '?procedureNumber=a/b', '?procedureNumber=RAD1%3Fx',
+                  '?procedureNumber=RAD1&lotNumber=1/..', '?procedureNumber=RAD1&lotNumber=x'):
+            self.assertIsNone(docs._rad_api(base + q), q)
+        self.assertIsNone(docs._rad_api('https://etp.example/procedure?procedureNumber=RAD1'))
+        s = Sess({base + '?procedureNumber=a/b': html()})
+        docs.collect_links(s, [base + '?procedureNumber=a/b'], time.time() + 60)
+        self.assertEqual(s.calls, [base + '?procedureNumber=a/b'])  # API не запрашивался
+
+    def test_api_fail_falls_back_to_page(self):
+        for bad in (Resp(code=401, ctype='application/json'), Resp(body=b'<html></html>', ctype='text/html'),
+                    Resp(body=b'not json', ctype='application/json')):
+            s = Sess({self.API: bad, self.URL: html(('/a.pdf', 'a'))})
+            links, opened, err = docs.collect_links(s, [self.URL], time.time() + 60)
+            self.assertEqual((links, opened, err), ([('a', 'https://tender.lot-online.ru/a.pdf')], 1, None))
+            self.assertEqual(s.calls, [self.API, self.URL])
+
+    def test_api_fail_is_not_none(self):
+        """API не ответил, а на странице приложения ссылок нет — это не «файлов нет»."""
+        for bad, code in ((Resp(code=500, ctype='application/json'), 'page'), (Resp(code=429, ctype='application/json'), 'page'),
+                          (Resp(body=b'not json', ctype='application/json'), 'page'), (Resp(body=b'1', ctype='application/json'), 'page'),
+                          (None, 'net')):  # None — сбой сети
+            s = Sess({self.API: bad, self.URL: html()})
+            self.assertEqual(docs.make(s, [self.URL])['err'], code, code)
+        with mock.patch.object(docs, 'RAD_JSON_MAX', 10):
+            s = Sess({self.API: self.js({'notices': ['x' * 20]}), self.URL: html()})
+            self.assertEqual(docs.make(s, [self.URL])['err'], 'page')
+        s = Sess({self.API: Resp(code=500)})  # и страница не открылась
+        self.assertEqual(docs.make(s, [self.URL])['err'], 'page')
+
+    def test_extension_kept(self):
+        j = [self.dto('u1', 'ТЗ'), self.dto('u2', 'п. 5 ТЗ'), self.dto('u3', 'д' * 200 + '.docx')]
+        s = Sess({self.API: self.js(j), **{self.DL + u: Resp(body=b'%PDF') for u in ('u1', 'u2', 'u3')}})
+        r = docs.make(s, [self.URL])
+        self.assertEqual(names(r['zip']), sorted(['ТЗ.pdf', 'п. 5 ТЗ.pdf', 'д' * 145 + '.docx']))
+        cd = f'attachment; filename="{self.rfc("ж" * 200 + ".xlsx")}"'  # и имя из заголовка
+        self.assertEqual(notify._fname(Resp(cd=cd), self.DL + 'u', 'application/zip'), 'ж' * 145 + '.xlsx')
+        self.assertEqual(docs._safe_name('a' * 200 + '.pdf', set()), 'a' * 146 + '.pdf')
+
+    def test_named_only_when_extracted(self):
+        for cd, named in (("attachment; filename*=windows-1251''%D2%C7.pdf", False), ('attachment; filename=""', False),
+                          ('attachment; filename=". "', False), ('attachment', False), ('', False),
+                          ('attachment; filename="a.pdf"', True), ("attachment; filename*=UTF-8''%D0%A2.pdf", True)):
+            f = notify.fetch(Sess({self.DL + 'u': Resp(body=b'%PDF', cd=cd)}), self.DL + 'u')
+            self.assertEqual(f['named'], named, cd)
+        s = Sess({self.API: self.js([self.dto('u1', 'ТЗ.pdf')]),
+                  self.DL + 'u1': Resp(body=b'%PDF', cd="attachment; filename*=windows-1251''%D2%C7.pdf")})
+        self.assertEqual(names(docs.make(s, [self.URL])['zip']), ['ТЗ.pdf'])
+
+    def test_surrogates_and_bad_uuid(self):
+        j = [self.dto('u1', 'a\ud800b.pdf'), self.dto('../x', 'c.pdf'), self.dto('u&v=1', 'd.pdf'), self.dto('u' * 65, 'e.pdf')]
+        s = Sess({self.API: self.js(j), self.DL + 'u1': Resp(body=b'%PDF')})
+        r = docs.make(s, [self.URL])
+        self.assertTrue(r['ok'], r)
+        self.assertEqual((r['links'], names(r['zip'])), (1, ['ab.pdf']))
+
+    def test_rfc2047_name(self):
+        def got(cd):
+            return notify._fname(Resp(cd=cd), self.DL + 'u', 'application/zip')
+        long = 'ж' * 20 + '.zip'
+        raw = long.encode()
+        two = ' '.join('=?UTF-8?B?' + base64.b64encode(p).decode() + '?=' for p in (raw[:30], raw[30:]))
+        self.assertEqual(got(f'attachment; filename="{two}"'), long)
+        slash = 'Приглашение???.zip'
+        self.assertIn('/', self.rfc(slash))  # «/» в base64 не должен обрезать имя
+        self.assertEqual(got(f'attachment; filename="{self.rfc(slash)}"'), slash)
+        self.assertEqual(got(f'attachment; filename="{self.rfc("../../x.pdf")}"'), 'x.pdf')
+        self.assertEqual(got('attachment; filename="=?nope?B?eA==?=.pdf"'), '=?nope?B?eA==?=.pdf')  # неизвестная кодировка — как есть
+
+
 class FakeGH:
     """Минимальный GitHub API в памяти: ветка docs (contents + git data). Любой запрос не к ветке docs — ошибка теста."""
 
@@ -342,7 +456,7 @@ class TSite(unittest.TestCase):
 
     def test_csp_allows_raw(self):
         """CSP connect-src разрешает origin, с которого сайт качает архивы (DOCRAW)."""
-        origin = re.search(r'DOCRAW="(https://[^/"]+)', self.html)[1]
+        origin = re.search(r'DOCRAW(?:=|\(\)\{return )"(https://[^/"]+)', self.html)[1]
         csp = re.search(r'Content-Security-Policy" content="([^"]+)"', self.html)[1]
         conn = re.search(r'connect-src ([^;]+)', csp)[1].split()
         self.assertIn(origin, conn)
