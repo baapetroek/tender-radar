@@ -238,6 +238,9 @@ button.stat[data-q=all][aria-pressed=true]{box-shadow:none;border-color:var(--li
 .info .law{background:transparent;padding-left:0;font-weight:600;color:var(--ink)}
 .info .flag{background:transparent;border:1px solid var(--line);display:inline-flex;align-items:center;gap:5px;color:var(--ink)}
 .info .flag::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--c,var(--faint))}
+.info .pqb{font-weight:600;border:1px solid currentColor;background:transparent;cursor:help}
+.info .pqb.by{color:var(--amber)}
+.info .pqb.pq{color:var(--blueink)}
 .info .flag.ex{border-style:dashed;color:var(--red)}
 .right{text-align:right;min-width:150px}
 .price{font:600 17px/1.25 var(--disp);white-space:nowrap;font-variant-numeric:tabular-nums;letter-spacing:-.01em}
@@ -393,6 +396,7 @@ button.stat[data-q=all][aria-pressed=true]{box-shadow:none;border-color:var(--li
     <select id="fLaw" aria-label="Тип торгов"><option value="">Любой тип</option><option>44-ФЗ</option><option>223-ФЗ</option><option>Коммерческие</option><option>Другие</option></select>
     <select id="fTier" aria-label="Точность совпадения"><option value="">Любая точность</option><option value="exact">Только «Точно»</option><option value="maybe">Только «Возможно»</option></select>
     <select id="fKind" aria-label="Вид закупки"><option value="">Любой вид</option><option value="supply">Поставка</option><option value="work">Работы</option><option value="service">Услуги</option><option value="none">Вид не определён</option></select>
+    <select id="fPrq" aria-label="Предварительный отбор"><option value="">Все закупки (отбор)</option><option value="by">По отбору</option><option value="pq">Предварительные отборы</option><option value="nob">Без «по отбору»</option></select>
     <select id="sort" aria-label="Сортировка"><option value="dl">Срок подачи: сначала ближайшие</option><option value="dlDesc">Срок подачи: сначала дальние</option><option value="priceDesc">Цена: по убыванию</option><option value="priceAsc">Цена: по возрастанию</option><option value="found">Дата объявления: сначала новые</option><option value="upd">Недавно отмеченные</option><option value="rel">По релевантности</option></select>
    </div>
    <div class="per">
@@ -605,7 +609,7 @@ function renderTpls(){
 let hotOnly=false;
 function perRange(){const f=$("fFrom").value,to=$("fTo").value;return{from:f?new Date(f+"T00:00:00").getTime():null,to:to?new Date(to+"T23:59:59.999").getTime():null}}
 function filtered(o={}){
- const q=$("q").value.trim().toLowerCase(),fp=$("fPlat").value,fr=$("fReg").value,ft=$("fTpl").value,fl=$("fLaw").value,fti=$("fTier").value,fk=$("fKind").value,ex=$("excl").checked,uo=!o.noQuick&&$("unseen").checked,ho=!o.noQuick&&hotOnly;
+ const q=$("q").value.trim().toLowerCase(),fp=$("fPlat").value,fr=$("fReg").value,ft=$("fTpl").value,fl=$("fLaw").value,fti=$("fTier").value,fk=$("fKind").value,fq=$("fPrq").value,ex=$("excl").checked,uo=!o.noQuick&&$("unseen").checked,ho=!o.noQuick&&hotOnly;
  const pr=o.noPeriod?{from:null,to:null}:perRange(),past=$("past").checked;
  const xq=q.length>=3?extraT():[];
  let a=(xq.length?tenders.concat(xq):tenders).filter(t=>{
@@ -622,6 +626,7 @@ function filtered(o={}){
   if(fp&&(t.etp||t.platform)!==fp)return false;
   if(fr&&(fr==="none"?!!t.geo:(!t.geo||t.geo.rg!==fr)))return false;
   if(fl&&lawGroup(t.law)!==fl)return false;
+  if(fq&&(fq==="nob"?t.prequal==="by":t.prequal!==fq))return false;
   if(fk&&(fk==="none"?!!t.kind:t.kind!==fk))return false;
   if(fti&&(t.tier||(t.score==null||t.score>=3?"exact":"maybe"))!==fti)return false;
   if(q&&!(t.searched&&norm(t.searched)===norm(q))&&!(t.title+" "+(t.customer||"")+" "+(t.number||"")+" "+(t.region||"")+" "+(t.geo?t.geo.region+" "+t.geo.city:"")).toLowerCase().includes(q))return false;
@@ -697,7 +702,7 @@ function row(t){
   ${dlCell(dl)}
   <div class="mid"><h3>${kont?`<a href="${esc(kont)}" target="_blank" rel="noopener">${esc(t.title)}</a>`:esc(t.title)}</h3>
   <div class="cust">${esc(t.customer||"Заказчик не указан")}</div>
-  <div class="info">${t.law?`<span class="law">${esc(t.law)}</span>`:""}${(t.etp||t.platform)?`<span>${esc(t.etp||t.platform)}</span>`:""}${t.method?`<span>${esc(t.method)}</span>`:""}${num?`<span>№ ${esc(num)}</span>`:""}${Date.parse(t.published)?`<span title="Дата объявления закупки">объявлена ${esc(new Date(t.published).toLocaleDateString("ru-RU",{timeZone:"Europe/Moscow"}))}</span>`:""}${placeOf(t)?`<span title="${esc(t.geo?t.geo.region:t.region)}">${esc(placeOf(t))}</span>`:""}${excluded(t)?`<span class="flag ex">слово-исключение</span>`:""}${t.why?`<span title="Почему робот нашёл эту закупку">${esc(t.why)}</span>`:""}${t.tier==="maybe"?`<span title="Совпадение слабое: только заказчик или косвенный признак">возможно</span>`:""}${tags}</div></div>
+  <div class="info">${t.law?`<span class="law">${esc(t.law)}</span>`:""}${(t.etp||t.platform)?`<span>${esc(t.etp||t.platform)}</span>`:""}${t.method?`<span>${esc(t.method)}</span>`:""}${t.prequal==="by"?`<span class="pqb by" title="Участвовать можно только прошедшим предварительный отбор">По отбору</span>`:t.prequal==="pq"?`<span class="pqb pq" title="Предварительный (квалификационный) отбор: возможность попасть в будущие закупки">Предварительный отбор</span>`:""}${num?`<span>№ ${esc(num)}</span>`:""}${Date.parse(t.published)?`<span title="Дата объявления закупки">объявлена ${esc(new Date(t.published).toLocaleDateString("ru-RU",{timeZone:"Europe/Moscow"}))}</span>`:""}${placeOf(t)?`<span title="${esc(t.geo?t.geo.region:t.region)}">${esc(placeOf(t))}</span>`:""}${excluded(t)?`<span class="flag ex">слово-исключение</span>`:""}${t.why?`<span title="Почему робот нашёл эту закупку">${esc(t.why)}</span>`:""}${t.tier==="maybe"?`<span title="Совпадение слабое: только заказчик или косвенный признак">возможно</span>`:""}${tags}</div></div>
   <div class="right"><div class="price${hasPrice?"":" na"}">${hasPrice?money(t.price,t.currency):"цена не указана"}</div>${t.priceRub&&t.currency&&t.currency!=="RUB"?`<div class="note">≈ ${money(t.priceRub)}</div>`:""}${t.advance?`<div class="note">Аванс ${esc(t.advance)}</div>`:""}
   ${t.deadline?`<div class="dl">до ${esc(fmtDl(t.deadline))}</div>`:""}</div>
   ${resultBox(t,L)}<div class="ctl"><select data-st aria-label="Пометка">${labels.map(l=>`<option value="${esc(l.id)}"${l.id===st?" selected":""}>${esc(l.name)}</option>`).join("")}${labels.some(l=>l.id===st)?"":`<option value="${esc(st)}" selected>${esc(st)}</option>`}</select>
@@ -785,7 +790,7 @@ $("tplList").addEventListener("click",e=>{
  if(b.dataset.tests){showTests=!showTests;renderTpls();return}
  if(b.dataset.f!==undefined){$("fTpl").value=b.dataset.f;
   if(b.dataset.f){ // шаблон открывается целиком, как его считает счётчик: прочие фильтры, вкладка и период сбрасываются
-   for(const id of ["q","fPlat","fReg","fLaw","fTier","fKind","fFrom","fTo"])$(id).value="";
+   for(const id of ["q","fPlat","fReg","fLaw","fTier","fKind","fPrq","fFrom","fTo"])$(id).value="";
    for(const id of ["past","excl","unseen"])$(id).checked=false;hotOnly=false;aiOnly=false;tab="all"}
   if(e.target.closest(".new"))$("unseen").checked=true;shown=40;renderTpls();renderList();return}
  const t=eff(tplById(b.dataset.edit));if(t)openEd(t);
@@ -795,7 +800,7 @@ $("dEis").onclick=()=>{const t=editing;if(!t)return;$("links").innerHTML=eisLink
 $("dDup").onclick=async()=>{const t=editing;if(!t||!canEdit())return;const c={...t,id:"t"+Date.now().toString(36),name:t.name+" (копия)",lastRunAt:null,createdAt:new Date().toISOString()};delete c.inheritFrom;delete c.custDropInn;$("ov").hidden=true;await saveTpl(c);openEd(c)};
 
 /* фильтры и статусы */
-for(const id of["q","fTpl","fPlat","fReg","fLaw","fTier","fKind","sort","past","excl","unseen","fFrom","fTo"])$(id).addEventListener("input",()=>{shown=40;renderList()});
+for(const id of["q","fTpl","fPlat","fReg","fLaw","fTier","fKind","fPrq","sort","past","excl","unseen","fFrom","fTo"])$(id).addEventListener("input",()=>{shown=40;renderList()});
 document.querySelector(".stats").addEventListener("click",e=>{const b=e.target.closest("[data-q]");if(!b)return;const q=b.dataset.q;
  if(q==="all"){$("unseen").checked=false;hotOnly=false}else if(q==="new")$("unseen").checked=!$("unseen").checked;else hotOnly=!hotOnly;
  shown=40;renderList()});

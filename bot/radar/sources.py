@@ -667,6 +667,7 @@ def rad(s, kw, cu, inn):
                                 pr=num(x.get('price')), cur=x.get('currencyCode') or 'RUB', d=f"{dd['date']}T{dd['time']}+03:00" if dd.get('date') else '',
                                 reg=x.get('customerOkato') or '', u=f'https://tender.lot-online.ru/procedure?procedureNumber={num_}&lotNumber={x.get("lotNumber") or 1}',
                                 law='223-ФЗ' if x.get('eisNumber') else 'Коммерческие', m='РАД · ' + (x.get('purchaseMethod') or ''),
+                                form=' · '.join(str(x[k]) for k in ('offerType', 'purchaseCategory') if isinstance(x.get(k), str) and x[k]),  # форма закупки (для smart.prequal)
                                 pub=first_date(x, 'publicationDate', 'publishDate', 'demandStartDate', 'createDate')))
             if len(j.get('data') or []) < 100:
                 break

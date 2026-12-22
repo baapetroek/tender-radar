@@ -180,7 +180,7 @@ def to_tender(platform, it, tids, found):
         **({'agg': True} if it.get('agg') else {}),
         **({'eis': it['eis']} if it.get('eis') else {}),
         **({'why': it['why']} if it.get('why') else {}),
-        'kind': it.get('kind') or '', **({'ml': it['ml']} if it.get('ml') is not None else {}),
+        'kind': it.get('kind') or '', **({'prequal': it['prequal']} if it.get('prequal') else {}), **({'ml': it['ml']} if it.get('ml') is not None else {}),
         'score': it.get('score') or 0, 'tier': 'exact' if (it.get('score') or 0) >= 3 else 'maybe',
     }
 
@@ -205,7 +205,23 @@ def etp_links(raw_by_platform):
     return out
 
 
-def relink_eis(fresh, links, old_by_id=None):
+def prequal_links(raw_by_platform):
+    """Карта «номер ЕИС → prequal» по сырым записям площадок: признак отбора у РАД и др. стоит в способе/форме закупки, а запись ЕИС
+    (на неё ведут пометки) его не видит. Ключи те же, что в etp_links; пустые значения не пишутся."""
+    out = {}
+    for name, items in raw_by_platform:
+        if name == 'ЕИС':
+            continue
+        for it in items:
+            n = next((str(k).strip() for k in (it.get('eis'), it.get('eisNumber'), it.get('n'))
+                      if re.fullmatch(r'\d{11}|\d{19}', str(k or '').strip())), '')
+            v = smart.prequal(it.get('t'), ((it.get('m') or '') + ' ' + (it.get('form') or '')).strip()) if n else ''
+            if v and out.get(n) != 'by':
+                out[n] = v
+    return out
+
+
+def relink_eis(fresh, links, old_by_id=None, pq=None):
     """Записи ЕИС (platform и id остаются прежними — на них держатся пометки, carry_over и dedupe): основная ссылка url — на площадку
     проведения, её название — в etp, ссылка на ЕИС — в eisUrl. Номера нет в карте, но в прошлом прогоне ссылка уже была на площадку
     (площадка в этот раз не вернула закупку) — берём прежнюю. Возвращает число записей со ссылкой на площадку."""
@@ -214,9 +230,14 @@ def relink_eis(fresh, links, old_by_id=None):
     for t in fresh.values():
         if t.get('platform') != 'ЕИС':
             continue
+        hit = links.get(str(t.get('number') or ''))
+        v = (pq or {}).get(str(t.get('number') or ''))
+        if not v and not hit and not t.get('prequal'):  # площадка с этим номером не ответила — прежняя метка; иначе ошибочная осталась бы навсегда
+            v = (old_by_id.get(t['id']) or {}).get('prequal')
+        if v and not t.get('prequal'):
+            t['prequal'] = v  # признак отбора найден у записи площадки с тем же номером ЕИС
         cur = t.get('url') or ''
         eis_u = t.get('eisUrl') or (cur if 'zakupki.gov.ru' in cur else '') or S.eis_link(t.get('number'))
-        hit = links.get(str(t.get('number') or ''))
         if not hit:
             prev = old_by_id.get(t['id']) or {}
             if prev.get('etp') and prev.get('url') and 'zakupki.gov.ru' not in prev['url']:
@@ -1054,7 +1075,9 @@ def run(a, slug, logfile=None):
         except Exception as e:
             log.warning('Клод: очередь глубокой проверки не сработала (%s) — проверяю в порядке опроса', type(e).__name__)
     part_why = {}
-    links = etp_links((nm, g[1]) for nm, g in got.items() if g and g[0] not in ('skip', 'err') and isinstance(g[1], list))
+    _gl = [(nm, g[1]) for nm, g in got.items() if g and g[0] not in ('skip', 'err') and isinstance(g[1], list)]
+    links = etp_links(_gl)
+    pq_links = prequal_links(_gl)
     for name in want:
         if name not in got:
             continue
@@ -1114,7 +1137,7 @@ def run(a, slug, logfile=None):
             if pa:
                 adj += pa
                 notes.append(pn)
-            it = {**it, 'why': ' · '.join(x for x in notes if x), 'kind': smart.kind(title_), 'ml': int(p_ * 100) if p_ is not None else None,
+            it = {**it, 'why': ' · '.join(x for x in notes if x), 'kind': smart.kind(title_), 'prequal': smart.prequal(title_, ((it.get('m') or '') + ' ' + (it.get('form') or '')).strip()), 'ml': int(p_ * 100) if p_ is not None else None,
                   'score': max(1, min(9, max(sc.values()) + (1 if len(sc) > 1 else 0) + adj))}
             t = to_tender(name, it, tids, stamp)
             prev = old_by_id.get(t['id']) or fresh.get(t['id'])
@@ -1154,7 +1177,7 @@ def run(a, slug, logfile=None):
         log.info('Отключённые площадки (%s): прежних закупок без пометок убрано %d', ', '.join(S.DISABLED), off_dropped)
     # дубли — после возврата прежних закупок, иначе у неполной площадки они вернулись бы через kept
     dedupe(fresh, tracked, marked)
-    n_etp = relink_eis(fresh, links, old_by_id)
+    n_etp = relink_eis(fresh, links, old_by_id, pq_links)
     log.info('Ссылки на площадку вместо ЕИС: %d', n_etp)
     for t in fresh.values():
         if t['id'] in tracked:
@@ -1254,6 +1277,7 @@ def run(a, slug, logfile=None):
     json.dump(encrypt_obj(data, pw, file_salt(out)), open(out, 'w'))
     # архив завершённых закупок — для поиска по номеру и словам на сайте
     arc, arc_ok = write_archive(repo, pw, archive_input(old.get('tenders', []), fresh), tenders, stamp, file_salt(out))
+    log.info('Предварительный отбор: %d, по отбору: %d', sum(1 for t in tenders if t.get('prequal') == 'pq'), sum(1 for t in tenders if t.get('prequal') == 'by'))
     log.info('Итого %d закупок (новых %d, сохранено со старых площадок %d, убрано с отключённых %d, отброшено не из России %d, старых без срока подачи %d). Не ответили: %s',
              len(tenders), new_count, kept, off_dropped, foreign, stale, ', '.join(failed) or '—')
     if a.dry_run:

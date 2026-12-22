@@ -47,7 +47,8 @@ def rows(data, labels=None):
             'region': g.get('region') or t.get('region') or '', 'city': g.get('city') or '', 'address': g.get('addr') or '',
             'published': _msk(t.get('published'), False), 'deadline': _msk(dl), 'url': t.get('url') or '',
             'templates': ', '.join(n for n in (names.get(i, i) for i in t.get('templateIds') or []) if n),
-            'found': _msk(t.get('foundAt'), False)})
+            'found': _msk(t.get('foundAt'), False),
+            'prequal': {'by': 'по отбору', 'pq': 'предварительный отбор'}.get(t.get('prequal'), '')})
     out.sort(key=lambda r: (r['found'][6:] + r['found'][3:5] + r['found'][:2], r['number']))
     return out
 
