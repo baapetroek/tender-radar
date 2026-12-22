@@ -684,7 +684,7 @@ async function dlProto(btn){const f=btn.dataset.pf;if(btn.disabled||!pFile({file
 document.addEventListener("click",e=>{const b=e.target.closest&&e.target.closest("button[data-pf]");if(!b)return;e.preventDefault();e.stopPropagation();dlProto(b)});
 /* «Документация»: сайт кладёт id закупки в поле docs файла requests/find.json (как «Найти на площадках»), робот собирает zip
    (docs/<hash>.zip + docs/<hash>.json, без шифрования), сайт опрашивает статус и скачивает архив с raw.githubusercontent.com */
-const docSt={},DOCRAW="https://raw.githubusercontent.com/"+REPO+"/docs/";
+const docSt={};function DOCRAW(){return "https://raw.githubusercontent.com/"+REPO+"/docs/"}
 const docMsg="Площадка не отдаёт документы без входа — откройте закупку на площадке";
 async function docHash(id){const d=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(id+"|docs|"+enc.salt));return[...new Uint8Array(d)].map(x=>x.toString(16).padStart(2,"0")).join("").slice(0,20)}
 function docBtn(t,link){const s=docSt[t.id]||{};
@@ -694,8 +694,8 @@ function docBtn(t,link){const s=docSt[t.id]||{};
 function docPaint(id){const r=[...document.querySelectorAll(".row")].find(x=>x.dataset.id===id);if(!r)return;const t=findT(id);if(!t)return;
  const num=String(t.number||""),kont=okUrl(t.url)||(/^\d{11,19}$/.test(num)?"https://zakupki.kontur.ru/"+num:"");
  for(const e of r.querySelectorAll(".docb,.docmsg"))e.remove();r.querySelector(".ctl").insertAdjacentHTML("beforeend",docBtn(t,kont))}
-async function docStatus(h){try{const r=await fetch(DOCRAW+h+".json?t="+Date.now(),{cache:"no-store"});return r.ok?await r.json():null}catch{return null}}
-async function docSave(id,h,num){let r=null;for(let i=0;i<4&&!r;i++){const x=await fetch(DOCRAW+h+".zip?t="+Date.now(),{cache:"no-store"}).catch(()=>null);if(x&&x.ok)r=x;else await new Promise(k=>setTimeout(k,3000))}
+async function docStatus(h){try{const r=await fetch(DOCRAW()+h+".json?t="+Date.now(),{cache:"no-store"});return r.ok?await r.json():null}catch{return null}}
+async function docSave(id,h,num){let r=null;for(let i=0;i<4&&!r;i++){const x=await fetch(DOCRAW()+h+".zip?t="+Date.now(),{cache:"no-store"}).catch(()=>null);if(x&&x.ok)r=x;else await new Promise(k=>setTimeout(k,3000))}
  if(!r)throw new Error("нет файла");const url=URL.createObjectURL(await r.blob());
  const a=document.createElement("a");a.href=url;a.download=("Документация "+(num||"закупки")).replace(/[\\/:*?"<>|\x00-\x1f]/g,"_").slice(0,140)+".zip";
  document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),120000)}
