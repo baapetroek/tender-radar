@@ -1,7 +1,7 @@
-Росэлторг      HTTP 200    517433 байт
-Сбербанк-АСТ   НЕДОСТУПНО: ConnectTimeout: HTTPSConnectionPool(host='www.sberbank-ast.ru', port=443): Max retries exceeded with url: /purchaseList.aspx (Caused by ConnectTimeoutError(<HTTPSConnection(host='www.sberbank-ast.ru', port=443) at 0x770004c16930>, 'Connection to www.sberbank-ast.ru timed out. (connect timeout=30)'))
-РТС-тендер     HTTP 503     33323 байт
-ЭТП ГПБ        HTTP 200    888672 байт
-ЕИС            HTTP 200    356724 байт
-РусГидро       НЕДОСТУПНО: ConnectTimeout: HTTPSConnectionPool(host='zakupki.rushydro.ru', port=443): Max retries exceeded with url: / (Caused by ConnectTimeoutError(<HTTPSConnection(host='zakupki.rushydro.ru', port=443) at 0x770004c175f0>, 'Connection to zakupki.rushydro.ru timed out. (connect timeout=30)'))
-Фабрикант      HTTP 200    286438 байт
+Росэлторг      HTTP 200    518185 байт
+Сбербанк-АСТ   НЕДОСТУПНО: ConnectTimeout: HTTPSConnectionPool(host='www.sberbank-ast.ru', port=443): Max retries exceeded with url: /purchaseList.aspx (Caused by ConnectTimeoutError(<HTTPSConnection(host='www.sberbank-ast.ru', port=443) at 0x75bf9891a900>, 'Connection to www.sberbank-ast.ru timed out. (connect timeout=30)'))
+РТС-тендер     HTTP 503     42515 байт
+ЭТП ГПБ        HTTP 200    888678 байт
+ЕИС            HTTP 200    356947 байт
+РусГидро       НЕДОСТУПНО: ConnectTimeout: HTTPSConnectionPool(host='zakupki.rushydro.ru', port=443): Max retries exceeded with url: / (Caused by ConnectTimeoutError(<HTTPSConnection(host='zakupki.rushydro.ru', port=443) at 0x75bf9891a540>, 'Connection to zakupki.rushydro.ru timed out. (connect timeout=30)'))
+Фабрикант      HTTP 200    286406 байт
