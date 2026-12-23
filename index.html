@@ -260,6 +260,7 @@ button.stat[data-q=all][aria-pressed=true]{box-shadow:none;border-color:var(--li
 .rbox.ok{background:color-mix(in srgb,var(--green) 10%,var(--panel));border:1px solid color-mix(in srgb,var(--green) 35%,var(--panel))}
 .rbox.ok b{color:var(--green)}
 .rbox a{font-weight:500;text-decoration:none}.rbox a:hover{text-decoration:underline}
+.ctl .itgb{border:1px solid var(--line);border-radius:6px;background:var(--panel);color:inherit;font:inherit;font-size:13px;padding:3px 10px;cursor:pointer}.ctl .itgb:disabled{opacity:.6;cursor:wait}.ctl .itgb.ready{border-color:var(--green);color:var(--green)}.ctl .itgmsg{font-size:12.5px;color:var(--mute)}
 .ctl .docb{border:1px solid var(--line);border-radius:6px;background:var(--panel);color:inherit;font:inherit;font-size:13px;padding:3px 10px;cursor:pointer}.ctl .docb:disabled{opacity:.6;cursor:wait}.ctl .docb.ready{border-color:var(--green);color:var(--green)}.ctl .docmsg{font-size:12.5px;color:var(--mute)}
 .rbox .pr{display:inline-flex;align-items:baseline;gap:8px}.rbox .pdl{border:1px solid var(--line);border-radius:6px;background:var(--panel);color:inherit;font:inherit;font-size:12.5px;padding:1px 8px;cursor:pointer}.rbox .pdl:disabled{opacity:.6;cursor:wait}
 .btn.more{display:flex;margin:14px auto 18px}.btn.more[hidden]{display:none}
@@ -693,7 +694,7 @@ function docBtn(t,link){const s=docSt[t.id]||{};
  return `<button type="button" class="docb${s.s==="ready"?" ready":""}" data-doc="${esc(t.id)}"${s.s==="wait"?" disabled":""} title="Робот скачает документы закупки с площадки и соберёт архив (до 3 минут)">${lab}</button>${s.s==="fail"?`<span class="docmsg">${esc(s.msg||docMsg)}${link?` <a href="${esc(link)}" target="_blank" rel="noopener">Открыть закупку ↗</a>`:""}</span>`:""}`}
 function docPaint(id){const r=[...document.querySelectorAll(".row")].find(x=>x.dataset.id===id);if(!r)return;const t=findT(id);if(!t)return;
  const num=String(t.number||""),kont=okUrl(t.url)||(/^\d{11,19}$/.test(num)?"https://zakupki.kontur.ru/"+num:"");
- for(const e of r.querySelectorAll(".docb,.docmsg"))e.remove();r.querySelector(".ctl").insertAdjacentHTML("beforeend",docBtn(t,kont))}
+ for(const e of r.querySelectorAll(".docb,.docmsg,.itgb,.itgmsg"))e.remove();r.querySelector(".ctl").insertAdjacentHTML("beforeend",docBtn(t,kont)+itgBtn(t,kont))}
 async function docStatus(h){try{const r=await fetch(DOCRAW()+h+".json?t="+Date.now(),{cache:"no-store"});return r.ok?await r.json():null}catch{return null}}
 async function docSave(id,h,num){let r=null;for(let i=0;i<4&&!r;i++){const x=await fetch(DOCRAW()+h+".zip?t="+Date.now(),{cache:"no-store"}).catch(()=>null);if(x&&x.ok)r=x;else await new Promise(k=>setTimeout(k,3000))}
  if(!r)throw new Error("нет файла");const url=URL.createObjectURL(await r.blob());
@@ -718,6 +719,41 @@ async function docClick(id){const s=docSt[id]||{};const t=findT(id);if(!t||s.s==
   docSt[id]={s:"fail",h,msg:"Робот не ответил за 3 минуты — попробуйте ещё раз"};docPaint(id)
  }catch(e){const m=e&&e.message;if(s.s==="ready")toast("Не удалось скачать архив — нажмите ещё раз");else{docSt[id]={s:"fail",msg:m?"Не удалось отправить запрос роботу ("+m+")":docMsg};docPaint(id)}}}
 document.addEventListener("click",e=>{const b=e.target.closest&&e.target.closest("button[data-doc]");if(!b)return;e.preventDefault();e.stopPropagation();docClick(b.dataset.doc)});
+/* «Итоги»: итоговые документы и протоколы любой закупки. Запрос — поле itogi в requests/find.json; робот кладёт в ветку docs
+   зашифрованный ключом сайта архив i<hash>.enc.json ({name,type,b64}, как protocols/*.enc.json) и открытый статус i<hash>.json
+   (числа и коды). Сайт опрашивает статус, скачивает архив и расшифровывает его здесь (decObj) */
+const itgSt={};
+const itgMsg={none:"Итогов на площадке нет — протоколы ещё не опубликованы",open:"Подача ещё идёт — итогов пока нет",login:"Площадка не отдаёт итоги без входа — откройте закупку на площадке",size:"Файлы итогов слишком большие — откройте закупку на площадке",net:"Сбой сети или площадки — попробуйте ещё раз",unknown:"Робот не знает эту закупку",wait:"Недавно уже пробовали — повторите через минуту"};
+async function itgHash(id){const d=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(id+"|itogi|"+enc.salt));return"i"+[...new Uint8Array(d)].map(x=>x.toString(16).padStart(2,"0")).join("").slice(0,20)}
+function itgBtn(t,link){const s=itgSt[t.id]||{};
+ const n=Number(s.n),sz=Number(s.size),num=Number.isFinite(n)&&Number.isFinite(sz)&&n>=0&&sz>=0;
+ const lab=s.s==="wait"?"Ищу итоги…":s.s==="ready"?(num?`Скачать итоги (${n} ${plural(n,["файл","файла","файлов"])}, ${Math.max(0.1,sz/1048576).toFixed(1)} МБ)`:"Скачать итоги"):"Итоги";
+ return `<button type="button" class="itgb${s.s==="ready"?" ready":""}" data-itg="${esc(t.id)}"${s.s==="wait"?" disabled":""} title="Робот найдёт итоговые протоколы закупки на площадке и соберёт архив (до 3 минут)">${lab}</button>${s.s==="fail"?`<span class="itgmsg">${esc(s.msg||itgMsg.net)}${link?` <a href="${esc(link)}" target="_blank" rel="noopener">Открыть закупку ↗</a>`:""}</span>`:""}`}
+async function itgStatus(h){try{const r=await fetch(DOCRAW()+h+".json?t="+Date.now(),{cache:"no-store"});return r.ok?await r.json():null}catch{return null}}
+async function itgSave(id,h,num){let o=null;for(let i=0;i<4&&!o;i++){const x=await fetch(DOCRAW()+h+".enc.json?t="+Date.now(),{cache:"no-store"}).catch(()=>null);
+  if(x&&x.ok){try{o=await decObj(JSON.parse(await x.text()))}catch{o=null}}if(!o)await new Promise(k=>setTimeout(k,3000))}
+ if(!o||typeof o.b64!=="string")throw new Error("нет файла");const url=URL.createObjectURL(new Blob([b64(o.b64)],{type:"application/zip"}));
+ const a=document.createElement("a");a.href=url;a.download=("Итоги "+(num||"закупки")).replace(/[\\/:*?"<>|\x00-\x1f]/g,"_").slice(0,140)+".zip";
+ document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),120000)}
+async function itgClick(id){const s=itgSt[id]||{};const t=findT(id);if(!t||s.s==="wait")return;
+ try{
+  if(s.s==="ready"){await itgSave(id,s.h,t.number);return}
+  const h=await itgHash(id),f=x=>x&&x.ok&&x.at*1000>Date.now()-864e5;
+  const st0=await itgStatus(h);
+  if(f(st0)){itgSt[id]={s:"ready",h,n:st0.n,size:st0.size};docPaint(id);toast("Итоги уже готовы");return}
+  if(!canSync()){toast(needSync()+" — так сайт передаёт запрос роботу");return}
+  itgSt[id]={s:"wait",h};docPaint(id);const t0=Date.now();
+  const g=await repoGet("requests/find.json","api");let o={numbers:[],queries:[],docs:[],itogi:[]},sha=null;
+  if(g.ok){sha=g.sha;try{o=JSON.parse(g.text)||o}catch{}}
+  o.itogi=[...new Set([...(o.itogi||[]),id])].slice(-5);o.at=new Date().toISOString();const myAt=o.at;
+  const r=await repoPut("requests/find.json",btoa(unescape(encodeURIComponent(JSON.stringify(o)))),sha,"Итоги с сайта",{force:true,wait:false});
+  if(!r.ok)throw new Error(relayWhy(r));toast("Запрос отправлен роботу — ищу итоги, до 3 минут");
+  while(Date.now()-t0<200000){await new Promise(k=>setTimeout(k,4000));const st=await itgStatus(h);
+   if(st&&typeof st.req==="string"&&st.req>=myAt){if(st.ok){itgSt[id]={s:"ready",h,n:st.n,size:st.size};docPaint(id);toast("Итоги готовы");return}
+    itgSt[id]={s:"fail",h,msg:(Object.prototype.hasOwnProperty.call(itgMsg,st.err)?itgMsg[st.err]:"")||itgMsg.net};docPaint(id);return}}
+  itgSt[id]={s:"fail",h,msg:"Робот не ответил за 3 минуты — попробуйте ещё раз"};docPaint(id)
+ }catch(e){const m=e&&e.message;if(s.s==="ready")toast("Не удалось скачать итоги — нажмите ещё раз");else{itgSt[id]={s:"fail",msg:m?"Не удалось отправить запрос роботу ("+m+")":itgMsg.net};docPaint(id)}}}
+document.addEventListener("click",e=>{const b=e.target.closest&&e.target.closest("button[data-itg]");if(!b)return;e.preventDefault();e.stopPropagation();itgClick(b.dataset.itg)});
 function resultBox(t,L){
  if(!L.track&&!t.result)return "";
  const r=t.result||{},pr=r.protocols||[];
@@ -744,7 +780,7 @@ function row(t){
   ${t.deadline?`<div class="dl">до ${esc(fmtDl(t.deadline))}</div>`:""}</div>
   ${resultBox(t,L)}<div class="ctl"><select data-st aria-label="Пометка">${labels.map(l=>`<option value="${esc(l.id)}"${l.id===st?" selected":""}>${esc(l.name)}</option>`).join("")}${labels.some(l=>l.id===st)?"":`<option value="${esc(st)}" selected>${esc(st)}</option>`}</select>
   <input data-note value="${esc(t.note||"")}" placeholder="Добавить заметку" aria-label="Заметка">
-  ${docBtn(t,kont)}
+  ${docBtn(t,kont)}${itgBtn(t,kont)}
   ${kont?`<a href="${esc(kont)}" target="_blank" rel="noopener">${esc(okUrl(t.url)?(/zakupki\.gov\.ru/.test(t.url)?"ЕИС":(t.etp||t.platform||"Открыть")):"Контур")} ↗</a>`:""}${eis&&!/zakupki\.gov\.ru/.test(t.url||"")?`<a href="${esc(okUrl(t.eisUrl)||eis)}" target="_blank" rel="noopener">ЕИС ↗</a>`:""}${okUrl(t.platformUrl)?`<a href="${esc(t.platformUrl)}" target="_blank" rel="noopener">Площадка ↗</a>`:""}</div>
  </article>`;
 }
@@ -1073,9 +1109,9 @@ async function findOnPlatforms(num,words){
  if(!canSync()){toast(NeedSync()+" — так сайт передаёт запрос роботу");return}
  const k=norm(num);findWait[k]=Date.now();findMiss.delete(k);renderList();
  try{let sha=null,nums=[],qs=[];const g=await repoGet("requests/find.json","api");
-  let dc=[];if(g.ok){sha=g.sha;try{const o=JSON.parse(g.text);nums=o.numbers||[];qs=o.queries||[];dc=o.docs||[]}catch{}}
+  let dc=[],ic=[];if(g.ok){sha=g.sha;try{const o=JSON.parse(g.text);nums=o.numbers||[];qs=o.queries||[];dc=o.docs||[];ic=o.itogi||[]}catch{}}
   const L=words?qs:nums;if(!L.includes(num))L.push(num);
-  const r=await repoPut("requests/find.json",btoa(unescape(encodeURIComponent(JSON.stringify({numbers:nums,queries:qs,docs:dc,at:new Date().toISOString()})))),sha,words?"Поиск по словам с сайта":"Поиск по номеру с сайта",{force:true,wait:false});
+  const r=await repoPut("requests/find.json",btoa(unescape(encodeURIComponent(JSON.stringify({numbers:nums,queries:qs,docs:dc,itogi:ic,at:new Date().toISOString()})))),sha,words?"Поиск по словам с сайта":"Поиск по номеру с сайта",{force:true,wait:false});
   if(!r.ok)throw new Error(relayWhy(r));toast("Запрос отправлен роботу — ищу на площадках")}
  catch(e){delete findWait[k];renderList();toast("Не удалось отправить запрос роботу ("+(e.message||"нет связи")+")");return}
  clearInterval(findTimer);const t0=Date.now();

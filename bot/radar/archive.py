@@ -9,7 +9,7 @@ import base64, datetime, json, logging, os, time
 import requests
 
 from .crypto import decrypt_obj, encrypt_obj
-from . import docs
+from . import docs, itogi
 
 log = logging.getLogger('radar')
 ARCHIVE_DAYS = 400
@@ -59,7 +59,7 @@ _etag = {}
 
 
 def pending(slug, conditional=False):
-    """(номера, слова, sha, id закупок для «Документации», отметка времени запроса) из requests/find.json или None.
+    """(номера, слова, sha, id закупок для «Документации», отметка времени запроса, id закупок для «Итогов») из requests/find.json или None.
     conditional=True — запрос с If-None-Match: если файл не менялся, GitHub отвечает 304 и это не тратит лимит API."""
     h = _hdr()
     if conditional and _etag.get(FIND):
@@ -75,7 +75,8 @@ def pending(slug, conditional=False):
         nums = [str(n).strip() for n in req.get('numbers', []) if str(n).strip()][:10]
         qs = [' '.join(str(q).split())[:100] for q in req.get('queries', []) if len(str(q).strip()) >= 3][:3]
         ids = [i for i in (str(x) for x in req.get('docs', []) if isinstance(x, str)) if docs.ID_RE.fullmatch(i)][:docs.IDS_MAX]
-        return (nums, qs, j['sha'], ids, str(req.get('at') or '')[:40]) if nums or qs or ids else None
+        itogi = [i for i in (str(x) for x in req.get('itogi', []) if isinstance(x, str)) if docs.ID_RE.fullmatch(i)][:docs.IDS_MAX]
+        return (nums, qs, j['sha'], ids, str(req.get('at') or '')[:40], itogi) if nums or qs or ids or itogi else None
     except Exception:
         return None
 
@@ -228,7 +229,7 @@ def serve_site(slug, sources, to_tender, conditional=True):
     pf = pending(slug, conditional) if pw else None
     if not pf:
         return
-    nums, qs, sha, ids, at = pf
+    nums, qs, sha, ids, at, itg = pf
     try:
         if nums or qs:
             n, miss = lookup(slug, pw, nums, sources, to_tender, queries=qs)
@@ -239,3 +240,6 @@ def serve_site(slug, sources, to_tender, conditional=True):
     if ids:  # «Документация»: сбор до 3 минут — в фоновом потоке, запрос из очереди уже удалён
         log.info('Запрос документации с сайта: закупок %d', len(ids))
         docs.submit(slug, pw, ids, sources, req=at)
+    if itg:  # «Итоги»: то же, отдельная очередь, архив зашифрован
+        log.info('Запрос итогов с сайта: закупок %d', len(itg))
+        itogi.submit(slug, pw, itg, sources, req=at)

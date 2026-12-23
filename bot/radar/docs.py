@@ -35,6 +35,7 @@ PAUSE = 0.5              # между запросами к площадке, с
 RETRY_PAUSE = 60         # повторный запрос той же закупки после ошибки — не раньше, с
 CLEAN_EVERY = 86400
 IDS_MAX = 5
+ITOGI_RE = re.compile(r'i[0-9a-f]{20}')
 ID_RE = re.compile(r'[^\s/\\]{1,150}')
 EXTS = ('.pdf', '.doc', '.docx', '.xls', '.xlsx', '.xlsm', '.rtf', '.odt', '.ods', '.txt', '.zip', '.rar', '.7z', '.csv',
         '.xml', '.dwg', '.dxf', '.jpg', '.jpeg', '.png', '.tif', '.tiff', '.ppt', '.pptx', '.sig')
@@ -51,6 +52,7 @@ _lock = threading.Lock()   # очередь и жизнь потока: пост
 _busy = set()          # id в очереди или в работе
 _last_fail = {}        # хеш -> время последней ошибки
 _clean = [0.0]
+WLOCK = threading.RLock()  # запись пары «архив + статус» и пересоздание ветки (cleanup) — не одновременно (то же для radar/itogi.py)
 _worker = [None]
 
 
@@ -329,6 +331,11 @@ def fresh(st, now=None):
 
 
 def cleanup(slug, now=None):
+    with WLOCK:
+        return _cleanup(slug, now)
+
+
+def _cleanup(slug, now=None):
     """Раз в сутки: есть файлы старше KEEP_DAYS (или .zip без .json, или ветка больше MAX_BRANCH) — ветка docs пересоздаётся
     orphan-коммитом только с живыми парами. История не копится. -> число отброшенных архивов."""
     now = now or time.time()
@@ -338,16 +345,18 @@ def cleanup(slug, now=None):
     files = {x['name']: x for x in r.json() if isinstance(x, dict) and x.get('type') == 'file'}
     live, dead = [], 0
     for name in sorted(files):
-        base, ext = os.path.splitext(name)
-        if ext != '.json':
+        if not name.endswith('.json') or name.endswith('.enc.json'):
             continue
+        base = name[:-5]
+        arc = base + ('.enc.json' if ITOGI_RE.fullmatch(base) else '.zip')  # у «Итогов» архив зашифрован (radar/itogi.py)
         st, _ = _status(slug, name)
         a = _age((st or {}).get('at'), now)
-        if a is not None and a <= KEEP_DAYS * 86400 and (base + '.zip') in files:
-            live += [base + '.json', base + '.zip']
+        if a is not None and a <= KEEP_DAYS * 86400 and arc in files:
+            live += [name, arc]
         else:
             dead += 1
-    orphans = [n for n in files if n.endswith('.zip') and n[:-4] + '.json' not in files]
+    orphans = [n for n in files if (n.endswith('.zip') and n[:-4] + '.json' not in files)
+               or (n.endswith('.enc.json') and n[:-9] + '.json' not in files)]
     size = sum(files[n].get('size', 0) for n in live)
     total = sum(x.get('size', 0) for x in files.values())
     if not dead and not orphans and total <= MAX_BRANCH:
@@ -398,11 +407,12 @@ def process(slug, pw, tender_id, sources, urls_of=None, req=''):
                  res.get('pages', 0), res.get('links', 0), res.get('n', 0), res.get('size', 0) / 1048576, res.get('miss', 0),
                  json.dumps(res.get('errs') or {}), 'ok' if res['ok'] else res['err'], time.time() - t0)
     meta = {'v': 1, 'ok': res['ok'], 'at': time.time(), 'req': req, **({'n': res['n'], 'size': res['size']} if res['ok'] else {'err': res['err']})}
-    if res['ok'] and not _put(slug, base + '.zip', res['zip'], 'Документация: архив'):
-        meta = {'v': 1, 'ok': False, 'at': time.time(), 'err': 'net', 'req': req}
+    with WLOCK:
+        if res['ok'] and not _put(slug, base + '.zip', res['zip'], 'Документация: архив'):
+            meta = {'v': 1, 'ok': False, 'at': time.time(), 'err': 'net', 'req': req}
+        _put(slug, base + '.json', json.dumps(meta).encode(), 'Документация: статус')
     if not meta['ok']:
         _last_fail[h] = time.time()
-    _put(slug, base + '.json', json.dumps(meta).encode(), 'Документация: статус')
     return 'ok' if meta['ok'] else meta['err']
 
 

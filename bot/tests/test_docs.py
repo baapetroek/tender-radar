@@ -369,11 +369,11 @@ class TRequest(unittest.TestCase):
         r = mock.Mock(status_code=200, headers={})
         r.json = lambda: {'content': base64.b64encode(body).decode(), 'sha': 'abc'}
         with mock.patch.object(archive.requests, 'get', return_value=r):
-            self.assertEqual(archive.pending('o/r'), ([], [], 'abc', ['eis-1'], ''))
+            self.assertEqual(archive.pending('o/r'), ([], [], 'abc', ['eis-1'], '', []))
 
     def test_serve_site_hands_off(self):
         os.environ['RADAR_PASSWORD'] = 'pw'
-        with mock.patch.object(archive, 'pending', return_value=([], [], 'sha', ['eis-1'], '2026-12-22T10:00:00Z')), \
+        with mock.patch.object(archive, 'pending', return_value=([], [], 'sha', ['eis-1'], '2026-12-22T10:00:00Z', [])), \
                 mock.patch.object(archive, 'done') as done, mock.patch.object(archive, 'lookup') as lk, \
                 mock.patch.object(docs, 'submit') as sub:
             archive.serve_site('o/r', object(), None)

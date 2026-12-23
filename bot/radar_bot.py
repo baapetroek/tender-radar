@@ -869,6 +869,7 @@ def main():
     if a.if_requested:
         try:
             tgbot.CTX['to_tender'] = to_tender
+            tgbot.CTX['eis_expand'] = eis_expand
             tgbot.process_inbox(base)  # запасной путь: обычно команды разбирает служба tender-radar-tg каждые 3 с
         except Exception as e:
             log.warning('Telegram: команды не обработаны: %s', diag.redact(str(e))[:300])
@@ -893,6 +894,7 @@ def main():
         print(vault_check())
         return
     if a.tg_loop:
+        tgbot.CTX['eis_expand'] = eis_expand  # «Итоги» с сайта раскрывают страницы ЕИС тем же кодом, что проверка протоколов
         S.FAST = True  # поиск по запросу — быстро, без долгих повторов
         tgbot.loop(base, extra=lambda: archive.serve_site(slug, S, to_tender), to_tender=to_tender)
         return
