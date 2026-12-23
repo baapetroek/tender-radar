@@ -10,19 +10,19 @@ S._bundle = True
 
 # 1) лимиты по умолчанию и из переменной окружения
 assert B.PLATFORM_SOFT_LIMIT == 15 * 60
-assert B.PLATFORM_SOFT_LIMITS == {'ТЭК-Торг': 22 * 60}, B.PLATFORM_SOFT_LIMITS
+assert B.PLATFORM_SOFT_LIMITS == {'ТЭК-Торг': 22 * 60, 'ЕИС': 25 * 60}, B.PLATFORM_SOFT_LIMITS
 assert B.parse_soft_limits(' ЕИС = 10 , ТЭК-Торг=25') == {'ТЭК-Торг': 25 * 60, 'ЕИС': 10 * 60}
-assert B.parse_soft_limits('мусор, РАД=0, Bidzaar=x, =5') == {'ТЭК-Торг': 22 * 60}
+assert B.parse_soft_limits('мусор, РАД=0, Bidzaar=x, =5') == {'ТЭК-Торг': 22 * 60, 'ЕИС': 25 * 60}
 sl = B.soft_limits(['ЕИС', 'ТЭК-Торг', 'РАД'])
-assert sl == {'ЕИС': 900, 'ТЭК-Торг': 1320, 'РАД': 900}, sl
+assert sl == {'ЕИС': 1500, 'ТЭК-Торг': 1320, 'РАД': 900}, sl
 B.PLATFORM_SOFT_LIMITS = B.parse_soft_limits('ТЭК-Торг=45')
 assert B.soft_limits(['ТЭК-Торг'])['ТЭК-Торг'] == min(B.POLL_BUDGET, B.RUN_BUDGET)  # не больше лимита опроса
 B.PLATFORM_SOFT_LIMITS = B.parse_soft_limits('')
 
 # 2) порядок: пропущенные в прошлый раз, затем площадки с увеличенным лимитом, затем остальные
 want = ['ЕИС', 'РАД', 'ТЭК-Торг', 'B2B-Center', 'Фабрикант']
-assert B.poll_order(want, []) == ['ТЭК-Торг', 'ЕИС', 'РАД', 'B2B-Center', 'Фабрикант']
-assert B.poll_order(want, ['Фабрикант']) == ['Фабрикант', 'ТЭК-Торг', 'ЕИС', 'РАД', 'B2B-Center']
+assert B.poll_order(want, []) == ['ЕИС', 'ТЭК-Торг', 'РАД', 'B2B-Center', 'Фабрикант']
+assert B.poll_order(want, ['Фабрикант']) == ['Фабрикант', 'ЕИС', 'ТЭК-Торг', 'РАД', 'B2B-Center']
 assert B.poll_order(want, ['ТЭК-Торг', 'РАД']) == ['ТЭК-Торг', 'РАД', 'ЕИС', 'B2B-Center', 'Фабрикант']
 
 
@@ -52,7 +52,7 @@ assert got['Одна'][2] == 'мягкий лимит площадки' and got[
 
 
 # 4) расчёт по прогону 18.12 (секунды из журнала; ТЭК-Торг — полный перебор ~988 с), 3 потока, порядок poll_order
-def poll_end(dur, order, workers=3):
+def poll_end(dur, order, workers=3):  # 3 — как в прогоне 18.12
     free = [0.0] * workers
     for n in order:
         t = heapq.heappop(free)
@@ -71,6 +71,14 @@ assert worst_tek <= 22 * 60 + 1 < B.POLL_BUDGET, worst_tek  # ТЭК-Торг д
 # все до своего лимита: дольше лимита опроса — остановит run_end (30 мин), опоздавшие площадки уйдут в skipped
 worst_all = poll_end(lim, order)
 assert worst_all > B.POLL_BUDGET
+# 5) прогон 23.12 (секунды из журнала) при ЕИС до упора (25 мин) и ЭТП ГПБ медленной (759 с, как 18.12): опрос < 30 мин
+run_2312 = {'ЕИС': 1500, 'ТЭК-Торг': 1330, 'РАД': 94, 'B2B-Center': 101, 'Bidzaar': 14, 'Фабрикант': 166,
+            'Росэлторг': 713, 'ЭТП ГПБ': 759, 'ЭТП ТМК': 54}
+o2 = B.poll_order(list(run_2312), [])
+lim2 = B.soft_limits(o2)
+t2 = poll_end({n: min(v, lim2[n]) for n, v in run_2312.items()}, o2, B.PARALLEL_SOURCES)
+assert t2 < B.POLL_BUDGET - 60, t2
+assert poll_end({n: min(v, lim2[n]) for n, v in run_2312.items()}, o2, 3) > B.POLL_BUDGET  # при 3 потоках ГПБ не успевал бы
 assert B.POLL_BUDGET < B.DEEP_DEADLINE <= B.POST_DEADLINE < 48 * 60  # опрос 30 < Клод 42 <= итоги 43 < 48 (служба — 50)
 print(f'test_soft_limits: OK (опрос 18.12: обычно {typical / 60:.1f} мин, ТЭК-Торг до упора {worst_tek / 60:.1f} мин, '
       f'все до лимита {worst_all / 60:.1f} мин -> обрезается на {B.POLL_BUDGET // 60})')
