@@ -1,44 +1,153 @@
-2026-12-24 08:01:09,267 INFO Пометки: отслеживается 1 закупок
-2026-12-24 08:01:09,281 INFO Образцы для поиска похожих: 0
-2026-12-24 08:01:09,309 INFO Обучение на пометках: нужных 13, ненужных 52 (включено)
-2026-12-24 08:01:11,212 INFO Логины площадок: 22 записей: Фабрикант 2, Росэлторг 2, Газпром нефть 1, ТМК 1, ТЭК-Торг 1, Комита 1, МЦУ (tender.mcy-1.ru) 1, Tender.Pro 1, АО Теласи 1, Теласи закупки 1, B2B-Center 1, МТС закупки 1, ЭТП torgi82 1, ЭТП РФ (safe223) 1, ФосАгро 1, Березка (agregatoreat.ru) 1, Bicotender 1, onlinecontract.ru 1, ЭЛТОРГ-ЗАКУПКИ 1, Bidzaar 1
-2026-12-24 08:01:11,220 INFO Шаблонов: 17, запросов: ключевые слова 88, заказчики 63, ИНН 67
-2026-12-24 08:01:11,221 INFO Tender.Pro: отключено: закупки через ЕИС — площадка не опрашивается
-2026-12-24 08:01:11,221 INFO Мягкий лимит площадки: 15 мин, свои: ЕИС 25 мин, ТЭК-Торг 22 мин
-2026-12-24 08:01:11,234 INFO ЕИС: начинаю с запроса 1 из 155
-2026-12-24 08:01:12,750 INFO zakupki.gov.ru: проверка браузера пройдена за 1.2 с (fast, сложность 5)
-2026-12-24 08:04:56,713 WARNING ЕИС: ответ 429 (слишком много запросов) на запросе 58 из 155 — пауза 90 с, затем повтор (пауза 1 из 2)
-2026-12-24 08:06:27,505 INFO zakupki.gov.ru: проверка браузера пройдена за 0.7 с (fast, сложность 5)
-2026-12-24 08:06:31,582 WARNING ЕИС: ответ 429 (слишком много запросов) на запросе 58 из 155 — пауза 90 с, затем повтор (пауза 2 из 2)
-2026-12-24 08:11:30,584 INFO zakupki.gov.ru: проверка браузера пройдена за 2.1 с (fast, сложность 5)
-2026-12-24 08:16:33,850 INFO zakupki.gov.ru: проверка браузера пройдена за 1.5 с (fast, сложность 5)
-2026-12-24 08:20:16,762 INFO ЕИС: проверено запросов 155 из 155, следующий прогон начнёт с 1
-2026-12-24 08:23:11,512 WARNING ТЭК-Торг: мягкий лимит площадки — перебор остановлен через 1320 с, собранное (6583) сохранено
-2026-12-24 08:24:20,637 INFO Глубокая проверка ЕИС:32616750075: ReadTimeout (zakupki.gov.ru)
-2026-12-24 08:25:07,795 INFO Глубокая проверка ЕИС:32616749988: ReadTimeout (zakupki.gov.ru)
-2026-12-24 08:25:56,990 INFO Глубокая проверка ЕИС:32616750157: ReadTimeout (zakupki.gov.ru)
-2026-12-24 08:26:21,440 INFO Клод: в очереди 221, проверено 40, лимит 40
-2026-12-24 08:28:21,262 INFO ЕИС: получено 4892, подходит 1070 (1264 с)
-2026-12-24 08:28:21,264 WARNING ТЭК-Торг: собрано не всё (мягкий лимит площадки) — прежние закупки площадки сохраняются
-2026-12-24 08:28:27,081 INFO ТЭК-Торг: получено 6583, подходит 174 (1326 с)
-2026-12-24 08:29:10,228 INFO РАД: получено 694, подходит 264 (114 с)
-2026-12-24 08:29:14,576 INFO B2B-Center: получено 404, подходит 94 (90 с)
-2026-12-24 08:29:19,662 INFO Bidzaar: получено 2375, подходит 1 (16 с)
-2026-12-24 08:29:20,142 INFO Фабрикант: получено 620, подходит 3 (189 с)
-2026-12-24 08:29:52,698 INFO Росэлторг: получено 2461, подходит 629 (813 с)
-2026-12-24 08:30:03,099 INFO ЭТП ГПБ: получено 2589, подходит 145 (259 с)
-2026-12-24 08:30:05,550 INFO ЭТП ТМК: получено 529, подходит 25 (52 с)
-2026-12-24 08:30:05,589 INFO Дилерство_Клод: title=912, deep_checked=40, deep_hit=0, cached=2188, skipped_budget=61, errors=3, skipped_empty=124, design=544, service=41, okpd=32, kv_out=4, hosts=zakupki.gov.ru: проверено 35, найдено 0, пропущено как пустой 0 (пустых страниц 0, ссылок 35, файлов 35, проверка браузера 1, ошибок 3 [ReadTimeout×3]); etpgpb.ru: проверено 1, найдено 0, пропущено как пустой 0 (пустых страниц 0, ссылок 2, файлов 2); www.roseltorg.ru: проверено 1, найдено 0, пропущено как пустой 0 (пустых страниц 0, ссылок 7, файлов 3); tender.lot-online.ru: проверено 0, найдено 0, пропущено как пустой 59 (пустых страниц 0, ссылок 0, файлов 0); zakupki.tmk-group.com: проверено 0, найдено 0, пропущено как пустой 34 (пустых страниц 0, ссылок 0, файлов 0); bidzaar.com: проверено 0, найдено 0, пропущено как пустой 31 (пустых страниц 0, ссылок 0, файлов 0), empty_hosts=bidzaar.com до 25.12 11:23, tender.lot-online.ru до 24.12 15:25, zakupki.tmk-group.com до 25.12 13:24
-2026-12-24 08:30:05,589 INFO Поля РАД: currencyCode, customerOkato, customerOkatoCode, demandEndDate{date,time,timezone}, eisNumber, etpNumber, isCloseOffer, isDeposit, isElectronicOffer, isJointOffer, isOnlyForAuthorizedUser, isOnlyForInvitedUser, isOnlyRadMarket, isPurchaseInESSMSP, isQuantityUndefinable, isSmsp, isSubcontractor, lotNumber, offerType, offerUuid, organizationOkatoCode, organizationShortTitle, organizationTitle, price, priceInfo, publicationDate{date,time,timezone}, purchaseCategory, purchaseCategoryCode, purchaseMethod, regionOkato, regionOkatoCode, sectionCode, status, statusGroup, title, titleOffer, uuid
-2026-12-24 08:30:05,590 INFO Поля B2B-Center: additional_stage, date_actual, date_published, description, is_favorite, is_participant, is_recommended, is_simple_purchase, org_name_short, org_name_url, price, region, regions_count, snippet, sphinx_id, tags, tags_list, time_rest, trade_id, url, volume{count,type,units}
-2026-12-24 08:30:05,590 INFO Поля ТЭК-Торг: dates{datePublished}, etp, geoPoints, id, inn, kpp, okpd2, okved2, organizerName, registryNumber, remoteId, sectionAlias, securityDepositEnabled, smallBiz, statusLots, statusName, subsectionAlias, sumPrice, timeToEndRegistration, title, typeCustomName, typeName
-2026-12-24 08:30:05,593 INFO Поля Bidzaar: acceptanceEndDate, companyId, companyName, deliveryAddresses, favorite, finishDate, id, name, number, openType, participantBusinessStatus, procedureType, publishDate, status, tradingType
-2026-12-24 08:30:05,593 INFO Поля ЭТП ТМК: application_explain_requests_answer, applics_count, currency_description, currency_name, date_published, date_reduction, frm, from_soap, has_grant_access, id, is_import, logistic, lots, organizer_contragent_id, organizer_user_id, pending_doc_request_number, price_reduction, private, procedure_type, proposition_accreditation_required, registry_number, request_number, request_result_number, separate_registration, short_name, stage, title, total_price, with_first_parts
-2026-12-24 08:30:05,594 INFO Разделы ТЭК-Торг: bi_44fz 256 (etp: BI 44ФЗ); bi_223fz 753 (etp: BI 223ФЗ); 44fz 289; zakupki 1744; sale_arrest 3; nornikel 197 (etp: Норникель); market 426; ncm 1703 (etp: НЦМиКЦ); interrao 477; irkutskoil_pko 3 (etp: Иркутская нефтяная компания (ИНК) ПКО); sale 576; rosnefttkp 96; irkutskoil 4 (etp: Иркутская нефтяная компания (ИНК)); rosneft 47; sale178 9
-2026-12-24 08:30:05,625 INFO Ссылки на площадку вместо ЕИС: 11
-2026-12-24 08:30:05,637 INFO Итоги: проверено 0, отправлено протоколов 0, файлов для сайта сохранено 0 (0.0 МБ)
-2026-12-24 08:30:05,638 INFO Итоги: не проверялись — open 1
-2026-12-24 08:30:09,473 INFO Регион определён у 729 из 757 закупок; по адресу из названия — 1, по КПП — 108, по ИНН — 19, по номеру ЕИС с другой площадки — 0 (геокодер: новых запросов 3, из кэша 34); без региона: ЭТП ТМК 25, ЭТП ГПБ 1, ЕИС 1, B2B-Center 1
-2026-12-24 08:30:09,622 INFO Архив завершённых: 1375 (новых 45)
-2026-12-24 08:30:09,624 INFO Предварительный отбор: 27, по отбору: 42
-2026-12-24 08:30:09,624 INFO Итого 757 закупок (новых 47, сохранено со старых площадок 0, убрано с отключённых 0, отброшено не из России 130, старых без срока подачи 1144). Не ответили: —
+2026-12-24 08:59:59,579 INFO Пометки: отслеживается 1 закупок
+2026-12-24 08:59:59,582 INFO Образцы для поиска похожих: 0
+2026-12-24 08:59:59,591 INFO Обучение на пометках: нужных 13, ненужных 50 (включено)
+2026-12-24 08:59:59,599 INFO Логины площадок: нет доступа (мастер-пароль не подходит к хранилищу)
+2026-12-24 08:59:59,601 INFO Шаблонов: 17, запросов: ключевые слова 88, заказчики 63, ИНН 67
+2026-12-24 08:59:59,601 INFO Tender.Pro: отключено: закупки через ЕИС — площадка не опрашивается
+2026-12-24 08:59:59,601 INFO Мягкий лимит площадки: 15 мин, свои: ЕИС 25 мин, ТЭК-Торг 22 мин
+2026-12-24 08:59:59,602 INFO ЕИС: начинаю с запроса 1 из 155
+2026-12-24 09:00:03,606 WARNING ЕИС: запрос 1 из 155, стр. 1 не выполнен: Could not find a suitable TLS CA certificate bundle, invalid path: /opt/tender-radar/trust/ca-bundle.pem
+2026-12-24 09:00:08,810 WARNING ЕИС: запрос 2 из 155, стр. 1 не выполнен: Could not find a suitable TLS CA certificate bundle, invalid path: /opt/tender-radar/trust/ca-bundle.pem
+2026-12-24 09:00:14,012 WARNING ЕИС: запрос 3 из 155, стр. 1 не выполнен: Could not find a suitable TLS CA certificate bundle, invalid path: /opt/tender-radar/trust/ca-bundle.pem
+2026-12-24 09:00:19,215 WARNING ЕИС: запрос 4 из 155, стр. 1 не выполнен: Could not find a suitable TLS CA certificate bundle, invalid path: /opt/tender-radar/trust/ca-bundle.pem
+2026-12-24 09:00:24,418 WARNING ЕИС: запрос 5 из 155, стр. 1 не выполнен: Could not find a suitable TLS CA certificate bundle, invalid path: /opt/tender-radar/trust/ca-bundle.pem
+2026-12-24 09:00:29,620 WARNING ЕИС: запрос 6 из 155, стр. 1 не выполнен: Could not find a suitable TLS CA certificate bundle, invalid path: /opt/tender-radar/trust/ca-bundle.pem
+2026-12-24 09:00:30,822 INFO ЕИС: проверено запросов 0 из 155, следующий прогон начнёт с 1
+2026-12-24 09:00:54,827 INFO Клод: в очереди 0, проверено 0, лимит 40
+2026-12-24 09:00:54,827 ERROR ЕИС: ошибка ЕИС: ни один запрос не выполнен, последняя ошибка: Could not find a suitable TLS CA certificate bundle, invalid path: /opt/tender-radar/trust/ca-bundle.pem
+2026-12-24 09:00:54,827 INFO Traceback (most recent call last):
+  File "/opt/tender-radar/releases/d3f0736b05e47b57ec5963cfd26d10fdadaa8b88/bot/radar/sources.py", line 144, in one
+    raw = sources[name](session(), kw, cu, inn)
+  File "/opt/tender-radar/releases/d3f0736b05e47b57ec5963cfd26d10fdadaa8b88/bot/radar/sources.py", line 540, in eis
+    raise RuntimeError(msg) from None
+RuntimeError: ЕИС: ни один запрос не выполнен, последняя ошибка: Could not find a suitable TLS CA certificate bundle, invalid path: /opt/tender-radar/trust/ca-bundle.pem
+
+2026-12-24 09:00:54,827 ERROR ТЭК-Торг: ошибка Could not find a suitable TLS CA certificate bundle, invalid path: /opt/tender-radar/trust/ca-bundle.pem
+2026-12-24 09:00:54,828 INFO Traceback (most recent call last):
+  File "/opt/tender-radar/releases/d3f0736b05e47b57ec5963cfd26d10fdadaa8b88/bot/radar/sources.py", line 144, in one
+    raw = sources[name](session(), kw, cu, inn)
+  File "/opt/tender-radar/releases/d3f0736b05e47b57ec5963cfd26d10fdadaa8b88/bot/radar/sources.py", line 581, in tektorg
+    j = post_json(s, 'https://www.tektorg.ru/api/getProcedures', json={'params': {'name': q, 'page': page, 'sort': 'actual', 'limit': 50}})
+  File "/opt/tender-radar/releases/d3f0736b05e47b57ec5963cfd26d10fdadaa8b88/bot/radar/sources.py", line 237, in post_json
+    r = post(s, url, **kw)
+  File "/opt/tender-radar/releases/d3f0736b05e47b57ec5963cfd26d10fdadaa8b88/bot/radar/sources.py", line 224, in post
+    r = s.post(url, **kw)
+OSError: Could not find a suitable TLS CA certificate bundle, invalid path: /opt/tender-radar/trust/ca-bundle.pem
+
+2026-12-24 09:00:54,828 ERROR РАД: ошибка Could not find a suitable TLS CA certificate bundle, invalid path: /opt/tender-radar/trust/ca-bundle.pem
+2026-12-24 09:00:54,828 INFO Traceback (most recent call last):
+  File "/opt/tender-radar/releases/d3f0736b05e47b57ec5963cfd26d10fdadaa8b88/bot/radar/sources.py", line 653, in rad
+    r = get(s, 'https://tender.lot-online.ru/api-gateway/indexer/api/lots/query-extended?' + urlencode(p), tries=1)
+  File "/opt/tender-radar/releases/d3f0736b05e47b57ec5963cfd26d10fdadaa8b88/bot/radar/sources.py", line 187, in get
+    r = s.get(url, **kw)
+  File "/opt/tender-radar/venv/lib/python3.14/site-packages/requests/sessions.py", line 671, in get
+    return self.request("GET", url, params=params, **kwargs)
+           ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/tender-radar/venv/lib/python3.14/site-packages/requests/sessions.py", line 651, in request
+    resp = self.send(prep, **send_kwargs)
+OSError: Could not find a suitable TLS CA certificate bundle, invalid path: /opt/tender-radar/trust/ca-bundle.pem
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "/opt/tender-radar/releases/d3f0736b05e47b57ec5963cfd26d10fdadaa8b88/bot/radar/sources.py", line 144, in one
+    raw = sources[name](session(), kw, cu, inn)
+  File "/opt/tender-radar/releases/d3f0736b05e47b57ec5963cfd26d10fdadaa8b88/bot/radar/sources.py", line 657, in rad
+    h = _rad_hash(s)
+  File "/opt/tender-radar/releases/d3f0736b05e47b57ec5963cfd26d10fdadaa8b88/bot/radar/sources.py", line 626, in _rad_hash
+    h = get(s, 'https://tender.lot-online.ru/').text
+        ~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/tender-radar/releases/d3f0736b05e47b57ec5963cfd26d10fdadaa8b88/bot/radar/sources.py", line 187, in get
+    r = s.get(url, **kw)
+OSError: Could not find a suitable TLS CA certificate bundle, invalid path: /opt/tender-radar/trust/ca-bundle.pem
+
+2026-12-24 09:00:54,828 ERROR B2B-Center: ошибка Could not find a suitable TLS CA certificate bundle, invalid path: /opt/tender-radar/trust/ca-bundle.pem
+2026-12-24 09:00:54,828 INFO Traceback (most recent call last):
+  File "/opt/tender-radar/releases/d3f0736b05e47b57ec5963cfd26d10fdadaa8b88/bot/radar/sources.py", line 144, in one
+    raw = sources[name](session(), kw, cu, inn)
+  File "/opt/tender-radar/releases/d3f0736b05e47b57ec5963cfd26d10fdadaa8b88/bot/radar/sources.py", line 612, in b2b
+    j = get(s, 'https://www.b2b-center.ru/site/api/v1/market-search/?' + urlencode(p), headers={'Accept': 'application/json'}).json()
+        ~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/tender-radar/releases/d3f0736b05e47b57ec5963cfd26d10fdadaa8b88/bot/radar/sources.py", line 187, in get
+    r = s.get(url, **kw)
+  File "/opt/tender-radar/venv/lib/python3.14/site-packages/requests/sessions.py", line 671, in get
+    return self.request("GET", url, params=params, **kwargs)
+           ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+OSError: Could not find a suitable TLS CA certificate bundle, invalid path: /opt/tender-radar/trust/ca-bundle.pem
+
+2026-12-24 09:00:54,828 ERROR Bidzaar: ошибка Could not find a suitable TLS CA certificate bundle, invalid path: /opt/tender-radar/trust/ca-bundle.pem
+2026-12-24 09:00:54,828 INFO Traceback (most recent call last):
+  File "/opt/tender-radar/releases/d3f0736b05e47b57ec5963cfd26d10fdadaa8b88/bot/radar/sources.py", line 144, in one
+    raw = sources[name](session(), kw, cu, inn)
+  File "/opt/tender-radar/releases/d3f0736b05e47b57ec5963cfd26d10fdadaa8b88/bot/radar/sources.py", line 687, in bidzaar
+    j = get(s, 'https://bidzaar.com/api/process/light/procedures/available?' + urlencode(p)).json()
+        ~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/tender-radar/releases/d3f0736b05e47b57ec5963cfd26d10fdadaa8b88/bot/radar/sources.py", line 187, in get
+    r = s.get(url, **kw)
+  File "/opt/tender-radar/venv/lib/python3.14/site-packages/requests/sessions.py", line 671, in get
+    return self.request("GET", url, params=params, **kwargs)
+           ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+OSError: Could not find a suitable TLS CA certificate bundle, invalid path: /opt/tender-radar/trust/ca-bundle.pem
+
+2026-12-24 09:00:54,829 ERROR Фабрикант: ошибка Could not find a suitable TLS CA certificate bundle, invalid path: /opt/tender-radar/trust/ca-bundle.pem
+2026-12-24 09:00:54,829 INFO Traceback (most recent call last):
+  File "/opt/tender-radar/releases/d3f0736b05e47b57ec5963cfd26d10fdadaa8b88/bot/radar/sources.py", line 144, in one
+    raw = sources[name](session(), kw, cu, inn)
+  File "/opt/tender-radar/releases/d3f0736b05e47b57ec5963cfd26d10fdadaa8b88/bot/radar/sources.py", line 902, in fabrikant
+    res += _fabrikant_parse(get(s, 'https://www.fabrikant.ru/procedure/search/purchases?query=' + requests.utils.quote(q)).text)
+                            ~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/tender-radar/releases/d3f0736b05e47b57ec5963cfd26d10fdadaa8b88/bot/radar/sources.py", line 187, in get
+    r = s.get(url, **kw)
+  File "/opt/tender-radar/venv/lib/python3.14/site-packages/requests/sessions.py", line 671, in get
+    return self.request("GET", url, params=params, **kwargs)
+           ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+OSError: Could not find a suitable TLS CA certificate bundle, invalid path: /opt/tender-radar/trust/ca-bundle.pem
+
+2026-12-24 09:00:54,829 ERROR Росэлторг: ошибка Could not find a suitable TLS CA certificate bundle, invalid path: /opt/tender-radar/trust/ca-bundle.pem
+2026-12-24 09:00:54,830 INFO Traceback (most recent call last):
+  File "/opt/tender-radar/releases/d3f0736b05e47b57ec5963cfd26d10fdadaa8b88/bot/radar/sources.py", line 144, in one
+    raw = sources[name](session(), kw, cu, inn)
+  File "/opt/tender-radar/releases/d3f0736b05e47b57ec5963cfd26d10fdadaa8b88/bot/radar/sources.py", line 942, in roseltorg
+    r = get(s, 'https://www.roseltorg.ru/procedures/search?' + urlencode({'query_field': q, 'page': page}))
+  File "/opt/tender-radar/releases/d3f0736b05e47b57ec5963cfd26d10fdadaa8b88/bot/radar/sources.py", line 187, in get
+    r = s.get(url, **kw)
+  File "/opt/tender-radar/venv/lib/python3.14/site-packages/requests/sessions.py", line 671, in get
+    return self.request("GET", url, params=params, **kwargs)
+           ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+OSError: Could not find a suitable TLS CA certificate bundle, invalid path: /opt/tender-radar/trust/ca-bundle.pem
+
+2026-12-24 09:00:54,830 ERROR ЭТП ГПБ: ошибка Could not find a suitable TLS CA certificate bundle, invalid path: /opt/tender-radar/trust/ca-bundle.pem
+2026-12-24 09:00:54,830 INFO Traceback (most recent call last):
+  File "/opt/tender-radar/releases/d3f0736b05e47b57ec5963cfd26d10fdadaa8b88/bot/radar/sources.py", line 144, in one
+    raw = sources[name](session(), kw, cu, inn)
+  File "/opt/tender-radar/releases/d3f0736b05e47b57ec5963cfd26d10fdadaa8b88/bot/radar/sources.py", line 1008, in etpgpb
+    r = get(s, 'https://etpgpb.ru/procedures/?' + urlencode(p))
+  File "/opt/tender-radar/releases/d3f0736b05e47b57ec5963cfd26d10fdadaa8b88/bot/radar/sources.py", line 187, in get
+    r = s.get(url, **kw)
+  File "/opt/tender-radar/venv/lib/python3.14/site-packages/requests/sessions.py", line 671, in get
+    return self.request("GET", url, params=params, **kwargs)
+           ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+OSError: Could not find a suitable TLS CA certificate bundle, invalid path: /opt/tender-radar/trust/ca-bundle.pem
+
+2026-12-24 09:00:54,830 ERROR ЭТП ТМК: ошибка Could not find a suitable TLS CA certificate bundle, invalid path: /opt/tender-radar/trust/ca-bundle.pem
+2026-12-24 09:00:54,830 INFO Traceback (most recent call last):
+  File "/opt/tender-radar/releases/d3f0736b05e47b57ec5963cfd26d10fdadaa8b88/bot/radar/sources.py", line 144, in one
+    raw = sources[name](session(), kw, cu, inn)
+  File "/opt/tender-radar/releases/d3f0736b05e47b57ec5963cfd26d10fdadaa8b88/bot/radar/sources.py", line 734, in tmk
+    r = s.get(TMK + '/', timeout=30)  # выдаёт куки
+  File "/opt/tender-radar/venv/lib/python3.14/site-packages/requests/sessions.py", line 671, in get
+    return self.request("GET", url, params=params, **kwargs)
+           ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/tender-radar/venv/lib/python3.14/site-packages/requests/sessions.py", line 651, in request
+    resp = self.send(prep, **send_kwargs)
+OSError: Could not find a suitable TLS CA certificate bundle, invalid path: /opt/tender-radar/trust/ca-bundle.pem
+
+2026-12-24 09:00:54,848 INFO Дилерство_Клод: title=0, deep_checked=0, deep_hit=0, cached=0, skipped_budget=0, errors=0, empty_hosts=bidzaar.com до 25.12 11:23, tender.lot-online.ru до 24.12 15:25, zakupki.tmk-group.com до 25.12 13:24
+2026-12-24 09:00:54,855 INFO Ссылки на площадку вместо ЕИС: 11
+2026-12-24 09:00:54,860 INFO Итоги: проверено 0, отправлено протоколов 0, файлов для сайта сохранено 0 (0.0 МБ)
+2026-12-24 09:00:54,860 INFO Итоги: не проверялись — open 1
+2026-12-24 09:00:54,861 WARNING Telegram: Could not find a suitable TLS CA certificate bundle, invalid path: /opt/tender-radar/trust/ca-bundle.pem
+2026-12-24 09:00:55,644 INFO Регион определён у 729 из 757 закупок; по адресу из названия — 1, по КПП — 108, по ИНН — 19, по номеру ЕИС с другой площадки — 0 (геокодер: новых запросов 0, из кэша 37); без региона: ЭТП ТМК 25, ЭТП ГПБ 1, ЕИС 1, B2B-Center 1
+2026-12-24 09:00:55,734 INFO Архив завершённых: 1375 (новых 0)
+2026-12-24 09:00:55,735 INFO Предварительный отбор: 27, по отбору: 42
+2026-12-24 09:00:55,735 INFO Итого 757 закупок (новых 0, сохранено со старых площадок 757, убрано с отключённых 0, отброшено не из России 0, старых без срока подачи 0). Не ответили: ЕИС, ТЭК-Торг, РАД, B2B-Center, Bidzaar, Фабрикант, Росэлторг, ЭТП ГПБ, ЭТП ТМК
