@@ -257,7 +257,8 @@ POLL_BUDGET = int(os.environ.get('RADAR_POLL_MIN', '30')) * 60  # опрос п�
 PLATFORM_SOFT_LIMIT = int(os.environ.get('RADAR_PLATFORM_SOFT_MIN', '15')) * 60  # мягкий лимит на площадку: дальше слова не перебираются
 # Свои мягкие лимиты площадок, мин. ТЭК-Торг: 18.12 упёрся в 15 мин (901 с), полный перебор ~988 с — даём 22 мин.
 # ЕИС: 22.12 за 15 мин проходила ~104 из 155 запросов (круг за 2–3 прогона); 23.12 по решению пользователя — 25 мин.
-PLATFORM_SOFT_DEFAULT = {'ТЭК-Торг': 22, 'ЕИС': 25}
+# ТЭК-Торг: 23–24.12 перебор обрезан на ~1320 с (22 мин), полное время неизвестно; по решению пользователя 24.12 — 26 мин.
+PLATFORM_SOFT_DEFAULT = {'ТЭК-Торг': 26, 'ЕИС': 25}
 
 
 def parse_soft_limits(text, default=None):
@@ -293,7 +294,7 @@ def poll_order(want, prev_skip):
     head = [x for x in prev_skip if x in want]
     long_ = [x for x in want if x not in head and PLATFORM_SOFT_LIMITS.get(x, 0) > PLATFORM_SOFT_LIMIT]
     return head + long_ + [x for x in want if x not in head and x not in long_]
-PARALLEL_SOURCES = int(os.environ.get('RADAR_PARALLEL', '4'))  # 23.12: 3 -> 4 — ЕИС 25 мин и ТЭК-Торг 22 мин занимают два потока на весь опрос  # площадки опрашиваются одновременно, у каждой своя сессия
+PARALLEL_SOURCES = int(os.environ.get('RADAR_PARALLEL', '4'))  # 23.12: 3 -> 4 — ЕИС 25 мин и ТЭК-Торг 22 мин (24.12 — 26) занимают два потока на весь опрос  # площадки опрашиваются одновременно, у каждой своя сессия
 DEEP_DEADLINE = int(os.environ.get('RADAR_DEEP_END_MIN', '42')) * 60  # после этого (от старта прогона) Клод не начинает глубокую проверку
 POST_DEADLINE = int(os.environ.get('RADAR_POST_END_MIN', '43')) * 60  # после этого не начинаются проверки итогов и запросы геокодера; сохранение и push — всегда
 DEADLINES_DEFAULT = (30 * 60, 42 * 60, 43 * 60)

@@ -1,4 +1,4 @@
-"""Мягкий лимит по площадкам: ТЭК-Торг 22 мин, остальные 15; строка RADAR_PLATFORM_SOFT_BY; collect со словарём лимитов;
+"""Мягкий лимит по площадкам: ТЭК-Торг 26 мин, ЕИС 25, остальные 15; строка RADAR_PLATFORM_SOFT_BY; collect со словарём лимитов;
 порядок опроса; расчёт по времени прогона 18.12 — опрос укладывается в лимит опроса (30 мин) и общий срок."""
 import heapq, os, sys, tempfile, time
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
@@ -10,11 +10,11 @@ S._bundle = True
 
 # 1) лимиты по умолчанию и из переменной окружения
 assert B.PLATFORM_SOFT_LIMIT == 15 * 60
-assert B.PLATFORM_SOFT_LIMITS == {'ТЭК-Торг': 22 * 60, 'ЕИС': 25 * 60}, B.PLATFORM_SOFT_LIMITS
+assert B.PLATFORM_SOFT_LIMITS == {'ТЭК-Торг': 26 * 60, 'ЕИС': 25 * 60}, B.PLATFORM_SOFT_LIMITS
 assert B.parse_soft_limits(' ЕИС = 10 , ТЭК-Торг=25') == {'ТЭК-Торг': 25 * 60, 'ЕИС': 10 * 60}
-assert B.parse_soft_limits('мусор, РАД=0, Bidzaar=x, =5') == {'ТЭК-Торг': 22 * 60, 'ЕИС': 25 * 60}
+assert B.parse_soft_limits('мусор, РАД=0, Bidzaar=x, =5') == {'ТЭК-Торг': 26 * 60, 'ЕИС': 25 * 60}
 sl = B.soft_limits(['ЕИС', 'ТЭК-Торг', 'РАД'])
-assert sl == {'ЕИС': 1500, 'ТЭК-Торг': 1320, 'РАД': 900}, sl
+assert sl == {'ЕИС': 1500, 'ТЭК-Торг': 1560, 'РАД': 900}, sl
 B.PLATFORM_SOFT_LIMITS = B.parse_soft_limits('ТЭК-Торг=45')
 assert B.soft_limits(['ТЭК-Торг'])['ТЭК-Торг'] == min(B.POLL_BUDGET, B.RUN_BUDGET)  # не больше лимита опроса
 B.PLATFORM_SOFT_LIMITS = B.parse_soft_limits('')
@@ -67,7 +67,7 @@ lim = B.soft_limits(order)
 typical = poll_end({n: min(v, lim[n]) for n, v in run_1812.items()}, order)
 assert typical < 20 * 60, typical  # ~18,5 мин: ТЭК-Торг целиком (988 с), остальные в двух других потоках
 worst_tek = poll_end({**{n: min(v, lim[n]) for n, v in run_1812.items()}, 'ТЭК-Торг': lim['ТЭК-Торг']}, order)
-assert worst_tek <= 22 * 60 + 1 < B.POLL_BUDGET, worst_tek  # ТЭК-Торг до упора: опрос 22 мин < 30
+assert worst_tek <= 26 * 60 + 1 < B.POLL_BUDGET, worst_tek  # ТЭК-Торг до упора: опрос 26 мин < 30
 # все до своего лимита: дольше лимита опроса — остановит run_end (30 мин), опоздавшие площадки уйдут в skipped
 worst_all = poll_end(lim, order)
 assert worst_all > B.POLL_BUDGET
@@ -79,6 +79,15 @@ lim2 = B.soft_limits(o2)
 t2 = poll_end({n: min(v, lim2[n]) for n, v in run_2312.items()}, o2, B.PARALLEL_SOURCES)
 assert t2 < B.POLL_BUDGET - 60, t2
 assert poll_end({n: min(v, lim2[n]) for n, v in run_2312.items()}, o2, 3) > B.POLL_BUDGET  # при 3 потоках ГПБ не успевал бы
+# 6) прогон 24.12 13:01 с офисного сервера РФ (секунды из журнала; ТЭК-Торг обрезан на 22 мин, полное время неизвестно):
+#    лимит ТЭК-Торга 26 мин, прежняя длительность умещается с запасом, опрос < 30
+run_2412 = {'ЕИС': 813, 'ТЭК-Торг': 1320, 'РАД': 88, 'B2B-Center': 89, 'Bidzaar': 12, 'Фабрикант': 165,
+            'Росэлторг': 623, 'ЭТП ГПБ': 200, 'ЭТП ТМК': 50}
+o3 = B.poll_order(list(run_2412), [])
+lim3 = B.soft_limits(o3)
+assert lim3['ТЭК-Торг'] == 26 * 60 and run_2412['ТЭК-Торг'] < lim3['ТЭК-Торг']  # прежняя обрезка ниже нового лимита
+t3 = poll_end({n: min(v, lim3[n]) for n, v in run_2412.items()}, o3, B.PARALLEL_SOURCES)
+assert t3 < B.POLL_BUDGET - 60, t3
 assert B.POLL_BUDGET < B.DEEP_DEADLINE <= B.POST_DEADLINE < 48 * 60  # опрос 30 < Клод 42 <= итоги 43 < 48 (служба — 50)
 print(f'test_soft_limits: OK (опрос 18.12: обычно {typical / 60:.1f} мин, ТЭК-Торг до упора {worst_tek / 60:.1f} мин, '
       f'все до лимита {worst_all / 60:.1f} мин -> обрезается на {B.POLL_BUDGET // 60})')
