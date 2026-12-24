@@ -1,7 +1,7 @@
-Росэлторг      НЕДОСТУПНО: OSError: Could not find a suitable TLS CA certificate bundle, invalid path: /opt/tender-radar/trust/ca-bundle.pem
-Сбербанк-АСТ   НЕДОСТУПНО: OSError: Could not find a suitable TLS CA certificate bundle, invalid path: /opt/tender-radar/trust/ca-bundle.pem
-РТС-тендер     НЕДОСТУПНО: OSError: Could not find a suitable TLS CA certificate bundle, invalid path: /opt/tender-radar/trust/ca-bundle.pem
-ЭТП ГПБ        НЕДОСТУПНО: OSError: Could not find a suitable TLS CA certificate bundle, invalid path: /opt/tender-radar/trust/ca-bundle.pem
-ЕИС            НЕДОСТУПНО: OSError: Could not find a suitable TLS CA certificate bundle, invalid path: /opt/tender-radar/trust/ca-bundle.pem
-РусГидро       НЕДОСТУПНО: OSError: Could not find a suitable TLS CA certificate bundle, invalid path: /opt/tender-radar/trust/ca-bundle.pem
-Фабрикант      НЕДОСТУПНО: OSError: Could not find a suitable TLS CA certificate bundle, invalid path: /opt/tender-radar/trust/ca-bundle.pem
+Росэлторг      HTTP 200    510042 байт
+Сбербанк-АСТ   HTTP 404       556 байт
+РТС-тендер     HTTP 503     33618 байт
+ЭТП ГПБ        HTTP 200    888677 байт
+ЕИС            HTTP 200    356491 байт
+РусГидро       HTTP 200     18880 байт
+Фабрикант      HTTP 200    292269 байт
