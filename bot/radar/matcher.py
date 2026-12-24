@@ -1,10 +1,13 @@
 """Сопоставление закупок с шаблонами (ключевые слова, заказчики, исключения, цена, регион)."""
 import re
-from . import smart
+from . import geo, smart
 from .textmatch import phrase_in, tokens, stem as _tstem, tok_match
 
 LEGAL = r'\b(ПАО|АО|ООО|ОАО|ЗАО|ФАУ|МП|ГУП|СПБ|ГБУ|УК)\b'
 SZ = ['санкт-петербург', 'ленинград', 'карел', 'коми', 'архангельск', 'ненец', 'вологод', 'калининград', 'мурман', 'новгород', 'псков']
+SZ_CODES = {'78', '47', '10', '11', '29', '83', '35', '39', '51', '53', '60'}  # коды субъектов Северо-Запада
+# названия, содержащие «новгород» или «ненец», но это не Северо-Запад
+NOT_SZ = re.compile(r'нижн\w* новгород\w*|нижегород\w*|ямало[-– ]ненец\w*')
 B = '[^а-яёa-z0-9]'
 # Короткие/общие ключевые слова: сами по себе не дают совпадения (Контур отсекал их отраслевым фильтром)
 GENERIC = {'блок', 'элемент', 'ток', 'тп', 'рп', 'тм', 'тс', 'мин', 'автомат', 'провод', 'сухой', 'автоматики', 'терминал',
@@ -72,6 +75,25 @@ def _hasw0(h, w, pre, exact):
     return re.search('(^|' + B + ')' + re.escape(w) + ('' if pre else '($|' + B + ')'), h) is not None
 
 
+def _sz_part(text):
+    """Один регион из перечня площадки — на Северо-Западе."""
+    text = NOT_SZ.sub('', text)
+    city = geo._find_city(text)
+    return geo._find_region(text) in SZ_CODES or bool(city and city[1] in SZ_CODES) or any(x in text for x in SZ)
+
+
+def in_northwest(it):
+    """Закупка на Северо-Западе: хотя бы один из регионов площадки (их может быть несколько через «,» или «;»);
+    иначе регион по geo.locate, а если он не определён — по тексту региона площадки."""
+    reg = str(it.get('reg') or '').lower()
+    if any(_sz_part(p) for p in re.split('[,;]', reg)):
+        return True
+    g = geo.locate(it)
+    if g:
+        return g['rg'] in SZ_CODES
+    return any(x in NOT_SZ.sub('', reg) for x in SZ)
+
+
 class Matcher:
     def __init__(self, templates):
         self.T = resolve(templates)
@@ -90,7 +112,8 @@ class Matcher:
                 inn={c['inn'] for c in cus if c.get('inn')},
                 cn=sorted({x for c in cus for x in _toks(c['name'])}),
                 min=t.get('priceMin') or 0,
-                reg=SZ if t.get('regions') else None,
+                reg=bool(t.get('regions')),
+                any_ind=bool(t.get('anyIndustry')),
                 ee=('postavki-ee' in (k, t.get('inheritFrom'))) or k == 'zakupki-ee-gpt',
                 strong=any(w.replace('*', '').lower() in GENERIC for w in t.get('keywords', [])),
             ))
@@ -105,6 +128,7 @@ class Matcher:
             return {}
         cust = (it.get('c') or '').upper().replace('"', '').replace('«', '').replace('»', '')
         out = {}
+        northwest = None  # считаем не больше раза на закупку и только если она прошла слова регионального шаблона
         for r in self.rules:
             sc = 0
             if r['inn'] or r['cn']:
@@ -127,9 +151,11 @@ class Matcher:
             if r['min'] and it.get('pr') is not None and it['pr'] < r['min']:
                 continue
             if r['reg']:
-                if not it.get('reg') or not any(x in it['reg'].lower() for x in r['reg']):
+                if northwest is None:
+                    northwest = in_northwest(it)
+                if not northwest:
                     continue
-                if not any(x in title for x in EE) or any(x in title for x in NOT_EE):
+                if not r['any_ind'] and (not any(x in title for x in EE) or any(x in title for x in NOT_EE)):
                     continue
             if r['ee'] and (not any(s in title for s in EE) or any(s in title for s in NOT_EE)):
                 continue
