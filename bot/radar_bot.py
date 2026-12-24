@@ -821,8 +821,9 @@ def probe(outdir=None):
     return files
 
 
-def install_template(tid, slug):
-    """Разовая команда пользователя: кладёт встроенный шаблон в templates.enc.json (существующие шаблоны и правки не трогает)."""
+def install_template(tid, slug, replace=False):
+    """Разовая команда пользователя: кладёт встроенный шаблон в templates.enc.json (другие шаблоны и правки не трогает).
+    replace — заменить установленный шаблон с тем же id на встроенный, на том же месте в списке."""
     pw = os.environ.get('RADAR_PASSWORD')
     if not pw:
         sys.exit('Нет RADAR_PASSWORD (см. /etc/tender-radar.env)')
@@ -834,15 +835,20 @@ def install_template(tid, slug):
     new = json.load(open(src, encoding='utf-8'))
     path = os.path.join(repo, 'templates.enc.json')
     doc = decrypt_file(path, pw)
-    if any(t.get('id') == new['id'] for t in doc['templates']):
+    pos = next((i for i, t in enumerate(doc['templates']) if t.get('id') == new['id']), None)
+    if pos is None:
+        doc['templates'].append(new)
+    elif replace:
+        doc['templates'][pos] = new
+    else:
         print('Шаблон уже есть, ничего не меняю:', new['name'])
         return
-    doc['templates'].append(new)
     with open(path, 'w') as fh:
         # соль как у data.enc.json: сайт расшифровывает templates одним ключом с данными
         json.dump(encrypt_obj(doc, pw, file_salt(os.path.join(repo, 'data.enc.json')) or file_salt(path)), fh)
-    push(repo, ['templates.enc.json'], 'Добавлен шаблон ' + new['name'])
-    print('Шаблон добавлен:', new['name'], '— обновите страницу сайта; закупки появятся после ближайшего прогона')
+    done = 'добавлен' if pos is None else 'обновлён'
+    push(repo, ['templates.enc.json'], f'{done.capitalize()} шаблон {new["name"]}')
+    print(f'Шаблон {done}:', new['name'], '— обновите страницу сайта; закупки появятся после ближайшего прогона')
 
 
 def main():
@@ -855,13 +861,16 @@ def main():
     ap.add_argument('--tg-check', action='store_true', help='проверить токен Telegram-бота (для установщика)')
     ap.add_argument('--test-notify', action='store_true', help='отправить пробное сообщение')
     ap.add_argument('--vault-check', action='store_true', help='проверить, что робот открывает хранилище логинов (без вывода секретов)')
-    ap.add_argument('--install-template', metavar='ID', help='добавить встроенный шаблон (например dilerstvo-klod) в templates.enc.json; существующий не перезаписывается')
+    ap.add_argument('--install-template', metavar='ID', help='добавить встроенный шаблон (например dilerstvo-klod) в templates.enc.json; существующий не перезаписывается без --replace')
+    ap.add_argument('--replace', action='store_true', help='вместе с --install-template: заменить уже установленный шаблон встроенным (правки с сайта в нём пропадут)')
     ap.add_argument('--tg-loop', action='store_true', help='служба Telegram-бота: команды из группы каждые 20 с')
     ap.add_argument('--sheet-export', action='store_true', help='выгрузить актуальные закупки для Google-таблицы и выйти')
     ap.add_argument('--kontur-sheet', action='store_true', help='закупки радара за 2 суток — в таблицу сверки с Контуром (служба tender-radar-kontur)')
     ap.add_argument('--alert', metavar='TEXT', help='отправить тревогу в рабочую группу Telegram и выйти (для update.sh)')
     ap.add_argument('--if-requested', action='store_true', help='запустить прогон, только если на сайте нажали «Обновить»')
     a = ap.parse_args()
+    if a.replace and not a.install_template:
+        ap.error('--replace работает только вместе с --install-template')
     slug = os.environ.get('RADAR_REPO', 'baapetroek/tender-radar')
     logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)s %(message)s')
     logging.getLogger('urllib3').setLevel(logging.ERROR)  # предупреждения urllib3 содержат адреса (журнал публикуется)
@@ -890,7 +899,7 @@ def main():
         h.addFilter(diag.Redact())
 
     if a.install_template:
-        return install_template(a.install_template, slug)
+        return install_template(a.install_template, slug, a.replace)
     if a.vault_check:
         print(vault_check())
         return

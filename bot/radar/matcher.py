@@ -94,6 +94,13 @@ def in_northwest(it):
     return any(x in NOT_SZ.sub('', reg) for x in SZ)
 
 
+def _req_rx(w):
+    """Слово requireAny: «щит*» — начало слова (щиты, щитов, но не «защита»), «КРУ» — слово целиком (КРУ-10, (КРУ), но не «круглых»)."""
+    w = w.lower()
+    pre = w.endswith('*')
+    return re.compile('(^|' + B + ')' + re.escape(w.rstrip('*')) + ('' if pre else '($|' + B + ')'))
+
+
 class Matcher:
     def __init__(self, templates):
         self.T = resolve(templates)
@@ -109,6 +116,7 @@ class Matcher:
                 kw=kws,
                 exact=bool(t.get('exact')),
                 ex=[w.lower() for w in t.get('exclude', []) if len(w) > 1],
+                req=[_req_rx(w) for w in t.get('requireAny') or [] if w.strip('*')],  # хотя бы одно слово в названии («И» к словам)
                 inn={c['inn'] for c in cus if c.get('inn')},
                 cn=sorted({x for c in cus for x in _toks(c['name'])}),
                 min=t.get('priceMin') or 0,
@@ -146,6 +154,8 @@ class Matcher:
                 if not hit:
                     continue
                 sc += 3 + (1 if len(hit) > 1 else 0)
+            if r['req'] and not any(rx.search(title) for rx in r['req']):
+                continue
             if any(phrase_in(w, title) for w in r['ex']):
                 continue
             if r['min'] and it.get('pr') is not None and it['pr'] < r['min']:
