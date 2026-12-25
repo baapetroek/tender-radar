@@ -48,7 +48,8 @@ def rows(data, labels=None):
             'published': _msk(t.get('published'), False), 'deadline': _msk(dl), 'url': t.get('url') or '',
             'templates': ', '.join(n for n in (names.get(i, i) for i in t.get('templateIds') or []) if n),
             'found': _msk(t.get('foundAt'), False),
-            'prequal': {'by': 'по отбору', 'pq': 'предварительный отбор'}.get(t.get('prequal'), '')})
+            'prequal': ', '.join(x for x in ({'by': 'по отбору', 'pq': 'предварительный отбор'}.get(t.get('prequal'), ''),
+                                             'рамочный договор' if t.get('frame') else '') if x)})
     out.sort(key=lambda r: (r['found'][6:] + r['found'][3:5] + r['found'][:2], r['number']))
     return out
 

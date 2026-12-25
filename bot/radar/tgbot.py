@@ -203,7 +203,7 @@ def fmt_dt(iso, with_time=True):
 
 def short(t):
     parts = [('№ ' + t['number']) if t.get('number') else '', t.get('etp') or t.get('platform') or '', t.get('customer') or '',
-             {'by': 'по отбору', 'pq': 'предв. отбор'}.get(t.get('prequal'), '')]
+             {'by': 'по отбору', 'pq': 'предв. отбор'}.get(t.get('prequal'), ''), 'рамочный договор' if t.get('frame') else '']
     return '«' + (t.get('title') or '')[:150] + '»\n' + ' · '.join(p for p in parts if p)
 
 
@@ -419,6 +419,7 @@ def card(t, where, items, labels):
             ('Подача до', fmt_dt(t['deadline']) if t.get('deadline') else ''),
             ('Найдена на', ', '.join(x for x in (t.get('platform'), WHERE.get(where, '')) if x)),
             ('Отбор', {'by': 'по отбору: участвовать могут только прошедшие предварительный отбор', 'pq': 'предварительный отбор'}.get(t.get('prequal'), '')),
+            ('Договор', 'рамочный договор' if t.get('frame') else ''),
             ('Пометка сейчас', mark), ('Ссылка', t.get('url'))]
     return '\n'.join((f'{k} {v}' if k == '№' else f'{k}: {v}') for k, v in rows if v)
 

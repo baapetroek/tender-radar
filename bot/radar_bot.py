@@ -180,7 +180,7 @@ def to_tender(platform, it, tids, found):
         **({'agg': True} if it.get('agg') else {}),
         **({'eis': it['eis']} if it.get('eis') else {}),
         **({'why': it['why']} if it.get('why') else {}),
-        'kind': it.get('kind') or '', **({'prequal': it['prequal']} if it.get('prequal') else {}), **({'ml': it['ml']} if it.get('ml') is not None else {}),
+        'kind': it.get('kind') or '', **({'prequal': it['prequal']} if it.get('prequal') else {}), **({'frame': True} if it.get('frame') else {}), **({'ml': it['ml']} if it.get('ml') is not None else {}),
         'score': it.get('score') or 0, 'tier': 'exact' if (it.get('score') or 0) >= 3 else 'maybe',
     }
 
@@ -221,21 +221,45 @@ def prequal_links(raw_by_platform):
     return out
 
 
-def relink_eis(fresh, links, old_by_id=None, pq=None):
+def frame_links(raw_by_platform):
+    """Номера ЕИС, у которых хотя бы одна запись площадки говорит о рамочном договоре (ключи те же, что в prequal_links)."""
+    out = set()
+    for name, items in raw_by_platform:
+        if name == 'ЕИС':
+            continue
+        for it in items:
+            n = next((str(k).strip() for k in (it.get('eis'), it.get('eisNumber'), it.get('n'))
+                      if re.fullmatch(r'\d{11}|\d{19}', str(k or '').strip())), '')
+            if n and smart.frame(it.get('t'), ((it.get('m') or '') + ' ' + (it.get('form') or '')).strip()):
+                out.add(n)
+    return out
+
+
+def relink_eis(fresh, links, old_by_id=None, pq=None, frames=None):
     """Записи ЕИС (platform и id остаются прежними — на них держатся пометки, carry_over и dedupe): основная ссылка url — на площадку
     проведения, её название — в etp, ссылка на ЕИС — в eisUrl. Номера нет в карте, но в прошлом прогоне ссылка уже была на площадку
-    (площадка в этот раз не вернула закупку) — берём прежнюю. Возвращает число записей со ссылкой на площадку."""
+    (площадка в этот раз не вернула закупку) — берём прежнюю. Метки prequal и frame переносятся с записей площадок по номеру ЕИС;
+    у рамочной закупки (любой площадки, в том числе из прошлых прогонов) метка 'pq' снимается. Возвращает число записей со ссылкой."""
     old_by_id = old_by_id or {}
     n = 0
     for t in fresh.values():
+        if smart.frame(t.get('title'), t.get('method')):  # и прежние записи, которые в этом прогоне не пересчитывались
+            t['frame'] = True
+        if t.get('frame') and t.get('prequal') == 'pq':
+            del t['prequal']
         if t.get('platform') != 'ЕИС':
             continue
         hit = links.get(str(t.get('number') or ''))
         v = (pq or {}).get(str(t.get('number') or ''))
         if not v and not hit and not t.get('prequal'):  # площадка с этим номером не ответила — прежняя метка; иначе ошибочная осталась бы навсегда
             v = (old_by_id.get(t['id']) or {}).get('prequal')
-        if v and not t.get('prequal'):
+        num = str(t.get('number') or '')
+        if num in (frames or ()) or (not hit and (old_by_id.get(t['id']) or {}).get('frame')):
+            t['frame'] = True
+        if v and not t.get('prequal') and not (v == 'pq' and t.get('frame')):
             t['prequal'] = v  # признак отбора найден у записи площадки с тем же номером ЕИС
+        if t.get('frame') and t.get('prequal') == 'pq':
+            del t['prequal']
         cur = t.get('url') or ''
         eis_u = t.get('eisUrl') or (cur if 'zakupki.gov.ru' in cur else '') or S.eis_link(t.get('number'))
         if not hit:
@@ -1091,6 +1115,7 @@ def run(a, slug, logfile=None):
     _gl = [(nm, g[1]) for nm, g in got.items() if g and g[0] not in ('skip', 'err') and isinstance(g[1], list)]
     links = etp_links(_gl)
     pq_links = prequal_links(_gl)
+    fr_links = frame_links(_gl)
     for name in want:
         if name not in got:
             continue
@@ -1150,7 +1175,7 @@ def run(a, slug, logfile=None):
             if pa:
                 adj += pa
                 notes.append(pn)
-            it = {**it, 'why': ' · '.join(x for x in notes if x), 'kind': smart.kind(title_), 'prequal': smart.prequal(title_, ((it.get('m') or '') + ' ' + (it.get('form') or '')).strip()), 'ml': int(p_ * 100) if p_ is not None else None,
+            it = {**it, 'why': ' · '.join(x for x in notes if x), 'kind': smart.kind(title_), 'prequal': smart.prequal(title_, ((it.get('m') or '') + ' ' + (it.get('form') or '')).strip()), 'frame': smart.frame(title_, ((it.get('m') or '') + ' ' + (it.get('form') or '')).strip()), 'ml': int(p_ * 100) if p_ is not None else None,
                   'score': max(1, min(9, max(sc.values()) + (1 if len(sc) > 1 else 0) + adj))}
             t = to_tender(name, it, tids, stamp)
             prev = old_by_id.get(t['id']) or fresh.get(t['id'])
@@ -1190,7 +1215,7 @@ def run(a, slug, logfile=None):
         log.info('Отключённые площадки (%s): прежних закупок без пометок убрано %d', ', '.join(S.DISABLED), off_dropped)
     # дубли — после возврата прежних закупок, иначе у неполной площадки они вернулись бы через kept
     dedupe(fresh, tracked, marked)
-    n_etp = relink_eis(fresh, links, old_by_id, pq_links)
+    n_etp = relink_eis(fresh, links, old_by_id, pq_links, fr_links)
     log.info('Ссылки на площадку вместо ЕИС: %d', n_etp)
     for t in fresh.values():
         if t['id'] in tracked:
