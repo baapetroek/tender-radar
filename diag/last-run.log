@@ -1,41 +1,66 @@
-2026-12-25 18:01:01,415 INFO Пометки: отслеживается 1 закупок
-2026-12-25 18:01:01,430 INFO Образцы для поиска похожих: 0
-2026-12-25 18:01:01,438 INFO Обучение на пометках: нужных 11, ненужных 26 (включено)
-2026-12-25 18:01:02,630 INFO Логины площадок: 22 записей: Фабрикант 2, Росэлторг 2, Газпром нефть 1, ТМК 1, ТЭК-Торг 1, Комита 1, МЦУ (tender.mcy-1.ru) 1, Tender.Pro 1, АО Теласи 1, Теласи закупки 1, B2B-Center 1, МТС закупки 1, ЭТП torgi82 1, ЭТП РФ (safe223) 1, ФосАгро 1, Березка (agregatoreat.ru) 1, Bicotender 1, onlinecontract.ru 1, ЭЛТОРГ-ЗАКУПКИ 1, Bidzaar 1
-2026-12-25 18:01:02,632 INFO Шаблонов: 18, запросов: ключевые слова 114, заказчики 63, ИНН 67
-2026-12-25 18:01:02,632 INFO Tender.Pro: отключено: закупки через ЕИС — площадка не опрашивается
-2026-12-25 18:01:02,632 INFO Мягкий лимит площадки: 15 мин, свои: ЕИС 25 мин, ТЭК-Торг 26 мин
-2026-12-25 18:01:02,633 INFO ЕИС: начинаю с запроса 1 из 181
-2026-12-25 18:01:03,642 INFO zakupki.gov.ru: проверка браузера пройдена за 0.9 с (fast, сложность 5)
-2026-12-25 18:06:06,689 INFO zakupki.gov.ru: проверка браузера пройдена за 2.0 с (fast, сложность 5)
-2026-12-25 18:11:08,175 INFO zakupki.gov.ru: проверка браузера пройдена за 0.4 с (fast, сложность 5)
-2026-12-25 18:14:43,886 INFO ЕИС: проверено запросов 181 из 181, следующий прогон начнёт с 1
-2026-12-25 18:21:03,624 INFO Глубокая проверка ЭТП ГПБ:ГП636883: ConnectionError (etpgpb.ru)
-2026-12-25 18:21:05,258 INFO Глубокая проверка ЭТП ГПБ:ГП624938: ConnectionError (etpgpb.ru)
-2026-12-25 18:21:06,957 INFO Глубокая проверка ЭТП ГПБ:АП128217: ConnectionError (etpgpb.ru)
-2026-12-25 18:21:45,322 INFO Глубокая проверка ТЭК-Торг:ИР612674: HTTPError 404 (www.tektorg.ru)
-2026-12-25 18:23:48,975 INFO Глубокая проверка ЭТП ГПБ:ГП636202: ConnectionError (etpgpb.ru)
-2026-12-25 18:23:59,532 INFO Клод: в очереди 241, проверено 40, лимит 40
-2026-12-25 18:24:53,098 INFO ЕИС: получено 7304, подходит 1234 (873 с)
-2026-12-25 18:24:55,679 INFO ТЭК-Торг: получено 9776, подходит 205 (1199 с)
-2026-12-25 18:25:25,781 INFO РАД: получено 889, подходит 374 (114 с)
-2026-12-25 18:25:29,046 INFO B2B-Center: получено 481, подходит 77 (107 с)
-2026-12-25 18:25:32,382 INFO Bidzaar: получено 2057, подходит 4 (12 с)
-2026-12-25 18:25:32,781 INFO Фабрикант: получено 839, подходит 4 (188 с)
-2026-12-25 18:25:56,336 INFO Росэлторг: получено 2675, подходит 647 (648 с)
-2026-12-25 18:26:03,419 INFO ЭТП ГПБ: получено 3216, подходит 139 (185 с)
-2026-12-25 18:26:05,026 INFO ЭТП ТМК: получено 486, подходит 28 (46 с)
-2026-12-25 18:26:05,060 INFO Дилерство_Клод: title=1154, deep_checked=40, deep_hit=4, cached=2292, skipped_budget=60, errors=5, skipped_empty=144, design=555, service=20, okpd=25, kv_out=4, hosts=zakupki.gov.ru: проверено 19, найдено 2, пропущено как пустой 0 (пустых страниц 0, ссылок 19, файлов 17, проверка браузера 1); www.roseltorg.ru: проверено 11, найдено 2, пропущено как пустой 0 (пустых страниц 0, ссылок 2, файлов 2); etpgpb.ru: проверено 4, найдено 0, пропущено как пустой 0 (пустых страниц 0, ссылок 8, файлов 8, ошибок 4 [ConnectionError×4]); fabrikant.ru: проверено 1, найдено 0, пропущено как пустой 0 (пустых страниц 0, ссылок 0, файлов 0); tender.lot-online.ru: проверено 0, найдено 0, пропущено как пустой 66 (пустых страниц 0, ссылок 0, файлов 0); bidzaar.com: проверено 0, найдено 0, пропущено как пустой 43 (пустых страниц 0, ссылок 0, файлов 0); zakupki.tmk-group.com: проверено 0, найдено 0, пропущено как пустой 35 (пустых страниц 0, ссылок 0, файлов 0); www.tektorg.ru: проверено 0, найдено 0, пропущено как пустой 0 (пустых страниц 0, ссылок 0, файлов 0, ошибок 1 [404×1]), empty_hosts=bidzaar.com до 28.12 11:25, tender.lot-online.ru до 27.12 15:27, zakupki.tmk-group.com до 28.12 13:25
-2026-12-25 18:26:05,060 INFO Поля РАД: currencyCode, customerOkato, customerOkatoCode, demandEndDate{date,time,timezone}, eisNumber, etpNumber, isCloseOffer, isDeposit, isElectronicOffer, isJointOffer, isOnlyForAuthorizedUser, isOnlyForInvitedUser, isOnlyRadMarket, isPurchaseInESSMSP, isQuantityUndefinable, isSmsp, isSubcontractor, lotNumber, offerType, offerUuid, organizationOkatoCode, organizationShortTitle, organizationTitle, price, priceInfo, publicationDate{date,time,timezone}, purchaseCategory, purchaseCategoryCode, purchaseMethod, regionOkato, regionOkatoCode, sectionCode, status, statusGroup, title, titleOffer, uuid
-2026-12-25 18:26:05,061 INFO Поля B2B-Center: additional_stage, date_actual, date_published, description, is_favorite, is_participant, is_recommended, is_simple_purchase, org_name_short, org_name_url, price, region, regions_count, snippet, sphinx_id, tags, tags_list, time_rest, trade_id, url, volume{count,type,units}
-2026-12-25 18:26:05,061 INFO Поля ТЭК-Торг: dates{datePublished}, etp, geoPoints, id, inn, kpp, okpd2, okved2, organizerName, registryNumber, remoteId, sectionAlias, securityDepositEnabled, smallBiz, statusLots, statusName, subsectionAlias, sumPrice, timeToEndRegistration, title, typeCustomName, typeName
-2026-12-25 18:26:05,062 INFO Поля Bidzaar: acceptanceEndDate, companyId, companyName, deliveryAddresses, favorite, finishDate, id, name, number, openType, participantBusinessStatus, procedureType, publishDate, status, tradingType
-2026-12-25 18:26:05,062 INFO Поля ЭТП ТМК: application_explain_requests_answer, applics_count, currency_description, currency_name, date_published, date_reduction, frm, from_soap, has_grant_access, id, is_import, logistic, lots, organizer_contragent_id, organizer_user_id, pending_doc_request_number, price_reduction, private, procedure_type, proposition_accreditation_required, registry_number, request_number, request_result_number, separate_registration, short_name, stage, title, total_price, with_first_parts
-2026-12-25 18:26:05,062 INFO Разделы ТЭК-Торг: bi_44fz 508 (etp: BI 44ФЗ); bi_223fz 1102 (etp: BI 223ФЗ); 44fz 1048; zakupki 2689; sale_arrest 3; market 651; ncm 1981 (etp: НЦМиКЦ); nornikel 336 (etp: Норникель); interrao 684; irkutskoil_pko 3 (etp: Иркутская нефтяная компания (ИНК) ПКО); sale 586; rosnefttkp 123; rosneft 50; sale178 9; irkutskoil 3 (etp: Иркутская нефтяная компания (ИНК))
-2026-12-25 18:26:05,133 INFO Ссылки на площадку вместо ЕИС: 15
-2026-12-25 18:26:05,138 INFO Итоги: проверено 0, отправлено протоколов 0, файлов для сайта сохранено 0 (0.0 МБ)
-2026-12-25 18:26:05,138 INFO Итоги: не проверялись — open 1
-2026-12-25 18:26:06,843 INFO Регион определён у 825 из 855 закупок; по адресу из названия — 1, по КПП — 120, по ИНН — 19, по номеру ЕИС с другой площадки — 0 (геокодер: новых запросов 0, из кэша 39); без региона: ЭТП ТМК 28, B2B-Center 2
-2026-12-25 18:26:06,989 INFO Архив завершённых: 1665 (новых 2)
-2026-12-25 18:26:06,991 INFO Предварительный отбор: 1, по отбору: 62
-2026-12-25 18:26:06,991 INFO Итого 855 закупок (новых 3, сохранено со старых площадок 0, убрано с отключённых 0, отброшено не из России 126, старых без срока подачи 1718). Не ответили: —
+2026-12-25 20:01:06,769 INFO Пометки: отслеживается 1 закупок
+2026-12-25 20:01:06,792 INFO Образцы для поиска похожих: 0
+2026-12-25 20:01:06,800 INFO Обучение на пометках: нужных 11, ненужных 25 (включено)
+2026-12-25 20:01:08,109 INFO Логины площадок: 22 записей: Фабрикант 2, Росэлторг 2, Газпром нефть 1, ТМК 1, ТЭК-Торг 1, Комита 1, МЦУ (tender.mcy-1.ru) 1, Tender.Pro 1, АО Теласи 1, Теласи закупки 1, B2B-Center 1, МТС закупки 1, ЭТП torgi82 1, ЭТП РФ (safe223) 1, ФосАгро 1, Березка (agregatoreat.ru) 1, Bicotender 1, onlinecontract.ru 1, ЭЛТОРГ-ЗАКУПКИ 1, Bidzaar 1
+2026-12-25 20:01:08,111 INFO Шаблонов: 18, запросов: ключевые слова 114, заказчики 63, ИНН 67
+2026-12-25 20:01:08,111 INFO Tender.Pro: отключено: закупки через ЕИС — площадка не опрашивается
+2026-12-25 20:01:08,111 INFO Мягкий лимит площадки: 15 мин, свои: ЕИС 25 мин, ТЭК-Торг 26 мин
+2026-12-25 20:01:08,114 INFO ЕИС: начинаю с запроса 1 из 181
+2026-12-25 20:01:08,829 INFO zakupki.gov.ru: проверка браузера пройдена за 0.6 с (fast, сложность 5)
+2026-12-25 20:06:11,923 INFO zakupki.gov.ru: проверка браузера пройдена за 1.3 с (fast, сложность 5)
+2026-12-25 20:11:39,236 INFO zakupki.gov.ru: проверка браузера пройдена за 0.1 с (fast, сложность 5)
+2026-12-25 20:13:10,664 WARNING ЕИС: запрос 112 из 181, стр. 2 не выполнен: HTTP 500
+2026-12-25 20:14:04,291 WARNING ЕИС: запрос 113 из 181, стр. 1 не выполнен: HTTP 500
+2026-12-25 20:15:33,938 WARNING ЕИС: запрос 114 из 181, стр. 2 не выполнен: HTTPSConnectionPool(host='zakupki.gov.ru', port=443): Read timed out. (read timeout=40)
+2026-12-25 20:16:59,428 WARNING ЕИС: запрос 115 из 181, стр. 1 не выполнен: HTTPSConnectionPool(host='zakupki.gov.ru', port=443): Read timed out. (read timeout=40)
+2026-12-25 20:17:02,409 INFO zakupki.gov.ru: проверка браузера пройдена за 1.6 с (fast, сложность 5)
+2026-12-25 20:18:26,689 WARNING ЕИС: запрос 116 из 181, стр. 1 не выполнен: HTTPSConnectionPool(host='zakupki.gov.ru', port=443): Read timed out. (read timeout=40)
+2026-12-25 20:19:52,196 WARNING ЕИС: запрос 117 из 181, стр. 1 не выполнен: HTTPSConnectionPool(host='zakupki.gov.ru', port=443): Read timed out. (read timeout=40)
+2026-12-25 20:22:04,149 INFO zakupki.gov.ru: проверка браузера пройдена за 1.1 с (fast, сложность 5)
+2026-12-25 20:22:24,747 WARNING ЕИС: ответ 429 (слишком много запросов) на запросе 164 из 181 — пауза 90 с, затем повтор (пауза 1 из 2)
+2026-12-25 20:23:58,788 WARNING ЕИС: ответ 429 (слишком много запросов) на запросе 164 из 181 — пауза 90 с, затем повтор (пауза 2 из 2)
+2026-12-25 20:26:10,513 INFO ЕИС: проверено запросов 170 из 181, следующий прогон начнёт с 171
+2026-12-25 20:26:10,514 WARNING ЕИС: запросов выполнено 227, с ошибкой 6
+2026-12-25 20:26:10,514 WARNING ЕИС: мягкий лимит площадки — перебор остановлен через 1502 с, собранное (6803) сохранено
+2026-12-25 20:26:15,241 INFO Глубокая проверка ЭТП ГПБ:АП127823: ConnectionError (etpgpb.ru)
+2026-12-25 20:26:16,752 INFO Глубокая проверка ЭТП ГПБ:ГП636845: ConnectionError (etpgpb.ru)
+2026-12-25 20:26:19,932 INFO Глубокая проверка ЭТП ГПБ:32616684218: ConnectionError (etpgpb.ru)
+2026-12-25 20:26:21,461 INFO Глубокая проверка ЭТП ГПБ:ГП636129: ConnectionError (etpgpb.ru)
+2026-12-25 20:26:23,456 INFO Глубокая проверка ТЭК-Торг:ЗП26122698: HTTPError 404 (www.tektorg.ru)
+2026-12-25 20:26:26,048 INFO Глубокая проверка ЭТП ГПБ:32616681278: ConnectionError (etpgpb.ru)
+2026-12-25 20:26:47,831 INFO Глубокая проверка ЭТП ГПБ:АП128439: ConnectionError (etpgpb.ru)
+2026-12-25 20:26:49,430 INFO Глубокая проверка ЭТП ГПБ:АП128443: ConnectionError (etpgpb.ru)
+2026-12-25 20:27:11,832 INFO Глубокая проверка ЭТП ГПБ:ГП636178: ConnectionError (etpgpb.ru)
+2026-12-25 20:27:13,413 INFO Глубокая проверка ЭТП ГПБ:АП128383: ConnectionError (etpgpb.ru)
+2026-12-25 20:27:53,646 INFO Глубокая проверка ЭТП ГПБ:32616727159: ConnectionError (etpgpb.ru)
+2026-12-25 20:27:55,208 INFO Глубокая проверка ЭТП ГПБ:32616354215: ConnectionError (etpgpb.ru)
+2026-12-25 20:27:56,773 INFO Глубокая проверка ЭТП ГПБ:32616359880: ConnectionError (etpgpb.ru)
+2026-12-25 20:27:58,509 INFO Глубокая проверка ЭТП ГПБ:32616225321: ConnectionError (etpgpb.ru)
+2026-12-25 20:28:00,140 INFO Глубокая проверка ЭТП ГПБ:32616272714: ConnectionError (etpgpb.ru)
+2026-12-25 20:28:20,402 INFO Глубокая проверка ЭТП ГПБ:АП128530: ConnectionError (etpgpb.ru)
+2026-12-25 20:28:21,950 INFO Глубокая проверка ЭТП ГПБ:АП128415: ConnectionError (etpgpb.ru)
+2026-12-25 20:28:21,952 INFO Клод: в очереди 217, проверено 40, лимит 40
+2026-12-25 20:28:23,409 WARNING ЕИС: собрано не всё (мягкий лимит площадки) — прежние закупки площадки сохраняются
+2026-12-25 20:29:07,940 INFO ЕИС: получено 6803, подходит 1120 (1547 с)
+2026-12-25 20:29:10,566 INFO ТЭК-Торг: получено 9772, подходит 205 (584 с)
+2026-12-25 20:29:30,945 INFO РАД: получено 889, подходит 374 (104 с)
+2026-12-25 20:29:33,252 INFO B2B-Center: получено 481, подходит 77 (105 с)
+2026-12-25 20:29:35,188 INFO Bidzaar: получено 2057, подходит 4 (10 с)
+2026-12-25 20:29:35,414 INFO Фабрикант: получено 839, подходит 4 (196 с)
+2026-12-25 20:29:47,465 INFO Росэлторг: получено 2672, подходит 643 (633 с)
+2026-12-25 20:29:51,031 INFO ЭТП ГПБ: получено 3201, подходит 142 (182 с)
+2026-12-25 20:29:51,873 INFO ЭТП ТМК: получено 486, подходит 28 (45 с)
+2026-12-25 20:29:51,891 INFO Дилерство_Клод: title=1125, deep_checked=40, deep_hit=0, cached=2165, skipped_budget=36, errors=17, skipped_empty=144, design=533, service=20, okpd=25, kv_out=4, hosts=www.roseltorg.ru: проверено 10, найдено 0, пропущено как пустой 0 (пустых страниц 0, ссылок 9, файлов 9); zakupki.gov.ru: проверено 10, найдено 0, пропущено как пустой 0 (пустых страниц 0, ссылок 10, файлов 10, проверка браузера 1); etpgpb.ru: проверено 1, найдено 0, пропущено как пустой 0 (пустых страниц 0, ссылок 3, файлов 3, ошибок 16 [ConnectionError×16]); gos.etpgpb.ru: проверено 1, найдено 0, пропущено как пустой 0 (пустых страниц 1, ссылок 0, файлов 0); www.b2b-center.ru: проверено 1, найдено 0, пропущено как пустой 0 (пустых страниц 0, ссылок 0, файлов 0); tender.lot-online.ru: проверено 0, найдено 0, пропущено как пустой 66 (пустых страниц 0, ссылок 0, файлов 0); bidzaar.com: проверено 0, найдено 0, пропущено как пустой 43 (пустых страниц 0, ссылок 0, файлов 0); zakupki.tmk-group.com: проверено 0, найдено 0, пропущено как пустой 35 (пустых страниц 0, ссылок 0, файлов 0); www.tektorg.ru: проверено 0, найдено 0, пропущено как пустой 0 (пустых страниц 0, ссылок 0, файлов 0, ошибок 1 [404×1]), empty_hosts=bidzaar.com до 28.12 11:25, tender.lot-online.ru до 27.12 15:27, zakupki.tmk-group.com до 28.12 13:25
+2026-12-25 20:29:51,891 INFO Поля РАД: currencyCode, customerOkato, customerOkatoCode, demandEndDate{date,time,timezone}, eisNumber, etpNumber, isCloseOffer, isDeposit, isElectronicOffer, isJointOffer, isOnlyForAuthorizedUser, isOnlyForInvitedUser, isOnlyRadMarket, isPurchaseInESSMSP, isQuantityUndefinable, isSmsp, isSubcontractor, lotNumber, offerType, offerUuid, organizationOkatoCode, organizationShortTitle, organizationTitle, price, priceInfo, publicationDate{date,time,timezone}, purchaseCategory, purchaseCategoryCode, purchaseMethod, regionOkato, regionOkatoCode, sectionCode, status, statusGroup, title, titleOffer, uuid
+2026-12-25 20:29:51,892 INFO Поля B2B-Center: additional_stage, date_actual, date_published, description, is_favorite, is_participant, is_recommended, is_simple_purchase, org_name_short, org_name_url, price, region, regions_count, snippet, sphinx_id, tags, tags_list, time_rest, trade_id, url, volume{count,type,units}
+2026-12-25 20:29:51,892 INFO Поля ТЭК-Торг: dates{datePublished}, etp, geoPoints, id, inn, kpp, okpd2, okved2, organizerName, registryNumber, remoteId, sectionAlias, securityDepositEnabled, smallBiz, statusLots, statusName, subsectionAlias, sumPrice, timeToEndRegistration, title, typeCustomName, typeName
+2026-12-25 20:29:51,892 INFO Поля Bidzaar: acceptanceEndDate, companyId, companyName, deliveryAddresses, favorite, finishDate, id, name, number, openType, participantBusinessStatus, procedureType, publishDate, status, tradingType
+2026-12-25 20:29:51,892 INFO Поля ЭТП ТМК: application_explain_requests_answer, applics_count, currency_description, currency_name, date_published, date_reduction, frm, from_soap, has_grant_access, id, is_import, logistic, lots, organizer_contragent_id, organizer_user_id, pending_doc_request_number, price_reduction, private, procedure_type, proposition_accreditation_required, registry_number, request_number, request_result_number, separate_registration, short_name, stage, title, total_price, with_first_parts
+2026-12-25 20:29:51,892 INFO Разделы ТЭК-Торг: bi_44fz 511 (etp: BI 44ФЗ); bi_223fz 1101 (etp: BI 223ФЗ); 44fz 1049; zakupki 2688; sale_arrest 3; market 652; ncm 1977 (etp: НЦМиКЦ); nornikel 336 (etp: Норникель); interrao 684; irkutskoil_pko 3 (etp: Иркутская нефтяная компания (ИНК) ПКО); sale 584; rosnefttkp 122; rosneft 50; sale178 9; irkutskoil 3 (etp: Иркутская нефтяная компания (ИНК))
+2026-12-25 20:29:51,931 INFO Ссылки на площадку вместо ЕИС: 15
+2026-12-25 20:29:51,934 INFO Итоги: проверено 0, отправлено протоколов 0, файлов для сайта сохранено 0 (0.0 МБ)
+2026-12-25 20:29:51,934 INFO Итоги: не проверялись — open 1
+2026-12-25 20:29:52,843 INFO Регион определён у 826 из 856 закупок; по адресу из названия — 1, по КПП — 120, по ИНН — 19, по номеру ЕИС с другой площадки — 0 (геокодер: новых запросов 0, из кэша 39); без региона: ЭТП ТМК 28, B2B-Center 2
+2026-12-25 20:29:52,926 INFO Архив завершённых: 1664 (новых 1)
+2026-12-25 20:29:52,926 INFO Предварительный отбор: 1, по отбору: 62
+2026-12-25 20:29:52,927 INFO Итого 856 закупок (новых 2, сохранено со старых площадок 41, убрано с отключённых 0, отброшено не из России 124, старых без срока подачи 1699). Не ответили: —
