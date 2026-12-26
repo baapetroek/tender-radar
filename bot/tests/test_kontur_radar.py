@@ -123,9 +123,9 @@ eval "$(printf '%s' '{[l for l in lines if l.startswith('trap')][0].split("'", 1
 r = subprocess.run(['bash', '-c', script], capture_output=True, text=True)
 assert r.returncode == 0, r.stderr
 got = open(logf).read().splitlines()
-assert got[:2] == ['enable --now tender-radar.timer tender-radar-poll.timer tender-radar-kontur.timer',
+assert got[:2] == ['enable --now tender-radar.timer tender-radar-poll.timer tender-radar-kontur.timer tender-radar-daily.timer',
                    'enable --now tender-radar.timer tender-radar-poll.timer'], got
-assert got[2:5] == ['enable --now tender-radar.timer tender-radar-poll.timer tender-radar-kontur.timer',
+assert got[2:5] == ['enable --now tender-radar.timer tender-radar-poll.timer tender-radar-kontur.timer tender-radar-daily.timer',
                     'enable --now tender-radar.timer tender-radar-poll.timer', 'start tender-radar-tg.service'], got
 os.unlink(logf)
 

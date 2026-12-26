@@ -266,6 +266,36 @@ Persistent=true
 WantedBy=timers.target
 UNIT
 
+# Новые за сутки закупки файлом Excel (лист на шаблон) в служебную группу, 11:00 МСК (08:00 UTC). Только читает данные.
+unit tender-radar-daily.service <<UNIT
+[Unit]
+Description=Тендерный радар — новые за сутки закупки (Excel в служебную группу)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=radar
+EnvironmentFile=$ENVF
+WorkingDirectory=$BASE
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=$BASE/venv/bin/python $C/bot/radar_bot.py --daily-xlsx
+TimeoutStartSec=10min
+Nice=10
+UNIT
+
+unit tender-radar-daily.timer <<UNIT
+[Unit]
+Description=Тендерный радар — выгрузка новых закупок раз в сутки (11:00 МСК)
+
+[Timer]
+OnCalendar=*-*-* 08:00:00 UTC
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+UNIT
+
 # Автообновление: раз в 5 минут забирать новую версию с GitHub и применять (этот же файл)
 unit tender-radar-update.service <<UNIT
 [Unit]
@@ -316,7 +346,7 @@ if [ ! -f "$BASE/.hardened-v1" ]; then
 fi
 
 [ "$CHANGED" = 1 ] && systemctl daemon-reload
-systemctl enable --now tender-radar.timer tender-radar-poll.timer tender-radar-update.timer tender-radar-kontur.timer >/dev/null 2>&1
+systemctl enable --now tender-radar.timer tender-radar-poll.timer tender-radar-update.timer tender-radar-kontur.timer tender-radar-daily.timer >/dev/null 2>&1
 systemctl enable tender-radar-tg.service >/dev/null 2>&1
 systemctl restart tender-radar-tg.service   # бот команд — сразу на новом коде
 RESUME=0

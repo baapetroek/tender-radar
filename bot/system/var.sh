@@ -14,12 +14,12 @@ VAR_JUNK="run.lock tg.lock site.lock geocache.json.tmp"
 # файлы root в $BASE: только обычные файлы root (подмену — удаляем; update.sh/apply.sh пересоздадут)
 ROOT_FILES="released applied rejected req.hash .hardened-v1 update.lock code.new"
 # службы, в которых работает код робота (на время переноса — ни одна не должна выполняться)
-RUN_UNITS="tender-radar.service tender-radar-poll.service tender-radar-kontur.service"   # прогоны (oneshot)
+RUN_UNITS="tender-radar.service tender-radar-poll.service tender-radar-kontur.service tender-radar-daily.service"   # прогоны (oneshot)
 RADAR_UNITS="$RUN_UNITS tender-radar-tg.service"
 RADAR_TIMERS_CORE="tender-radar.timer tender-radar-poll.timer"
-# таймер сверки с Контуром: его юнит пишется позже в apply.sh — если его ещё нет, systemctl enable всего списка
+# таймеры сверки с Контуром и суточной выгрузки: их юниты пишутся позже в apply.sh — если его ещё нет, systemctl enable всего списка
 # откажет, поэтому apply.sh тогда включает хотя бы RADAR_TIMERS_CORE
-RADAR_TIMERS="$RADAR_TIMERS_CORE tender-radar-kontur.timer"
+RADAR_TIMERS="$RADAR_TIMERS_CORE tender-radar-kontur.timer tender-radar-daily.timer"
 
 owner_uid() { stat -c %u "$1"; }
 owner_name() { stat -c %U "$1"; }

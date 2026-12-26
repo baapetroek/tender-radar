@@ -16,7 +16,7 @@
 import argparse, datetime, json, logging, os, re, subprocess, sys, time, traceback
 import requests
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))  # realpath: код живёт в releases/<версия>, указатель code переключается без остановки прогона
-from radar.crypto import decrypt_file, encrypt_obj, file_salt
+from radar.crypto import decrypt_file, decrypt_obj, encrypt_obj, file_salt
 from radar import notify, diag, tgbot, sheet, archive, paths
 from radar.matcher import Matcher, derive_queries
 from radar.klod import Klod
@@ -875,6 +875,42 @@ def install_template(tid, slug, replace=False):
     print(f'Шаблон {done}:', new['name'], '— обновите страницу сайта; закупки появятся после ближайшего прогона')
 
 
+def daily_xlsx():
+    """Только читает данные (опубликованные на GitHub, запасной путь — рабочая копия), поэтому run.lock не берёт."""
+    from radar import daily, kontur_sheet
+    try:
+        pw = os.environ['RADAR_PASSWORD']
+        repo = os.environ.get('RADAR_DIR', '/opt/tender-radar/repo')
+
+        def published(name):
+            raw, _ = tgbot.gh_get(name)
+            if raw is None:
+                raise ValueError('нет файла')
+            return decrypt_obj(json.loads(raw), pw)
+
+        def load(name):
+            try:
+                return published(name)
+            except Exception as e:
+                log.warning('Выгрузка за сутки: %s с GitHub не получен (%s), читаю рабочую копию', name, type(e).__name__)
+                return kontur_sheet.read_local(os.path.join(repo, name), pw)
+
+        data = load('data.enc.json')
+        templates = load('templates.enc.json')['templates']
+        try:
+            state = load('state.enc.json')
+        except FileNotFoundError:
+            state = {}  # пометок ещё не было
+        except Exception as e:  # как в прогоне: без пометок лучше, чем без выгрузки
+            log.warning('Выгрузка за сутки: пометки не прочитаны (%s)', type(e).__name__)
+            state = {}
+        daily.send(data, templates, state)
+    except Exception as e:
+        log.warning('Выгрузка за сутки не отправлена: %s', diag.redact(str(e))[:300])
+        tgbot.send_summary('Выгрузка новых закупок за сутки не отправлена — ' + diag.redact(str(e))[:200])
+        sys.exit(1)
+
+
 def main():
     ap = argparse.ArgumentParser(description='Тендерный радар — обновление')
     ap.add_argument('--dry-run', action='store_true', help='не отправлять на GitHub, только собрать')
@@ -890,6 +926,7 @@ def main():
     ap.add_argument('--tg-loop', action='store_true', help='служба Telegram-бота: команды из группы каждые 20 с')
     ap.add_argument('--sheet-export', action='store_true', help='выгрузить актуальные закупки для Google-таблицы и выйти')
     ap.add_argument('--kontur-sheet', action='store_true', help='закупки радара за 2 суток — в таблицу сверки с Контуром (служба tender-radar-kontur)')
+    ap.add_argument('--daily-xlsx', action='store_true', help='новые за сутки закупки файлом Excel в служебную группу (служба tender-radar-daily)')
     ap.add_argument('--alert', metavar='TEXT', help='отправить тревогу в рабочую группу Telegram и выйти (для update.sh)')
     ap.add_argument('--if-requested', action='store_true', help='запустить прогон, только если на сайте нажали «Обновить»')
     a = ap.parse_args()
@@ -955,6 +992,8 @@ def main():
             tgbot.send_summary('Сверка с Контуром: закупки радара для таблицы не выложены — ' + diag.redact(str(e))[:200])
             sys.exit(1)
         return
+    if a.daily_xlsx:
+        return daily_xlsx()
     if a.tg_check:
         notify.tg_check()
         return
