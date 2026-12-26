@@ -1,0 +1,268 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <title>&#x413;&#x43B;&#x430;&#x432;&#x43D;&#x430;&#x44F; &#x441;&#x442;&#x440;&#x430;&#x43D;&#x438;&#x446;&#x430; &#x421;&#x430;&#x439;&#x442;&#x430; &#x437;&#x430;&#x43A;&#x443;&#x43F;&#x43E;&#x43A;</title>
+    <meta name="viewport" content="width=device-width,  initial-scale=1.0, maximum-scale=1.0, user-scalable=0" />
+    <meta charset="UTF-8">
+    
+    <!--    Custom links-->
+<link rel="icon" href="/images/favicon.ico" type="ico">
+
+
+
+    <link rel="stylesheet" href="/bundles/css/initial.min.css" />
+    <link rel="stylesheet" href="/bundles/css/jquery.min.css" />
+    <link rel="stylesheet" href="/bundles/css/site.min.css" />
+
+<!--    Fonts-->
+<link href="https://fonts.cdnfonts.com/css/avenir-next-cyr" rel="stylesheet">
+    <script src="/lib/jquery/jquery.min.js"></script>
+<script src="/lib/jqueryui/jquery-ui.min.js" )"></script>
+<script src="/lib/jquery-nice-select/js/jquery.nice-select.min.js"></script>
+<script src="/lib/jquery-validate/jquery.validate.min.js"></script>
+<script src="/lib/jquery-validation-unobtrusive/jquery.validate.unobtrusive.min.js"></script>
+<script src="/lib/jquery-ajax-unobtrusive/jquery.unobtrusive-ajax.min.js"></script>
+<script src="/lib/jquery.blockUI/jquery.blockUI.min.js"></script>
+<script src="/lib/jquery.inputmask/jquery.inputmask.min.js"></script>
+
+
+
+
+    <script src="/bundles/js/bundle.npa.min.js?v=2KAWw6j1j0sBDrmlIAIb42KGGrTgfEE5Uu0HucBk538"></script>
+    <script src="/bundles/js/bundle.main.min.js?v=QdFX7o6cARlvcahqbbj3yjKY42G9GacXAngX3ti4qvg"></script>
+
+</head>
+
+<body>
+    <script>
+        console = window.console || { log: function () { } }; // http://stackoverflow.com/questions/7742781/why-javascript-only-works-after-opening-developer-tools-in-ie-once
+
+        $(function () {
+            initMarkup();
+        });
+    </script>
+
+    <div id="dialogs" style="display: none"></div>
+    <p id="loading" style="display: none">
+        <img src="/images/loading2.gif" id="loadingSpinner" width="48" height="48" />
+        <span id="loadingLabel"> Загрузка</span>
+    </p>
+
+
+    <header>
+    <nav class="header-container">
+        <div class="header-nav-left-container">
+            <a href="/?allIds=True"
+               id="home"
+               class="header icon divider">
+                <img src=/images/header/logo.png alt="">
+            </a>
+        </div>
+        <div class="header-menu">
+            
+<a class="text-link nav active" href="/?extId=0">&#x413;&#x41B;&#x410;&#x412;&#x41D;&#x410;&#x42F;</a>
+
+
+<a class="text-link nav " href="/PublicContent/Section/3">&#x410;&#x41D;&#x41E;&#x41D;&#x421;&#x418;&#x420;&#x41E;&#x412;&#x410;&#x41D;&#x418;&#x415; &#x417;&#x410;&#x41A;&#x423;&#x41F;&#x41E;&#x41A;</a><a class="text-link nav " href="/PublicContent/Section/4">&#x418;&#x41D;&#x424;&#x41E;&#x420;&#x41C;&#x410;&#x426;&#x418;&#x42F; &#x41E; &#x417;&#x410;&#x41A;&#x423;&#x41F;&#x41A;&#x410;&#x425;</a><a class="text-link nav " href="/PublicContent/Section/5">&#x421;&#x412;&#x415;&#x414;&#x415;&#x41D;&#x418;&#x42F; &#x41E; &#x414;&#x41E;&#x413;&#x41E;&#x412;&#x41E;&#x420;&#x410;&#x425;</a><a class="text-link nav " href="/PublicContent/Section/6">&#x423;&#x41F;&#x420;&#x410;&#x412;&#x41B;&#x415;&#x41D;&#x418;&#x415; &#x417;&#x410;&#x41A;&#x423;&#x41F;&#x41E;&#x427;&#x41D;&#x41E;&#x419; &#x414;&#x415;&#x42F;&#x422;&#x415;&#x41B;&#x42C;&#x41D;&#x41E;&#x421;&#x422;&#x42C;&#x42E;</a><a class="text-link nav " href="/PublicContent/Section/7">&#x421;&#x41E;&#x422;&#x420;&#x423;&#x414;&#x41D;&#x418;&#x427;&#x415;&#x421;&#x422;&#x412;&#x41E; &#x421; &#x421;&#x41C;&#x421;&#x41F;</a><a class="text-link nav " href="/PublicContent/Section/11">&#x418;&#x41D;&#x424;&#x41E;&#x420;&#x41C;&#x410;&#x426;&#x418;&#x42F; &#x41E; &#x420;&#x415;&#x417;&#x423;&#x41B;&#x42C;&#x422;&#x410;&#x422;&#x410;&#x425; &#x417;&#x410;&#x41A;&#x423;&#x41F;&#x41E;&#x41A;</a><a class="text-link nav " href="/PublicContent/Section/13">&#x41E;&#x411;&#x421;&#x423;&#x416;&#x414;&#x415;&#x41D;&#x418;&#x415; &#x41F;&#x420;&#x41E;&#x415;&#x41A;&#x422;&#x41E;&#x412; &#x422;&#x422;</a><a class="text-link nav " href="/PublicContent/Section/20">&#x41F;&#x420;&#x41E;&#x414;&#x410;&#x416;&#x418; &#x41C;&#x415;&#x422;&#x410;&#x41B;&#x41B;&#x41E;&#x41B;&#x41E;&#x41C;&#x410;</a><a class="text-link nav" href="/ContractDocs/ContractOos/Statistics">&#x421;&#x422;&#x410;&#x422;&#x418;&#x421;&#x422;&#x418;&#x41A;&#x410;</a><a class="text-link nav" href="/MtrSales/MtrSales">&#x41F;&#x420;&#x41E;&#x414;&#x410;&#x416;&#x418; &#x41C;&#x422;&#x420;</a><a class="text-link nav" href="/Archive/Archive">&#x410;&#x420;&#x425;&#x418;&#x412;</a><a class="text-link nav" href="/Home/Contacts">&#x43A;&#x43E;&#x43D;&#x442;&#x430;&#x43A;&#x442;&#x44B;</a>
+
+
+
+        </div>
+        <div class="header-nav-right-container">
+            <a id="contact-form-nav-btn"
+               class="header-nav-right-item divider text-link nav"
+               href="https://rushydro.ru/form/">
+                <img class="icon size-24" src="/images/header/message.png" alt="message">
+                ОБРАЩЕНИЕ НА ЛИНИЮ ДОВЕРИЯ
+            </a>
+            <a id="choose-site-nav-btn" class="header-nav-right-item divider text-link nav">
+                <img class="icon size-24" src="/images/header/global.png" alt="">
+                ВСЕ САЙТЫ
+            </a>
+            <button id="close-choose-site-modal-btn" class="header-nav-right-item">
+                <img class="icon size-24" src="/images/header/close.png" alt="">
+            </button>
+            <button id="main-search-btn" class="header-nav-right-item">
+                <img class="icon size-24" src="/images/header/search.png" alt="">
+            </button>
+            <button id="burger-menu" class="burger-menu">
+                <div class="burger-line"></div>
+                <div class="burger-line"></div>
+                <div class="burger-line"></div>
+            </button>
+        </div>
+
+        <div id="main-search-block" class="hidden">
+            <form action="https://www.rushydro.ru/search/" class="main-search-form">
+                <div class="input-with-btn main-search">
+                    <button class="icon size-24">
+                        <img src="/images/header/search.png" alt="">
+                    </button>
+                    <input id="main-search-input" name="q" placeholder="Поисковый запрос">
+                    <button type="button" id="close-main-search-btn" class="icon size-24">
+                        <img src="/images/content/icons/clear.png" alt="">
+                    </button>
+                </div>
+            </form>
+        </div>
+        
+        <div id="overlay-choose-site-modal-mobile">
+            <div class="overlay-menu">
+                <div class="overlay-menu-header">
+                    <button id="close-choose-site-modal-mobile" class="close-menu">
+                        <div class="close-line"></div>
+                        <div class="close-line"></div>
+                    </button>
+                </div>
+                <div class="content-container">
+                    <div class="main-choose-site title-container">
+                        <h1 class="text-title divider">Организации</h1>
+                    </div>
+                    <div id="choose-site-modal-list-mobile"></div>
+                </div>
+            </div>
+        </div>
+
+        <div id="overlay-menu-mobile">
+            <div class="overlay-menu">
+                <div class="overlay-menu-header">
+                    <button id="close-menu" class="close-menu">
+                        <div class="close-line"></div>
+                        <div class="close-line"></div>
+                    </button>
+                </div>
+                
+<a class="text-link nav active" href="/?extId=0">&#x413;&#x41B;&#x410;&#x412;&#x41D;&#x410;&#x42F;</a>
+
+
+<a class="text-link nav " href="/PublicContent/Section/3">&#x410;&#x41D;&#x41E;&#x41D;&#x421;&#x418;&#x420;&#x41E;&#x412;&#x410;&#x41D;&#x418;&#x415; &#x417;&#x410;&#x41A;&#x423;&#x41F;&#x41E;&#x41A;</a><a class="text-link nav " href="/PublicContent/Section/4">&#x418;&#x41D;&#x424;&#x41E;&#x420;&#x41C;&#x410;&#x426;&#x418;&#x42F; &#x41E; &#x417;&#x410;&#x41A;&#x423;&#x41F;&#x41A;&#x410;&#x425;</a><a class="text-link nav " href="/PublicContent/Section/5">&#x421;&#x412;&#x415;&#x414;&#x415;&#x41D;&#x418;&#x42F; &#x41E; &#x414;&#x41E;&#x413;&#x41E;&#x412;&#x41E;&#x420;&#x410;&#x425;</a><a class="text-link nav " href="/PublicContent/Section/6">&#x423;&#x41F;&#x420;&#x410;&#x412;&#x41B;&#x415;&#x41D;&#x418;&#x415; &#x417;&#x410;&#x41A;&#x423;&#x41F;&#x41E;&#x427;&#x41D;&#x41E;&#x419; &#x414;&#x415;&#x42F;&#x422;&#x415;&#x41B;&#x42C;&#x41D;&#x41E;&#x421;&#x422;&#x42C;&#x42E;</a><a class="text-link nav " href="/PublicContent/Section/7">&#x421;&#x41E;&#x422;&#x420;&#x423;&#x414;&#x41D;&#x418;&#x427;&#x415;&#x421;&#x422;&#x412;&#x41E; &#x421; &#x421;&#x41C;&#x421;&#x41F;</a><a class="text-link nav " href="/PublicContent/Section/11">&#x418;&#x41D;&#x424;&#x41E;&#x420;&#x41C;&#x410;&#x426;&#x418;&#x42F; &#x41E; &#x420;&#x415;&#x417;&#x423;&#x41B;&#x42C;&#x422;&#x410;&#x422;&#x410;&#x425; &#x417;&#x410;&#x41A;&#x423;&#x41F;&#x41E;&#x41A;</a><a class="text-link nav " href="/PublicContent/Section/13">&#x41E;&#x411;&#x421;&#x423;&#x416;&#x414;&#x415;&#x41D;&#x418;&#x415; &#x41F;&#x420;&#x41E;&#x415;&#x41A;&#x422;&#x41E;&#x412; &#x422;&#x422;</a><a class="text-link nav " href="/PublicContent/Section/20">&#x41F;&#x420;&#x41E;&#x414;&#x410;&#x416;&#x418; &#x41C;&#x415;&#x422;&#x410;&#x41B;&#x41B;&#x41E;&#x41B;&#x41E;&#x41C;&#x410;</a><a class="text-link nav" href="/ContractDocs/ContractOos/Statistics">&#x421;&#x422;&#x410;&#x422;&#x418;&#x421;&#x422;&#x418;&#x41A;&#x410;</a><a class="text-link nav" href="/MtrSales/MtrSales">&#x41F;&#x420;&#x41E;&#x414;&#x410;&#x416;&#x418; &#x41C;&#x422;&#x420;</a><a class="text-link nav" href="/Archive/Archive">&#x410;&#x420;&#x425;&#x418;&#x412;</a><a class="text-link nav" href="/Home/Contacts">&#x43A;&#x43E;&#x43D;&#x442;&#x430;&#x43A;&#x442;&#x44B;</a>
+
+
+
+                <a class="header-nav-right-item divider text-link nav"
+                   href="https://rushydro.ru/form/">
+                    <img class="icon size-24" src="/images/header/message.png" alt="message">
+                    ОБРАЩЕНИЕ НА ЛИНИЮ ДОВЕРИЯ
+                </a>
+                <a id="choose-site-nav-btn-mobile" class="header-nav-right-item divider text-link nav">
+                    <img class="icon size-24" src="/images/header/global.png" alt="">
+                    ВСЕ САЙТЫ
+                </a>
+            </div>
+        </div>
+    </nav>
+</header>
+    <main>
+        
+<section class="main-start background-section">
+    <div class="main-start background-section-title-container">
+        <h2>ЗАКУПКИ</h2>
+        <h1>&#x41F;&#x410;&#x41E; &quot;&#x420;&#x443;&#x441;&#x413;&#x438;&#x434;&#x440;&#x43E;&quot;</h1>
+    </div>
+</section>
+<section>
+    
+
+
+<div class="content-container">
+    <div class="accordion-container">
+        <div>
+                <div>
+                    <!DOCTYPE html>
+<html>
+<head>
+</head>
+<body>
+<p style="text-align: justify;">ПАО &laquo;РусГидро&raquo; при проведении закупок товаров, работ, услуг руководствуется требованиями законодательства Российской Федерации, в частности, требованием Федерального закона от 18.07.2011 №223-ФЗ &laquo;О закупках товаров, работ, услуг отдельными видами юридических лиц&raquo; (далее &ndash; ФЗ-223), а также Единым положением о закупке продукции для нужд Группы РусГидро.&nbsp;Актуальная версия Положения размещена в разделе <a href="https://zakupki.rushydro.ru/PublicContent/Section/6" target="_blank" rel="noopener">&laquo;Управление закупочной деятельности&raquo;</a>.<br />&nbsp;<br />Положение разработано в целях своевременного и качественного обеспечения Общества товарами, работами, услугами, а также экономного расходования денежных средств Заказчика, на основе принципов прозрачности и конкурентности, в полном соответствии законодательству РФ.<br />&nbsp;<br />Приоритетным способом закупок для ПАО &laquo;РусГидро&raquo; является открытая конкурентная процедура, которая проводится на электронной площадке.<br />&nbsp;</p>
+<p style="text-align: justify;">ПАО &laquo;РусГидро&raquo; публикует информацию о планируемых закупках товаров, работ и услуг Общества; размещает актуальные официальные публикации о закупках, содержащие в том числе извещение о закупке, документацию о закупке, проект договора, а также иную информацию размещение которой предусмотрено ФЗ-223 и Положением о закупке, на&nbsp;<a href="http://www.zakupki.gov.ru/">Официальном сайте</a> единой информационной системы закупок, а также на <a href="http://www.rushydro.ru/" target="_blank" rel="noopener">сайте Общества</a>&nbsp;и электронных торговых площадок <a href="http://www.roseltorg.ru" target="_blank" rel="noopener">ЕЭТП</a>&nbsp;и <a href="http://www.lot-online.ru/" target="_blank" rel="noopener">ЭТП РАД</a>.</p>
+<p style="text-align: justify;">&nbsp;<br />В целях сокращения сроков заключения договоров по итогам закупочных процедур Группа РусГидро с <strong>01.04.2021</strong> переходит на <strong>подписание договорных документов в электронной форме</strong>.<br />Подробнее в разделе <a href="https://zakupki.rushydro.ru/PublicContent/Section/6" target="_blank" rel="noopener">&laquo;Управление закупочной деятельности&raquo;</a>.<br />&nbsp;<br />С системой закупок Группы РусГидро можно ознакомиться <a href="https://zakupki.rushydro.ru/PublicContent/SlideShow" target="_blank" rel="noopener">здесь</a>.</p>
+<p></p>
+</body>
+</html>
+                </div>
+        </div>
+
+    </div>
+</div>
+
+
+</section>
+<div class="main-start-picture">
+    <a href="/PublicContent/SlideShowNavigator" target="_blank">
+        <img src=/images/SlideShowNavigator/banner.jpg alt="">
+    </a>
+</div>
+<div class="main-start-picture">
+    <a href="/StaticContent/NineSteps" target="_blank">
+        <img src=/images/content/main/main-9Steps.jpg alt="">
+    </a>
+</div>
+<div class="main-start-picture">
+    <a href="https://accreditation.rushydro.ru/">
+        <img src=/images/content/main/main-article-picture.png alt="">
+    </a>
+</div>
+        <div id="choose-site-modal">
+            <div class="content-container">
+                <div class="main-choose-site title-container">
+                    <h1 class="text-title divider">Организации</h1>
+                </div>
+                <div id="choose-site-modal-list"></div>
+            </div>
+        </div>
+    </main>
+
+    <footer>
+    <div class="footer-container">
+        <div class="footer-container with-background">
+            <div class="footer-row divider">
+                <a href="http://www.rushydro.ru/" target="_blank">
+                    <img class="footer-icon main" src=/images/header/logo.png alt="">
+                </a>
+                <div class="phone-block-container">
+                    <div class="phone-block-number">+7 800 333 80 00</div>
+                    <div class="text-description">Многоканальный телефон</div>
+                </div>
+                <div class="phone-block-container">
+                    <div class="phone-block-number">+7 495 122 05 55</div>
+                    <div class="text-description">Многоканальный телефон</div>
+                </div>
+                <div class="phone-block-container">
+                    <div class="phone-block-number">+7 800 200 61 12</div>
+                    <div class="text-description">«Горячая линия» для акционеров</div>
+                </div>
+            </div>
+            <div class="footer-row divider img">
+                <a href="http://www.zakupki.gov.ru/" target="_blank">
+                    <img class="footer-icon main" src=/images/footer/eais.png alt="">
+                </a>
+                <a href="https://www.roseltorg.ru/personal/rushydro" target="_blank">
+                    <img class="footer-icon main" src=/images/footer/roseltorh.png alt="">
+                </a>
+                <a href="https://tender.lot-online.ru/app/section/rushydro/SearchLots/page" target="_blank">
+                    <img class="footer-icon main" src=/images/footer/rad.png alt="Электронная торговая площадка РАД">
+                </a>
+            </div>
+            <div class="footer-row">
+                <span class="text-description">
+                    660049, г. Красноярск, Красноярский край, ул. Перенсона, д. 2а
+                </span>
+                <span class="text-description">
+                    117393, Москва, ул. Архитектора Власова, д.51
+                </span>
+            </div>
+        </div>
+        <div class="footer-row no-background">
+            <div class="copyright">© ПАО «РусГидро» 2006-2026</div>
+            <a href="https://rushydro.ru/legal-notice/" class="disclaimer">
+                Уведомление об ответственности и праве интеллектуальной собственности
+            </a>
+        </div>
+
+    </div>
+
+
+</footer>
+
+</body>
+</html>
