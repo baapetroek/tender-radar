@@ -321,6 +321,53 @@ button.stat[data-q=all][aria-pressed=true]{box-shadow:none;border-color:var(--li
 .ck label{display:flex;gap:6px;align-items:center;font-weight:400;min-height:32px;color:var(--ink);font-size:14px}
 .ck input{accent-color:var(--blue)}
 .dlg.wide{max-width:980px}
+/* редактор шаблона: шапка и подвал на месте, прокручивается середина */
+.dlg.ed{max-width:920px;padding:0;display:flex;flex-direction:column;max-height:calc(100vh - 48px);max-height:calc(100dvh - 48px);overflow:hidden}
+.edh{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:18px 28px 14px;border-bottom:1px solid var(--line)}
+.ed .edh h2{margin:0;overflow-wrap:anywhere}
+.edx{border:0;background:none;font-size:24px;line-height:1;color:var(--mute);padding:0 4px}
+.edb{display:block;flex:1;min-height:0;overflow-y:auto;padding:0 28px 8px}
+.esec+.esec{border-top:1px solid var(--line)}
+.esec{padding:8px 0}
+.er{display:grid;grid-template-columns:190px minmax(0,1fr);gap:6px 20px;padding:8px 0}
+.fg .er .el{padding-top:9px;font-size:14px;font-weight:400;color:var(--ink)}
+.ec>*+*,.eside>div>*+*,#boxCin>*+*,#boxCex>*+*{margin-top:8px}
+.fg .esub{font-size:13px}
+.fg .ec input[type=text],.fg .ec input[type=number],.fg .ec textarea,.fg .ec select{margin-top:0}
+.fg textarea.tall{min-height:112px}
+.eside{display:grid;grid-template-columns:minmax(0,1fr) 180px;gap:0 16px;align-items:start}
+.ec.eside>*+*{margin-top:0}
+.fg .eck{display:flex;gap:8px;align-items:center;min-height:32px;font-size:14px;font-weight:400;color:var(--ink)}
+.eck input,.ed .ck input{accent-color:var(--blue);flex:none}
+.ehelp{margin:6px 0 0;font-size:12.5px;line-height:1.45;color:var(--mute)}
+.ec .ck{margin-top:0}
+.rchips{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center}
+.rlist{display:flex;flex-wrap:wrap;gap:6px}
+.rchip{display:inline-flex;align-items:center;gap:6px;padding:3px 4px 3px 10px;border-radius:6px;background:var(--blue);color:#fff;font-size:13.5px;overflow-wrap:anywhere}
+.rchip button{border:0;background:none;color:inherit;font-size:16px;line-height:1;padding:2px 4px}
+.elinks{display:flex;flex-wrap:wrap;gap:4px 12px;align-items:center;min-height:32px}
+.ed .lnk{text-decoration:none;font-size:14px}
+.ed .lnk:hover{text-decoration:underline}
+.erange{display:flex;gap:8px;align-items:center}
+.fg .erange input[type=number]{flex:1 1 0;max-width:180px}
+.fg .enum{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 12px;max-width:420px;color:var(--ink);font-weight:400;font-size:14px}
+.fg .enum input[type=number]{width:120px}
+.emore>summary{cursor:pointer;padding:10px 0;font-weight:600;font-size:14px}
+.edf{display:flex;flex-wrap:wrap;gap:8px;padding:14px 28px;border-top:1px solid var(--line);background:var(--panel)}
+.edf .del{margin-left:auto;background:var(--red);border-color:var(--red);color:light-dark(#fff,#0e151c)}
+.ed.ro .edonly,.ed.ro .rchip button{display:none}
+@media(max-width:700px){
+ #ov{padding:8px}
+ .dlg.ed{max-height:calc(100vh - 16px);max-height:calc(100dvh - 16px)}
+ .edh,.edf{padding-left:14px;padding-right:14px}
+ .edb{padding-left:14px;padding-right:14px}
+ .er{grid-template-columns:minmax(0,1fr)}
+ .fg .er .el{padding-top:0;font-weight:500}
+ .eside{grid-template-columns:minmax(0,1fr)}
+ .ec.eside>*+*{margin-top:6px}
+ .edf{gap:6px;padding-top:10px;padding-bottom:10px}
+ .edf .btn{min-height:36px;padding:0 10px}
+}
 .vtab{width:100%;border-collapse:collapse;font-size:13.5px;margin:8px 0}
 .vtab th{text-align:left;color:var(--mute);font-weight:500;padding:4px 6px;border-bottom:1px solid var(--line)}
 .vtab td{padding:3px 4px;border-bottom:1px solid var(--line)}
@@ -445,40 +492,59 @@ button.stat[data-q=all][aria-pressed=true]{box-shadow:none;border-color:var(--li
 </div>
 
 <div class="ov" id="ov" hidden>
- <form class="dlg" id="form">
-  <h2 id="dTitle">Шаблон поиска</h2>
-  <div class="fg">
-   <label class="w">Название<input type="text" id="fName" required placeholder="Например: Клининг Москва"></label>
-   <label class="w">Ключевые слова — по одному на строку (ищем любое из них)<textarea id="fKw" placeholder="клининг&#10;уборка помещений&#10;81.21.10"></textarea></label>
-   <label class="w">Исключать слова — по одному на строку<textarea id="fEx" placeholder="расходные материалы&#10;химия"></textarea></label>
-   <div class="w"><button type="button" class="btn" id="exSugBtn">Подсказать исключения по пометкам «Не подходит»</button><div class="chips" id="exSug"></div></div>
-   <div class="w"><label>Тип торгов</label><div class="ck" id="ckLaw"></div></div>
-   <div class="w"><label>Этап</label><div class="ck" id="ckStage"></div></div>
-   <label class="w">Регионы поставки — через запятую, пусто = все<input type="text" id="fReg" placeholder="Москва, Московская область"></label>
-   <label>Цена от, ₽<input type="number" id="fMin" min="0" step="1000"></label>
-   <label>Цена до, ₽<input type="number" id="fMax" min="0" step="1000"></label>
-   <label>Опубликовано за последние, дней<input type="number" id="fDays" min="0" placeholder="все"></label>
-   <label>Подача не раньше чем через, дней<input type="number" id="fLead" min="0" placeholder="0"></label>
-   <div class="w"><label>Способ отбора</label><div class="ck" id="ckMeth"></div></div>
-   <label class="w">Заказчики — по одному на строку: ИНН и название<textarea id="fCin" placeholder="7803002209 ПАО &quot;РОССЕТИ ЛЕНЭНЕРГО&quot;"></textarea></label>
-   <label class="w">Заказчики — исключить (через запятую)<input type="text" id="fCex"></label>
-   <label class="w">Отрасли — по одной на строку<textarea id="fInd"></textarea></label>
-   <label class="w">Ссылка на шаблон в Контур.Закупках<input type="text" id="fKurl" placeholder="https://zakupki.kontur.ru/grid/templates?templates=…"></label>
-   <label class="w">Правила: что сохранять<textarea id="fKeep"></textarea></label>
-   <label class="w">Правила: что исключать<textarea id="fDrop"></textarea></label>
-   <label class="w">Группа<select id="fGrp"><option value="main">Рабочий</option><option value="refined">Уточнённые правила</option><option value="test">Тестовый</option></select></label>
-   <div class="w ck"><label><input type="checkbox" id="fExact"> точное совпадение слов</label><label><input type="checkbox" id="fDocs"> искать и в документах закупки</label><label><input type="checkbox" id="fOn" checked> активен</label></div>
-   <label class="w">Заметка<input type="text" id="fNote" placeholder="Что важно при отборе"></label>
+ <form class="dlg ed" id="form" aria-labelledby="dTitle">
+  <div class="edh"><h2 id="dTitle">Шаблон поиска</h2><button type="button" class="edx" id="dX" aria-label="Закрыть">×</button></div>
+  <div class="edb fg" id="edBody">
+   <div class="esec">
+    <div class="er"><label class="el" for="fName">Название шаблона</label><div class="ec"><input type="text" id="fName" required placeholder="Например: Клининг Москва"></div></div>
+   </div>
+   <div class="esec">
+    <div class="er"><label class="el" for="fKw">Ключевые слова</label><div class="ec eside"><div><textarea id="fKw" class="tall" placeholder="клининг, уборка помещений, 81.21.10" aria-describedby="kwHelp"></textarea>
+      <p class="ehelp" id="kwHelp">Запятая — ИЛИ. Плюс — оба слова в любом месте: выключатель+вакуумный. Плюс вплотную перед числом — часть марки: 3х2,5+1х1,5. Минус — НЕ: выключатель+вакуумный -ремонт. Скобки — варианты: выключатель+(вакуумный|элегазовый). Кавычки — точная фраза: "ячейка КСО". Звёздочка — начало слова: щит*.<br>Исключения: запятая — ИЛИ, каждое слово или фраза исключает закупку.</p></div>
+      <label class="eck"><input type="checkbox" id="fExact"> Точное соответствие</label></div></div>
+    <div class="er"><label class="el" for="fEx">Исключать слова</label><div class="ec"><textarea id="fEx" class="tall" placeholder="расходные материалы, химия"></textarea>
+      <div class="edonly"><button type="button" class="btn sm" id="exSugBtn">Подсказать исключения по пометкам «Не подходит»</button><div class="chips" id="exSug"></div></div>
+      <label class="eck"><input type="checkbox" id="fDocs"> Искать и по документам закупки</label></div></div>
+   </div>
+   <div class="esec">
+    <div class="er"><label class="el" for="fRegions">Регион поставки</label><div class="ec"><div class="rchips"><span class="rlist" id="regChips"></span><button type="button" class="lnk edonly" id="regEdit">Изменить</button></div>
+      <input type="text" id="fRegions" placeholder="Все регионы; несколько — через запятую"></div></div>
+   </div>
+   <div class="esec"><div class="er"><div class="el">Тип торгов</div><div class="ec"><div class="ck" id="ckLaw"></div></div></div></div>
+   <div class="esec"><div class="er"><div class="el">Этап</div><div class="ec"><div class="ck" id="ckStage"></div></div></div></div>
+   <div class="esec"><div class="er"><label class="el" for="fInd">Отрасль</label><div class="ec"><textarea id="fInd" placeholder="По одной на строку; пусто — все отрасли"></textarea></div></div></div>
+   <div class="esec"><div class="er"><div class="el">Заказчик</div><div class="ec">
+      <div class="elinks edonly"><button type="button" class="lnk" id="cinShow" aria-controls="boxCin">Добавить</button><span>или</span><button type="button" class="lnk" id="cexShow" aria-controls="boxCex">Исключить</button></div>
+      <span class="note" id="custNone">Любой</span>
+      <div id="boxCin" hidden><label class="esub" for="fCin">Только эти заказчики — по одному на строку: ИНН и название</label><textarea id="fCin" placeholder="7803002209 ПАО &quot;РОССЕТИ ЛЕНЭНЕРГО&quot;"></textarea></div>
+      <div id="boxCex" hidden><label class="esub" for="fCex">Исключить заказчиков — через запятую</label><input type="text" id="fCex"></div></div></div></div>
+   <div class="esec"><div class="er"><div class="el">Способ отбора</div><div class="ec"><div class="ck" id="ckMeth"></div></div></div></div>
+   <div class="esec"><div class="er"><div class="el">Начальная цена</div><div class="ec">
+      <div class="erange"><input type="number" id="fMin" min="0" step="any" placeholder="от" aria-label="Цена от, ₽"><span>—</span><input type="number" id="fMax" min="0" step="any" placeholder="до" aria-label="Цена до, ₽"><span>₽</span></div>
+      <div class="elinks edonly" id="prQuick"><button type="button" class="lnk" data-min="" data-max="1000000">до 1 млн</button><button type="button" class="lnk" data-min="1000000" data-max="10000000">1 млн — 10 млн</button><button type="button" class="lnk" data-min="10000000" data-max="100000000">10 млн — 100 млн</button><button type="button" class="lnk" data-min="100000000" data-max="1000000000">100 млн — 1 млрд</button><button type="button" class="lnk" data-min="1000000000" data-max="">более 1 млрд</button></div></div></div></div>
+   <div class="esec"><div class="er"><div class="el">Сроки</div><div class="ec">
+      <label class="enum">Опубликовано за последние, дней<input type="number" id="fDays" min="0" placeholder="все"></label>
+      <label class="enum">Подача не раньше чем через, дней<input type="number" id="fLead" min="0" placeholder="0"></label></div></div></div>
+   <div class="esec"><div class="er"><div class="el">Состояние</div><div class="ec"><label class="eck"><input type="checkbox" id="fOn" checked> Активен</label></div></div></div>
+   <details class="esec emore" id="edMore"><summary>Дополнительно</summary>
+    <div class="er"><label class="el" for="fReq">Обязательные слова</label><div class="ec"><textarea id="fReq" placeholder="щит*, КРУ" aria-describedby="reqHelp"></textarea><p class="ehelp" id="reqHelp">Хотя бы одно из них должно быть в названии. Через запятую или с новой строки; звёздочка — начало слова.</p></div></div>
+    <div class="er"><label class="el" for="fKurl">Шаблон в Контуре</label><div class="ec"><input type="text" id="fKurl" placeholder="https://zakupki.kontur.ru/grid/templates?templates=…"></div></div>
+    <div class="er"><label class="el" for="fKeep">Правила: что сохранять</label><div class="ec"><textarea id="fKeep"></textarea></div></div>
+    <div class="er"><label class="el" for="fDrop">Правила: что исключать</label><div class="ec"><textarea id="fDrop"></textarea></div></div>
+    <div class="er"><label class="el" for="fGrp">Группа</label><div class="ec"><select id="fGrp"><option value="main">Рабочий</option><option value="refined">Уточнённые правила</option><option value="test">Тестовый</option></select></div></div>
+    <div class="er"><label class="el" for="fNote">Заметка</label><div class="ec"><input type="text" id="fNote" placeholder="Что важно при отборе"></div></div>
+   </details>
   </div>
-  <div class="dacts">
-   <button type="button" class="btn del" id="dDel">Удалить</button>
-   <button type="button" class="btn" id="dEis">Поиск в ЕИС</button>
-   <button type="button" class="btn" id="dDup">Копия</button>
-   <button type="button" class="btn" id="dCancel">Отмена</button>
+  <div class="edf">
    <button type="submit" class="btn pri" id="dSave">Сохранить</button>
+   <button type="button" class="btn" id="dCancel">Отменить</button>
+   <button type="button" class="btn" id="dDup">Копия</button>
+   <button type="button" class="btn" id="dEis">Поиск в ЕИС</button>
+   <button type="button" class="btn del" id="dDel">Удалить шаблон</button>
   </div>
  </form>
 </div>
+
 <div class="ov" id="ovL" hidden>
  <div class="dlg">
   <h2>Поиск в ЕИС</h2>
@@ -537,6 +603,29 @@ const $=id=>document.getElementById(id);
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const lines=s=>s.split(/\n|;/).map(x=>x.trim()).filter(Boolean);
 const csv=s=>s.split(",").map(x=>x.trim()).filter(Boolean);
+/* слова шаблона: делим по переводу строки, «;» и запятым вне кавычек и скобок (запятая между цифрами, как в 0,4, — не разделитель);
+   кавычки — по правилам робота (bot/radar/kwquery.py), поэтому дюймы в 1" не в счёт; непарная кавычка или скобка ничего не склеивает */
+function splitWords(s){
+ const out=[],seen=new Set();
+ for(const line of String(s??"").split(/[\n;]/)){
+  const keep=new Set(),open=[];
+  for(const m of line.matchAll(/(?<![^\s+(|,-])"[^]*?"(?![^\s+)|,])|«[^»]*»|[()]/g)){
+   if(m[0]==="(")open.push(m.index);
+   else{const from=m[0]===")"?open.pop():m.index;if(from!==undefined)for(let i=from;i<m.index+m[0].length;i++)keep.add(i)}
+  }
+  let cur="";
+  const push=()=>{const w=cur.trim(),k=w.toLowerCase();cur="";if(w&&!seen.has(k)){seen.add(k);out.push(w)}};
+  for(let i=0;i<line.length;i++){if(line[i]===","&&!keep.has(i)&&!(/\d/.test(line[i-1]||"")&&/\d/.test(line[i+1]||"")))push();else cur+=line[i]}
+  push();
+ }
+ return out;
+}
+/* ЕИС операторов не знает: только нужные слова, «+» — пробел (перед цифрой это часть марки: 3х2,5+1х1,5), из вариантов в скобках — первый */
+function eisQuery(k){
+ let s=String(k??"").replace(/(^|[\s+])-(?:"[^"]*"|«[^»]*»|\p{L}[^\s+()|]*)/gu,"$1"),p;
+ do{p=s;s=s.replace(/(^|[\s+])-\([^()]*\)/g,"$1").replace(/\(([^()]*)\)/g,(m,a)=>" "+(a.split("|").find(x=>x.trim())||"")+" ")}while(s!==p);
+ return s.replace(/\+(?!\d)|[|()"«»*]/g," ").replace(/\s+/g," ").trim();
+}
 const okUrl=u=>typeof u==="string"&&u.startsWith("https://")?u:"";
 let selMode=false,selIds=new Set();
 let db=null,live=false,tplBusy=false,tpls=[],tenders=[],meta={},editing=null,shown=40,tab="active";
@@ -564,7 +653,7 @@ function excluded(t){const words=(t.templateIds||[]).flatMap(id=>eff(tplById(id)
 
 function eisLinks(t){
  const out=[];const d=new Date();
- const qs=(t.keywords||[]).length?t.keywords.map(k=>[k,k.replace(/\*/g,"")]):(t.customers||[]).filter(c=>c.inn).map(c=>["Заказчик: "+c.name,c.inn]);
+ const qs=(t.keywords||[]).length?t.keywords.map(k=>[k,eisQuery(k)]).filter(q=>q[1]):(t.customers||[]).filter(c=>c.inn).map(c=>["Заказчик: "+c.name,c.inn]);
  for(const [label,kw] of qs){
   const p=new URLSearchParams({searchString:kw,morphology:"on","search-filter":"Дате размещения",pageNumber:"1",sortDirection:"false",recordsPerPage:"_50",showLotsInfoHidden:"false",sortBy:"UPDATE_DATE",currencyIdGeneral:"-1"});
   const laws=t.laws||[];if(laws.includes("44"))p.set("fz44","on");if(laws.includes("223"))p.set("fz223","on");if(laws.includes("615"))p.set("ppRf615","on");
@@ -816,18 +905,30 @@ function renderAll(){renderTpls();renderList();renderSide();if(meta.lastRun)$("l
 $("ckLaw").innerHTML=LAWS.map(([k,l])=>`<label><input type="checkbox" value="${k}">${l}</label>`).join("");
 $("ckMeth").innerHTML=METHODS.map(m=>`<label><input type="checkbox" value="${esc(m)}">${esc(m)}</label>`).join("");
 $("ckStage").innerHTML=STAGES.map(([k,l])=>`<label><input type="checkbox" value="${k}">${l}</label>`).join("");
+function regChips(){
+ const a=csv($("fRegions").value);
+ $("regChips").innerHTML=a.length?a.map((r,i)=>`<span class="rchip">${esc(r)}<button type="button" data-i="${i}" aria-label="Убрать регион ${esc(r)}">×</button></span>`).join(""):`<span class="note">Все регионы</span>`;
+}
+function custBoxes(show){
+ for(const [box,inp] of [["boxCin","fCin"],["boxCex","fCex"]])$(box).hidden=!$(inp).value.trim()&&show!==box&&(!show||$(box).hidden);
+ $("custNone").hidden=!$("form").classList.contains("ro")||!$("boxCin").hidden||!$("boxCex").hidden;
+}
+let edInit={};
 function openEd(t){
- const ro=!canEdit();editing=t||null;$("dTitle").textContent=ro?(t?.name||"Шаблон"):(t?"Изменить шаблон":"Новый шаблон");$("dDel").hidden=!t||ro;$("dDup").hidden=!t||ro;$("dEis").hidden=!t;$("dSave").hidden=ro;$("dCancel").textContent=ro?"Закрыть":"Отмена";
+ const ro=!canEdit();editing=t||null;$("dTitle").textContent=ro?(t?.name||"Шаблон"):(t?"Изменить шаблон":"Новый шаблон");$("dDel").hidden=!t||ro;$("dDup").hidden=!t||ro;$("dEis").hidden=!t;$("dSave").hidden=ro;$("dCancel").textContent=ro?"Закрыть":"Отменить";$("form").classList.toggle("ro",ro);
+ $("dDel").dataset.sure="";$("dDel").textContent="Удалить шаблон";$("exSug").innerHTML="";
  for(const el of $("form").querySelectorAll("input,textarea,select"))el.disabled=ro;
  const v=t||{laws:["44","223","com"],stages:["apply"],on:true};
- $("fName").value=v.name||"";$("fKw").value=(v.keywords||[]).join("\n");$("fEx").value=(v.exclude||[]).join("\n");
+ $("fName").value=v.name||"";$("fKw").value=(v.keywords||[]).join(", ");$("fEx").value=(v.exclude||[]).join(", ");$("fReq").value=(v.requireAny||[]).join(", ");
  for(const c of $("ckLaw").querySelectorAll("input"))c.checked=(v.laws||[]).includes(c.value);
  for(const c of $("ckStage").querySelectorAll("input"))c.checked=(v.stages||[]).includes(c.value);
  for(const c of $("ckMeth").querySelectorAll("input"))c.checked=!(v.methods||[]).length||(v.methods||[]).includes(c.value);
  $("fInd").value=(v.industries||[]).join("\n");$("fKurl").value=v.konturUrl||"";$("fKeep").value=v.keepRules||"";$("fDrop").value=v.dropRules||"";$("fGrp").value=v.group||"main";
- $("fReg").value=(v.regions||[]).join(", ");$("fMin").value=v.priceMin||"";$("fMax").value=v.priceMax||"";$("fDays").value=v.days||"";$("fLead").value=v.lead||"";
+ $("fRegions").value=(v.regions||[]).join(", ");$("fMin").value=v.priceMin||"";$("fMax").value=v.priceMax||"";$("fDays").value=v.days||"";$("fLead").value=v.lead||"";
  $("fCin").value=(v.customers||[]).map(c=>(c.inn?c.inn+" ":"")+c.name).join("\n");$("fCex").value=(v.custEx||[]).join(", ");$("fExact").checked=!!v.exact;$("fDocs").checked=!!v.docs;$("fOn").checked=v.on!==false;$("fNote").value=v.note||"";
- $("ov").hidden=false;if(!ro)$("fName").focus();else if(!live)toast("Чтобы править шаблоны, "+needSync());
+ edInit={fKw:$("fKw").value,fEx:$("fEx").value,fReq:$("fReq").value};
+ regChips();custBoxes();$("edMore").open=false;
+ $("ov").hidden=false;$("edBody").scrollTop=0;if(!ro)$("fName").focus();else if(!live)toast("Чтобы править шаблоны, "+needSync());
 }
 async function saveTpl(t){
  const i=tpls.findIndex(x=>x.id===t.id);if(i<0)tpls.push(t);else tpls[i]=t;renderAll();
@@ -836,22 +937,29 @@ async function saveTpl(t){
 }
 $("form").addEventListener("submit",async e=>{
  e.preventDefault();
- const kw=lines($("fKw").value);const cust=$("fCin").value.split("\n").map(x=>x.trim()).filter(Boolean).map(x=>{const m=x.match(/^(\d{10,12})\s+(.+)$/);return m?{inn:m[1],name:m[2]}:{inn:"",name:x}});
+ const words=(id,key)=>editing?.[key]&&$(id).value===edInit[id]?editing[key]:splitWords($(id).value);
+ const kw=words("fKw","keywords"),req=words("fReq","requireAny");const cust=$("fCin").value.split("\n").map(x=>x.trim()).filter(Boolean).map(x=>{const m=x.match(/^(\d{10,12})\s+(.+)$/);return m?{inn:m[1],name:m[2]}:{inn:"",name:x}});
  if(!kw.length&&!cust.length){toast("Добавьте ключевые слова или заказчиков");return}
  const meth=[...$("ckMeth").querySelectorAll("input:checked")].map(c=>c.value);
- const t={...(editing||{}),id:editing?.id||"t"+Date.now().toString(36),name:$("fName").value.trim(),keywords:kw,exclude:lines($("fEx").value),
+ const t={...(editing||{}),id:editing?.id||"t"+Date.now().toString(36),name:$("fName").value.trim(),keywords:kw,exclude:words("fEx","exclude"),
   laws:[...$("ckLaw").querySelectorAll("input:checked")].map(c=>c.value),stages:[...$("ckStage").querySelectorAll("input:checked")].map(c=>c.value),
-  regions:csv($("fReg").value),priceMin:Number($("fMin").value)||null,priceMax:Number($("fMax").value)||null,days:Number($("fDays").value)||null,lead:Number($("fLead").value)||null,
+  regions:csv($("fRegions").value),priceMin:Number($("fMin").value)||null,priceMax:Number($("fMax").value)||null,days:Number($("fDays").value)||null,lead:Number($("fLead").value)||null,
   customers:cust,custEx:csv($("fCex").value),methods:meth.length===METHODS.length?[]:meth,industries:lines($("fInd").value),konturUrl:$("fKurl").value.trim(),keepRules:$("fKeep").value.trim(),dropRules:$("fDrop").value.trim(),group:$("fGrp").value,exact:$("fExact").checked,docs:$("fDocs").checked,on:$("fOn").checked,note:$("fNote").value.trim(),
   createdAt:editing?.createdAt||new Date().toISOString()};
  delete t.inheritFrom;delete t.custDropInn;
+ if(req.length||editing?.requireAny)t.requireAny=req;
  $("ov").hidden=true;await saveTpl(t);toast("Шаблон сохранён");
 });
-$("dCancel").onclick=()=>$("ov").hidden=true;
+$("dCancel").onclick=$("dX").onclick=()=>$("ov").hidden=true;
+$("fRegions").oninput=regChips;
+$("regEdit").onclick=()=>$("fRegions").focus();
+$("regChips").onclick=e=>{const b=e.target.closest("button[data-i]");if(!b||!canEdit())return;$("fRegions").value=csv($("fRegions").value).filter((_,i)=>i!==Number(b.dataset.i)).join(", ");regChips()};
+for(const [btn,box,inp] of [["cinShow","boxCin","fCin"],["cexShow","boxCex","fCex"]])$(btn).onclick=()=>{custBoxes(box);$(inp).focus()};
+$("prQuick").onclick=e=>{const b=e.target.closest("button");if(!b)return;$("fMin").value=b.dataset.min;$("fMax").value=b.dataset.max};
 $("dDel").onclick=async()=>{
  if(!editing)return;const b=$("dDel");
- if(b.dataset.sure!=="1"){b.dataset.sure="1";b.textContent="Точно удалить?";setTimeout(()=>{b.dataset.sure="";b.textContent="Удалить"},3000);return}
- b.dataset.sure="";b.textContent="Удалить";const id=editing.id;tpls=tpls.filter(t=>t.id!==id);$("ov").hidden=true;renderAll();
+ if(b.dataset.sure!=="1"){b.dataset.sure="1";b.textContent="Точно удалить?";setTimeout(()=>{b.dataset.sure="";b.textContent="Удалить шаблон"},3000);return}
+ b.dataset.sure="";b.textContent="Удалить шаблон";const id=editing.id;tpls=tpls.filter(t=>t.id!==id);$("ov").hidden=true;renderAll();
  if(db){try{await db.doc("templates/"+id).delete()}catch(e){toast("Не удалось удалить")}}
  else pushTpls()
 };
@@ -1471,7 +1579,7 @@ $("refresh").onclick=async()=>{if(!aesKey)return;rfrState(true,"Обновляю
   const list=[...df].filter(([w,n])=>n>=3&&!kp.has(w)&&!phraseIn(w,have)&&!phraseIn(w,kws)).sort((a,b)=>b[1]-a[1]).slice(0,14);
   if(!list.length){box.innerHTML='<span class="chip">Подходящих слов не нашлось: они встречаются и в нужных закупках, либо реже трёх раз.</span>';return}
   for(const[w,n]of list){const b=document.createElement("button");b.type="button";b.className="chip";b.title="Добавить в исключения";b.textContent=w+" · "+n;
-   b.onclick=()=>{const e=$("fEx");e.value=(e.value.trim()?e.value.trim()+"\n":"")+w;b.remove()};box.appendChild(b)}}})();
+   b.onclick=()=>{const e=$("fEx");const cur=e.value.trim().replace(/[,;]+$/,"");e.value=(cur?cur+", ":"")+w;b.remove()};box.appendChild(b)}}})();
 $("logout").onclick=()=>{try{localStorage.removeItem(KK);sessionStorage.removeItem(KK)}catch{};location.reload()};
 $("addTpl").hidden=true;
 renderAll();

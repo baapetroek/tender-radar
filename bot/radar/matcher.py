@@ -1,6 +1,6 @@
 """Сопоставление закупок с шаблонами (ключевые слова, заказчики, исключения, цена, регион)."""
 import re
-from . import geo, smart
+from . import geo, kwquery, smart
 from .textmatch import phrase_in, tokens, stem as _tstem, tok_match
 
 LEGAL = r'\b(ПАО|АО|ООО|ОАО|ЗАО|ФАУ|МП|ГУП|СПБ|ГБУ|УК)\b'
@@ -101,6 +101,31 @@ def _req_rx(w):
     return re.compile('(^|' + B + ')' + re.escape(w.rstrip('*')) + ('' if pre else '($|' + B + ')'))
 
 
+def _keywords(words):
+    """[(строка, разбор или None для обычного слова)]."""
+    return [(w, kwquery.parse(w)) for w in words]
+
+
+def _generic(q):
+    """Все положительные слова выражения общие (или их нет) — само по себе оно слабое, как общее слово."""
+    return all(t.text in GENERIC for alts in q.need for t in alts)
+
+
+def _expand(q):
+    """Добавляет к каждому варианту части его синонимы (точные фразы в кавычках не расширяются)."""
+    return q._replace(need=[alts + [kwquery.Term(x, False, False) for a in alts if not a.quoted for x in smart.synonyms(a.text)]
+                            for alts in q.need])
+
+
+def _qhit(title, q, exact):
+    """Ключевое слово с операторами: все части есть, ни одного запрещённого; из одних минусов — не находит ничего."""
+    def has(t):
+        return kwquery.phrase_exact(t.text, title) if t.quoted else _hasw(title, t.text, t.pre, exact)
+    if not q.need or not all(any(has(t) for t in alts) for alts in q.need):
+        return False
+    return not any(has(t) if t.quoted else phrase_in(t.text, title) for t in q.ban)
+
+
 class Matcher:
     def __init__(self, templates):
         self.T = resolve(templates)
@@ -109,11 +134,14 @@ class Matcher:
             if t.get('on') is False or t.get('group') == 'test' or t.get('engine') == 'klod':
                 continue
             cus = t.get('customers', [])
-            kws = [(w.replace('*', '').lower(), '*' in w) for w in t.get('keywords', [])]
+            parsed = _keywords(t.get('keywords', []))
+            plain = [w for w, q in parsed if not q]
+            kws = [(w.replace('*', '').lower(), '*' in w) for w in plain]
             kws += [(x, False) for w, _p in list(kws) for x in smart.synonyms(w) if (x, False) not in kws]  # синонимы и сокращения
             self.rules.append(dict(
                 id=k,
                 kw=kws,
+                q=[(_expand(q), _generic(q)) for _w, q in parsed if q],
                 exact=bool(t.get('exact')),
                 ex=[w.lower() for w in t.get('exclude', []) if len(w) > 1],
                 req=[_req_rx(w) for w in t.get('requireAny') or [] if w.strip('*')],  # хотя бы одно слово в названии («И» к словам)
@@ -123,7 +151,7 @@ class Matcher:
                 reg=bool(t.get('regions')),
                 any_ind=bool(t.get('anyIndustry')),
                 ee=('postavki-ee' in (k, t.get('inheritFrom'))) or k == 'zakupki-ee-gpt',
-                strong=any(w.replace('*', '').lower() in GENERIC for w in t.get('keywords', [])),
+                strong=any(w.replace('*', '').lower() in GENERIC for w in plain) or any(q and q.need and _generic(q) for _w, q in parsed),
             ))
 
     def match(self, it):
@@ -146,11 +174,15 @@ class Matcher:
                 if not ok:
                     continue
                 sc = 1
-            if r['kw']:
-                kws = r['kw']
-                if r['strong']:
-                    kws = [(w, p) for w, p in kws if w not in GENERIC] or kws
+            if r['kw'] or r['q']:
+                kws, qs = r['kw'], [q for q, _g in r['q']]
+                if r['strong']:  # общие слова отбрасываем, если есть хотя бы одно не общее
+                    k2 = [(w, p) for w, p in kws if w not in GENERIC]
+                    q2 = [q for q, g in r['q'] if not g]
+                    if k2 or q2:
+                        kws, qs = k2, q2
                 hit = [w for w, p in kws if _hasw(title, w, p, r['exact'])]
+                hit += [q for q in qs if _qhit(title, q, r['exact'])]
                 if not hit:
                     continue
                 sc += 3 + (1 if len(hit) > 1 else 0)
@@ -187,13 +219,16 @@ def derive_queries(templates):
     for t in T.values():
         if t.get('on') is False or t.get('group') == 'test':
             continue
-        for w in list(t.get('keywords', [])) + list(t.get('seedQueries', [])):
-            w = w.replace('*', '').strip()
-            if w.lower() in GENERIC or len(w) < 3:
-                continue
-            add(kw, w)
-            for x in smart.synonyms(w)[:2]:  # синонимы — только первые два, чтобы не раздувать число запросов
-                add(kw, x)
+        for raw, q in _keywords(list(t.get('keywords', [])) + list(t.get('seedQueries', []))):
+            qs = kwquery.positive(q) if q else [raw]
+            for w in qs:
+                w = w.replace('*', '').strip()
+                if w.lower() in GENERIC or len(w) < 3:
+                    continue
+                add(kw, w)
+                if not q or (len(qs) == 1 and len(q.need) == 1 and not q.need[0][0].quoted):  # не для склеек и точных фраз
+                    for x in smart.synonyms(w)[:2]:  # синонимы — только первые два, чтобы не раздувать число запросов
+                        add(kw, x)
         for c in t.get('customers', []):
             if c.get('inn'):
                 add(inn, c['inn'])
