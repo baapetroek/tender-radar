@@ -237,7 +237,7 @@ def serve_site(slug, sources, to_tender, conditional=True):
     except Exception as e:
         log.warning('Поиск по номеру не удался: %s', str(e)[:300])
     done(slug, sha)
-    if ids:  # «Документация»: сбор до 3 минут — в фоновом потоке, запрос из очереди уже удалён
+    if ids:  # «Документация»: сбор до 8 минут — в фоновом потоке, запрос из очереди уже удалён
         log.info('Запрос документации с сайта: закупок %d', len(ids))
         docs.submit(slug, pw, ids, sources, req=at)
     if itg:  # «Итоги»: то же, отдельная очередь, архив зашифрован

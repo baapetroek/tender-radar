@@ -76,7 +76,64 @@ class T(unittest.TestCase):
             r = docs.make(s, [PAGE])
             self.assertTrue(r['ok'])
             self.assertEqual((r['n'], r['miss']), (2, 2))
-            self.assertLessEqual(sum(i.file_size for i in zipfile.ZipFile(io.BytesIO(r['zip'])).infolist()), 250)
+            self.assertLessEqual(sum(i.file_size for i in zipfile.ZipFile(io.BytesIO(r['zip'])).infolist()
+                                     if i.filename != docs.SKIPPED_NAME), 250)
+
+    def test_new_limits(self):
+        mb = 1024 * 1024
+        self.assertEqual((docs.MAX_FILE, docs.MAX_TOTAL, docs.SECONDS), (50 * mb, 60 * mb, 480))
+        self.assertLess(docs.MAX_TOTAL * 4 / 3, 100 * mb)  # тело запроса contents API
+        s = Sess({PAGE: html(('/huge.7z', 'ТЗ'), ('/big.7z', 'прочее')),
+                  'https://etp.example/big.7z': Resp(body=b'7' * (27 * mb), ctype='application/x-7z-compressed'),
+                  'https://etp.example/huge.7z': Resp(body=b'7' * (50 * mb + 1), ctype='application/x-7z-compressed')})
+        r = docs.make(s, [PAGE])
+        self.assertEqual((r['n'], r['miss'], r['errs']), (1, 1, {'size': 1}))
+        self.assertIn('ТЗ — больше 50 МБ — https://etp.example/huge.7z', self.txt(r['zip']))
+
+    def txt(self, z):
+        raw = zipfile.ZipFile(io.BytesIO(z)).read('Не вошли в архив.txt')
+        self.assertTrue(raw.startswith(b'\xef\xbb\xbf'))
+        self.assertNotIn(b'\n', raw.replace(b'\r\n', b''))
+        return raw.decode('utf-8-sig')
+
+    def test_skipped_list(self):
+        ok = Resp(body=b'%PDF')
+        s = Sess({PAGE: html(('/a.pdf', 'a'), ('/b.pdf', 'Смета\n\u202eчасть 2'), ('/c.pdf', 'c'), ('/d.pdf', 'd'), ('/e.pdf', '')),
+                  'https://etp.example/a.pdf': ok, 'https://etp.example/b.pdf': Resp(code=500),
+                  'https://etp.example/c.pdf': Resp(body=b'<html></html>', ctype='text/html'),
+                  'https://etp.example/e.pdf': Resp(body=b'x' * 20)})  # d — сбой сети
+        with mock.patch.object(docs, 'MAX_TOTAL', 10):
+            r = docs.make(s, [PAGE])
+        self.assertEqual((r['n'], r['miss'], r['size']), (1, 4, len(r['zip'])))
+        self.assertEqual(names(r['zip']), ['a.pdf', 'Не вошли в архив.txt'])
+        lines = self.txt(r['zip']).split('\r\n')[1:-1]
+        self.assertEqual(len(lines), 4)
+        u = 'https://etp.example/'
+        self.assertEqual(lines[0], f'Смета часть 2 — площадка не отдала файл — {u}b.pdf')
+        self.assertIn('отдала страницу', lines[1])
+        self.assertEqual(lines[2], f'd — сбой сети или площадки — {u}d.pdf')
+        self.assertIn('не поместился', lines[3])
+        self.assertTrue(lines[3].endswith(u + 'e.pdf') and not lines[3].startswith(' '))
+        # всё вошло — списка нет
+        r = docs.make(Sess({PAGE: html(('/a.pdf', 'a')), 'https://etp.example/a.pdf': ok}), [PAGE])
+        self.assertEqual(names(r['zip']), ['a.pdf'])
+        # ничего не вошло — архива нет
+        self.assertEqual(docs.build_zip(Sess({}), [('a', u + 'a.pdf')], time.time() + 60)[:3], (None, 0, 0))
+
+    def test_skipped_by_time(self):
+        now = [1e9]
+
+        def fetch(sess, url, max_bytes=0, until=None):
+            if url.endswith('a'):
+                return {'name': 'a.pdf', 'named': True, 'data': b'%PDF'}
+            now[0] = until + 1  # срок вышел посреди второго файла
+            return {'err': 'net'}
+        links = [(x, 'https://etp.example/' + x) for x in 'abcd']
+        with mock.patch.object(docs.time, 'time', lambda: now[0]), mock.patch.object(notify, 'fetch', fetch):
+            data, n, _size, errs = docs.build_zip(Sess({}), links, 1e9 + 100)
+        self.assertEqual((n, errs), (1, {'net': 1, 'time': 1}))
+        lines = self.txt(data).split('\r\n')[1:-1]
+        self.assertEqual(lines, [f'{x} — не успел скачать — https://etp.example/{x}' for x in 'bcd'])
 
     def test_errors(self):
         # площадка отдаёт страницу входа вместо файла
@@ -395,7 +452,7 @@ class TServer(unittest.TestCase):
     def test_cleanup_by_size(self):
         now = time.time()
         self.gh.f.update({'a.zip': b'z', 'a.json': json.dumps({'ok': True, 'at': now}).encode()})
-        self.gh.sizes['a.zip'] = 301 * 1024 * 1024
+        self.gh.sizes['a.zip'] = 451 * 1024 * 1024
         docs.cleanup('o/r', now)
         self.assertEqual(sorted(t['path'] for t in self.gh.tree), ['README.md'])  # живые тоже не помещаются — ветка сброшена
 
@@ -508,6 +565,8 @@ class TSite(unittest.TestCase):
         # поиск по номеру не стирает запросы документации в requests/find.json
         self.assertIn('docs:dc', h)
         self.assertIn('Number(s.n)', h)
+        self.assertIn('Date.now()-t0<540000', h)
+        self.assertIn('Робот не ответил за 8 минут', h)
         self.assertIn('st.req>=myAt', h)
         self.assertIn('/docs/"', h)  # архивы читаются из ветки docs, не из main
         self.assertNotIn('/main/docs/', h)

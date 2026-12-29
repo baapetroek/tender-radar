@@ -781,7 +781,7 @@ async function docHash(id){const d=await crypto.subtle.digest("SHA-256",new Text
 function docBtn(t,link){const s=docSt[t.id]||{};
  const n=Number(s.n),sz=Number(s.size),num=Number.isFinite(n)&&Number.isFinite(sz)&&n>=0&&sz>=0;
  const lab=s.s==="wait"?"Готовлю архив…":s.s==="ready"?(num?`Скачать архив (${n} ${plural(n,["файл","файла","файлов"])}, ${Math.max(0.1,sz/1048576).toFixed(1)} МБ)`:"Скачать архив"):"Документация";
- return `<button type="button" class="docb${s.s==="ready"?" ready":""}" data-doc="${esc(t.id)}"${s.s==="wait"?" disabled":""} title="Робот скачает документы закупки с площадки и соберёт архив (до 3 минут)">${lab}</button>${s.s==="fail"?`<span class="docmsg">${esc(s.msg||docMsg)}${link?` <a href="${esc(link)}" target="_blank" rel="noopener">Открыть закупку ↗</a>`:""}</span>`:""}`}
+ return `<button type="button" class="docb${s.s==="ready"?" ready":""}" data-doc="${esc(t.id)}"${s.s==="wait"?" disabled":""} title="Робот скачает документы закупки с площадки и соберёт архив (до 8 минут)">${lab}</button>${s.s==="fail"?`<span class="docmsg">${esc(s.msg||docMsg)}${link?` <a href="${esc(link)}" target="_blank" rel="noopener">Открыть закупку ↗</a>`:""}</span>`:""}`}
 function docPaint(id){const r=[...document.querySelectorAll(".row")].find(x=>x.dataset.id===id);if(!r)return;const t=findT(id);if(!t)return;
  const num=String(t.number||""),kont=okUrl(t.url)||(/^\d{11,19}$/.test(num)?"https://zakupki.kontur.ru/"+num:"");
  for(const e of r.querySelectorAll(".docb,.docmsg,.itgb,.itgmsg"))e.remove();r.querySelector(".ctl").insertAdjacentHTML("beforeend",docBtn(t,kont)+itgBtn(t,kont))}
@@ -802,11 +802,11 @@ async function docClick(id){const s=docSt[id]||{};const t=findT(id);if(!t||s.s==
   if(g.ok){sha=g.sha;try{o=JSON.parse(g.text)||o}catch{}}
   o.docs=[...new Set([...(o.docs||[]),id])].slice(-5);o.at=new Date().toISOString();const myAt=o.at;
   const r=await repoPut("requests/find.json",btoa(unescape(encodeURIComponent(JSON.stringify(o)))),sha,"Документация с сайта",{force:true,wait:false});
-  if(!r.ok)throw new Error(relayWhy(r));toast("Запрос отправлен роботу — готовлю архив, до 3 минут");
-  while(Date.now()-t0<200000){await new Promise(k=>setTimeout(k,4000));const st=await docStatus(h);
+  if(!r.ok)throw new Error(relayWhy(r));toast("Запрос отправлен роботу — готовлю архив, до 8 минут");
+  while(Date.now()-t0<540000){await new Promise(k=>setTimeout(k,4000));const st=await docStatus(h);
    if(st&&typeof st.req==="string"&&st.req>=myAt){if(st.ok){docSt[id]={s:"ready",h,n:st.n,size:st.size};docPaint(id);toast("Архив готов");return} // req — отметка времени нашего запроса: старый статус не принимаем
     docSt[id]={s:"fail",h,msg:st.err==="wait"?"Недавно уже пробовали — повторите через минуту":docMsg};docPaint(id);return}}
-  docSt[id]={s:"fail",h,msg:"Робот не ответил за 3 минуты — попробуйте ещё раз"};docPaint(id)
+  docSt[id]={s:"fail",h,msg:"Робот не ответил за 8 минут — попробуйте ещё раз"};docPaint(id)
  }catch(e){const m=e&&e.message;if(s.s==="ready")toast("Не удалось скачать архив — нажмите ещё раз");else{docSt[id]={s:"fail",msg:m?"Не удалось отправить запрос роботу ("+m+")":docMsg};docPaint(id)}}}
 document.addEventListener("click",e=>{const b=e.target.closest&&e.target.closest("button[data-doc]");if(!b)return;e.preventDefault();e.stopPropagation();docClick(b.dataset.doc)});
 /* «Итоги»: итоговые документы и протоколы любой закупки. Запрос — поле itogi в requests/find.json; робот кладёт в ветку docs

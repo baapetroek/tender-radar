@@ -2,12 +2,13 @@
 
 Запрос идёт тем же путём, что «Найти на площадках»: сайт дописывает id закупки в поле docs файла requests/find.json
 (через ретранслятор или токен), archive.serve_site в службе tender-radar-tg забирает запрос и передаёт сюда (фоновый поток:
-сбор занимает до 3 минут, а служба в это время должна отвечать на команды).
+сбор занимает до 8 минут, а служба в это время должна отвечать на команды).
 
 Робот открывает страницу закупки (notify.fetch: проверка адреса и переадресаций, лимиты, срок), собирает ссылки на файлы
 (klod.doc_links — тот же сбор, что у Клода, список расширений шире; для ЕИС ещё вкладка документов и sources.eis_files;
 у РАД страница пустая без JavaScript — список файлов берётся из JSON API площадки, rad_files),
-скачивает их через notify.fetch и кладёт в zip в памяти (zip/rar внутри документации — как есть).
+скачивает их через notify.fetch и кладёт в zip в памяти (zip/rar внутри документации — как есть). Если что-то не вошло (размер,
+время, ошибка площадки), в zip добавляется «Не вошли в архив.txt» с причинами и прямыми ссылками.
 Результат — по решению пользователя 22.12 БЕЗ шифрования: <hash>.zip и рядом <hash>.json в ВЕТКЕ docs (не main: сервер клонирует
 только main, а история с десятками МБ архивов в main недопустима; ветка пересоздаётся orphan-коммитом, см. cleanup) (число файлов, размер, время,
 код ошибки). hash = sha256(id закупки + соль данных)[:20], номера закупки в именах нет. Сайт читает их с raw.githubusercontent.com
@@ -24,11 +25,15 @@ from . import notify
 log = logging.getLogger('radar')
 
 BRANCH = 'docs'
-MAX_BRANCH = 300 * 1024 * 1024   # больше — ветку пересоздаём
+MAX_BRANCH = 450 * 1024 * 1024   # 7 архивов по MAX_TOTAL; больше — ветку пересоздаём
 MAX_FILES = 30
-MAX_FILE = 15 * 1024 * 1024
-MAX_TOTAL = 40 * 1024 * 1024
-SECONDS = 180            # на всё: страницы, файлы, запись на GitHub
+# Архив пишется на GitHub через contents API: base64 раздувает на треть (60 МБ -> ~80 МБ в теле запроса), а API
+# принимает файл не больше 100 МБ — MAX_TOTAL выше не поднимать без смены способа загрузки.
+MAX_FILE = 50 * 1024 * 1024
+MAX_TOTAL = 60 * 1024 * 1024
+SECONDS = 480            # на сбор: страницы и файлы (запись на GitHub — после, сайт ждёт 540 с)
+PUT_TIMEOUT = 600        # запись на GitHub: ~80 МБ тела даже при 1,5 Мбит/с
+SKIPPED_NAME = 'Не вошли в архив.txt'
 CACHE_HOURS = 24
 KEEP_DAYS = 7
 PAUSE = 0.5              # между запросами к площадке, с
@@ -235,19 +240,47 @@ def _safe_name(name, used):
     return cand
 
 
+def _why_skipped(code, room):
+    """Причина для «Не вошли в архив.txt». room — сколько оставалось до MAX_TOTAL перед скачиванием."""
+    if code == 'size':
+        if room < MAX_FILE:
+            return f'не поместился: не больше {MAX_TOTAL // 1048576} МБ на все файлы и {MAX_FILE // 1048576} МБ на один'
+        return f'больше {MAX_FILE // 1048576} МБ'
+    return {'time': 'не успел скачать', 'http': 'площадка не отдала файл', 'net': 'сбой сети или площадки',
+            'html': 'площадка вместо файла отдала страницу (возможно, нужен вход)', 'markup': 'площадка отдала не документ',
+            'blocked': 'адрес не разрешён для скачивания'}.get(code, 'не удалось скачать')
+
+
+def _skipped_txt(skipped):
+    """[(подпись, причина, адрес)] -> байты txt: UTF-8 с BOM и CRLF (Блокнот Windows), по строке на файл."""
+    def one(s):  # подпись и адрес взяты со страницы площадки: без переводов строк и смены направления текста
+        return notify._clean_name(' '.join(str(s).split()))
+    lines = ['Эти файлы не вошли в архив. Скачайте их по ссылкам:']
+    lines += [f'{one(label)[:200] or f"файл {i}"} — {why}' + (f' — {one(href).replace(" ", "%20")}' if href else '')
+              for i, (label, why, href) in enumerate(skipped, 1)]
+    return ('\r\n'.join(lines) + '\r\n').encode('utf-8-sig', 'replace')
+
+
 def build_zip(sess, links, until):
     """Скачать файлы и собрать zip в памяти. -> (bytes или None, число файлов, размер, {код ошибки: сколько}).
-    Файл больше MAX_FILE или не помещающийся в MAX_TOTAL пропускается ('size'); страница вместо файла (вход) — 'html'."""
-    buf, errs, total, n, used = io.BytesIO(), {}, 0, 0, set()
+    Файл больше MAX_FILE или не помещающийся в MAX_TOTAL пропускается ('size'); страница вместо файла (вход) — 'html'.
+    Пропущенные и не начатые из-за времени перечисляются в SKIPPED_NAME внутри zip (в число файлов и размер не входит)."""
+    buf, errs, total, n = io.BytesIO(), {}, 0, 0
+    used = {SKIPPED_NAME.lower()}  # имя списка занято заранее: файл площадки с таким же именем получит «(2)»
+    skipped = []
     with zipfile.ZipFile(buf, 'w') as z:
-        for label, href in links:
+        for i, (label, href) in enumerate(links):
             if time.time() > until:
                 errs['time'] = errs.get('time', 0) + 1
+                skipped += [(l, _why_skipped('time', 0), h) for l, h in links[i:]]
                 break
-            f = notify.fetch(sess, href, max_bytes=min(MAX_FILE, MAX_TOTAL - total) if MAX_TOTAL - total > 0 else 0, until=until)
+            room = max(MAX_TOTAL - total, 0)
+            f = notify.fetch(sess, href, max_bytes=min(MAX_FILE, room), until=until)
             time.sleep(PAUSE)
             if 'err' in f:
                 errs[f['err']] = errs.get(f['err'], 0) + 1
+                code = 'time' if f['err'] == 'net' and time.time() >= until else f['err']  # срок вышел посреди файла
+                skipped.append((label, _why_skipped(code, room), '' if code == 'blocked' else href))  # отклонённый адрес не предлагаем
                 continue
             # РАД без имени в ответе: в адресе только uuid — берём fileName из JSON (подпись ссылки)
             name = f['name']
@@ -259,6 +292,9 @@ def build_zip(sess, links, until):
             z.writestr(zipfile.ZipInfo(name, time.localtime(time.time())[:6]), f['data'], compress_type=comp)
             total += len(f['data'])
             n += 1
+        if n and skipped:
+            z.writestr(zipfile.ZipInfo(SKIPPED_NAME, time.localtime(time.time())[:6]), _skipped_txt(skipped),
+                       compress_type=zipfile.ZIP_DEFLATED)
     return (buf.getvalue() if n else None), n, total, errs
 
 
@@ -351,7 +387,7 @@ def _put(slug, path, data, msg):
         sha = _sha(slug, path)
         if sha:
             body['sha'] = sha
-        r = requests.put(_contents(slug, path), headers=_hdr(), json=body, timeout=300)
+        r = requests.put(_contents(slug, path), headers=_hdr(), json=body, timeout=PUT_TIMEOUT)
         if r.status_code < 300:
             return True
         if r.status_code not in (409, 422):
@@ -451,7 +487,12 @@ def process(slug, pw, tender_id, sources, urls_of=None, req=''):
                  json.dumps(res.get('errs') or {}), 'ok' if res['ok'] else res['err'], time.time() - t0)
     meta = {'v': 1, 'ok': res['ok'], 'at': time.time(), 'req': req, **({'n': res['n'], 'size': res['size']} if res['ok'] else {'err': res['err']})}
     with WLOCK:
-        if res['ok'] and not _put(slug, base + '.zip', res['zip'], 'Документация: архив'):
+        try:
+            put_ok = not res['ok'] or _put(slug, base + '.zip', res['zip'], 'Документация: архив')
+        except Exception as e:  # тайм-аут или обрыв на большом теле: статус всё равно пишем, иначе сайт ждёт до конца
+            log.warning('Документация: сбой записи архива (%s)', type(e).__name__)
+            put_ok = False
+        if not put_ok:
             meta = {'v': 1, 'ok': False, 'at': time.time(), 'err': 'net', 'req': req}
         _put(slug, base + '.json', json.dumps(meta).encode(), 'Документация: статус')
     if not meta['ok']:
