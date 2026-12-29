@@ -101,6 +101,64 @@ class T(unittest.TestCase):
         self.assertNotIn('eis-1', h)
 
 
+class TEis(unittest.TestCase):
+    E = 'https://zakupki.gov.ru'
+    OLD = E + '/223/purchase/public/purchase/info/common-info.html?regNumber=32600000001'
+    NEW = E + '/epz/order/notice/notice223/common-info.html?regNumber=32600000001'
+    TAB = E + '/epz/order/notice/notice223/documents.html?purchaseNoticeNumber=32600000001&noticeGuid=abc-1'
+    BY_NAME = E + '/epz/order/notice/notice223/documents.html?regNumber=32600000001'
+    FILE = E + '/223/filestore/public/1.0/download/fz223/file.html?uid=ABC123'
+    TRAFFIC = E + '/rpt/cat02/zakupki-traffic.xlsx'
+    FOOTER = f'<footer><a href="{TRAFFIC}">Отчет о посещаемости</a></footer>'
+
+    def page(self, body):
+        return Resp(body=f'<html><body>{body}{self.FOOTER}</body></html>'.encode(), ctype='text/html')
+
+    def sess(self, tabs, **extra):
+        moved = Resp(code=302, ctype='text/html')
+        moved.headers['location'] = self.NEW
+        other = '/epz/order/notice/notice223/documents.html?purchaseNoticeNumber=32699999999&noticeGuid=zzz'
+        common = ''.join(f'<a href="{t}">Документы</a>' for t in tabs) + f'<a href="{other}">Чужая</a>'
+        return Sess({self.OLD: moved, self.NEW: self.page(common),
+                     self.TAB: self.page(f'<a href="{self.FILE}">Документация.docx</a>'), **extra})
+
+    def test_223_documents_tab(self):
+        s = self.sess([self.TAB[len(self.E):].replace('&', '&amp;') + '#top', self.TAB.replace('&', '&amp;')])
+        links, opened, err = docs.collect_links(s, [self.OLD], time.time() + 60)
+        self.assertEqual(links, [('Документация.docx', self.FILE)])
+        self.assertEqual((opened, err), (2, None))
+        self.assertEqual(s.calls, [self.OLD, self.NEW, self.TAB, self.BY_NAME])  # без чужой закупки, повторов и /223/…/documents.html
+
+    def test_raw_ampersand(self):
+        s = self.sess([self.TAB])  # «&noticeGuid=» без &amp;
+        links, _, _ = docs.collect_links(s, [self.OLD], time.time() + 60)
+        self.assertEqual((links, s.calls[2]), ([('Документация.docx', self.FILE)], self.TAB))
+
+    def test_extra_pages_capped(self):
+        tabs = [f'{self.TAB}&amp;p={i}' for i in range(10)]
+        s = self.sess(tabs)
+        docs.collect_links(s, [self.OLD], time.time() + 60)
+        self.assertEqual(len(s.calls), 2 + docs.EIS_EXTRA)
+
+    def test_card_failed_tab_by_name(self):
+        card = self.E + '/epz/order/notice/ea20/view/common-info.html?regNumber=1'
+        tab = card.replace('common-info', 'documents')
+        s = Sess({card: Resp(code=500, ctype='text/html'), tab: self.page(f'<a href="{self.FILE}">ТЗ</a>')})
+        links, opened, err = docs.collect_links(s, [card], time.time() + 60)
+        self.assertEqual((links, opened, err), ([('ТЗ', self.FILE)], 1, None))
+
+    def test_doc_links(self):
+        from bs4 import BeautifulSoup
+        from radar import klod
+        h = (self.FOOTER + f'<a href="{self.FILE}">ТЗ.docx</a><a href="/epz/help/manual.pdf">Руководство.pdf</a>'
+             '<a href="https://other.example/spec.xlsx">spec.xlsx</a>')
+        soup = BeautifulSoup(h, 'html.parser')
+        self.assertEqual([x[2] for x in klod.doc_links(soup, self.NEW)], [self.FILE, 'https://other.example/spec.xlsx'])
+        soup = BeautifulSoup(self.FOOTER + '<a href="/f/smeta.xlsx">Смета</a><a href="/rpt/a.xlsx">Отчёт</a>', 'html.parser')
+        self.assertEqual([x[2] for x in klod.doc_links(soup, PAGE)],  # не-ЕИС: свои ссылки, в том числе /rpt/, как раньше
+                         ['https://etp.example/f/smeta.xlsx', 'https://etp.example/rpt/a.xlsx'])
+
+
 class TRad(unittest.TestCase):
     URL = 'https://tender.lot-online.ru/procedure?procedureNumber=RAD1&lotNumber=2'
     API = 'https://tender.lot-online.ru/api-gateway/etp/procedure/RAD1/2'

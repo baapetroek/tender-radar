@@ -218,3 +218,11 @@ assert not k.host_paused('a.ru') and not k.host_paused('b.ru')  # старый �
 k.match('b:1', it('https://b.ru/1'))
 k.save()
 print('test_klod_budget: OK')
+
+# 6) ЕИС: карточка без ссылок на файлы (вложения на вкладке документов) — правило «30 проверок без ссылок» к ЕИС не применяется
+k6 = klod.Klod({'id': 'x'}, tempfile.mkdtemp(), None)
+st6 = {'runs': [[20, 0, 0, 0], [20, 0, 0, 0]], 'until': 0}
+assert not k6._judge('zakupki.gov.ru', st6, [[20, 0, 0, 0]]) and st6['until'] == 0
+st7 = {'runs': [[20, 0, 0, 0], [20, 0, 0, 0]], 'until': 0}
+assert k6._judge('lot.example', st7, [[20, 0, 0, 0]]) and st7['until'] > 0
+print('test_klod_budget ЕИС: OK')

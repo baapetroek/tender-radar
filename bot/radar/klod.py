@@ -172,17 +172,28 @@ DOC_PRIO = re.compile(r'тз|техническ|специфик|задани|о
 
 def doc_links(soup, url, exts=DOC_EXT):
     """Ссылки на файлы документации на странице закупки: [(приоритет, подпись, адрес)]; приоритет 0 — ТЗ, спецификации и т. п.
-    Общий сбор: глубокая проверка Клода (exts=DOC_EXT) и кнопка «Документация» на сайте (radar.docs, шире список расширений)."""
-    links = []
+    Общий сбор: глубокая проверка Клода (exts=DOC_EXT) и кнопка «Документация» на сайте (radar.docs, шире список расширений).
+    Общесайтовые ссылки ЕИС не берутся: отчёты /rpt/ (в подвале каждой страницы «Отчет о посещаемости» .xlsx), а на странице
+    ЕИС из ссылок на сам ЕИС — только вложения (sources.EIS_FILE)."""
+    from .sources import is_eis_url, EIS_FILE
+    links, eis_page = [], is_eis_url(url)
     for a in soup.find_all('a', href=True):
         h, label = a['href'], a.get_text(' ', strip=True)
         if any(x in (h.split('?')[0] + ' ' + label).lower() for x in exts):
-            links.append((0 if DOC_PRIO.search(label + ' ' + h) else 1, label or h, urljoin(url, h)))
+            full = urljoin(url, h)
+            if is_eis_url(full) and (urlparse(full).path.startswith('/rpt/') or eis_page and not EIS_FILE.search(full)):
+                continue
+            links.append((0 if DOC_PRIO.search(label + ' ' + h) else 1, label or h, full))
     return links
 
 
 MSK = datetime.timezone(datetime.timedelta(hours=3))
 ELECTRO_T = _n(r'электро|подстанц|энерг|кру|ксо|ктп')
+
+
+def _eis_host(host):
+    h = (host or '').lower().split(':')[0]
+    return h == 'zakupki.gov.ru' or h.endswith('.zakupki.gov.ru')
 
 
 def http_code(e):
@@ -291,7 +302,8 @@ class Klod:
             return False
         if checked >= self.HOST_MIN_CHECKS and empty == checked:
             why = f'{checked} проверок подряд — пустая страница или проверка браузера, без файлов'
-        elif checked >= self.HOST_MIN_PLAIN and docs == 0:
+        elif checked >= self.HOST_MIN_PLAIN and docs == 0 and not _eis_host(host):
+            # у карточки ЕИС вложения на вкладке документов, глубокая проверка её не открывает: «нет ссылок» — норма
             why = f'{checked} проверок без находок и без единой ссылки на файл'
         else:
             return False

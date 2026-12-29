@@ -16,7 +16,7 @@
 Готовый архив моложе CACHE_HOURS отдаётся повторно без скачивания; старше KEEP_DAYS — удаляется вместе с .json.
 В журнал (публичный) идут только числа и коды: ни номеров закупок, ни адресов."""
 import base64, hashlib, io, json, logging, os, queue, re, threading, time, zipfile
-from urllib.parse import parse_qs, urlencode, urlsplit
+from urllib.parse import parse_qs, urlencode, urljoin, urlsplit
 import requests
 
 from . import notify
@@ -32,6 +32,7 @@ SECONDS = 180            # на всё: страницы, файлы, запис
 CACHE_HOURS = 24
 KEEP_DAYS = 7
 PAUSE = 0.5              # между запросами к площадке, с
+EIS_EXTRA = 3            # ЕИС: не больше стольких дополнительных страниц (вкладка документов) на закупку
 RETRY_PAUSE = 60         # повторный запрос той же закупки после ошибки — не раньше, с
 CLEAN_EVERY = 86400
 IDS_MAX = 5
@@ -67,6 +68,35 @@ def _eis_docs_pages(url):
     if is_eis_url(url) and 'common-info.html' in url:
         return [url.replace('common-info.html', 'documents.html')]
     return []
+
+
+def _eis_numbers(url):
+    """Номер закупки из адреса ЕИС (regNumber или purchaseNoticeNumber)."""
+    try:
+        q = parse_qs(urlsplit(url).query)
+    except ValueError:
+        return set()
+    return set(q.get('regNumber', []) + q.get('purchaseNoticeNumber', []))
+
+
+def _eis_tabs(soup, url, asked):
+    """Вкладки документов на открытой странице ЕИС: …/documents.html с тем же номером закупки, что у неё.
+    url — адрес после переадресаций, asked — запрошенный. Адрес вкладки берётся со страницы: у 223-ФЗ заменой имени
+    страницы его не получить (нужны purchaseNoticeNumber и noticeGuid)."""
+    from .sources import is_eis_url
+    numbers = _eis_numbers(url) | _eis_numbers(asked)
+    if not numbers or not is_eis_url(url):
+        return []
+    out = []
+    for a in soup.find_all('a', href=True):
+        try:
+            u = urljoin(url, a['href']).split('#')[0]
+            path = urlsplit(u).path
+        except ValueError:
+            continue
+        if is_eis_url(u) and path.endswith('/documents.html') and numbers & _eis_numbers(u):
+            out.append(u)
+    return out
 
 
 def _rad_api(url):
@@ -144,10 +174,18 @@ def collect_links(sess, urls, until):
     from bs4 import BeautifulSoup
     from . import klod, sources
     found, seen, opened, err, rad_err = [], set(), 0, None, None
-    todo = []
-    for u in urls:
-        todo += [u] + _eis_docs_pages(u)
-    for u in dict.fromkeys(todo):
+    todo = list(dict.fromkeys(urls))
+    queued, extra = set(todo), 0
+
+    def add(pages):
+        nonlocal extra
+        for p in pages:
+            if p not in queued and extra < EIS_EXTRA:
+                queued.add(p)
+                todo.append(p)
+                extra += 1
+
+    for u in todo:  # список растёт по ходу: вкладки документов ЕИС
         if time.time() > until:
             err = err or 'net'
             break
@@ -164,11 +202,16 @@ def collect_links(sess, urls, until):
         time.sleep(PAUSE)
         if not f:
             err = e
+            add(_eis_docs_pages(u))  # карточка не открылась — вкладку документов всё же пробуем
             continue
         opened += 1
-        soup = BeautifulSoup(f['html'], 'html.parser')
+        # «&имя=» в адресе ссылки — не HTML-сущность (так читает браузер), а html.parser превращает «&noticeGuid=» в «¬iceGuid=»
+        text = re.sub(r'&(?=\w+=)', '&amp;', f['html'])
+        soup = BeautifulSoup(text, 'html.parser')
+        # сначала ссылки со страницы (настоящие), потом замена имени в адресе после переадресаций
+        add(_eis_tabs(soup, f['url'], u) + _eis_docs_pages(f['url']))
         links = klod.doc_links(soup, f['url'], EXTS)
-        links += [(0, x['name'] or x['url'], x['url']) for x in sources.eis_files(f['html'], f['url'])]
+        links += [(0, x['name'] or x['url'], x['url']) for x in sources.eis_files(text, f['url'])]
         for pr, label, href in sorted(links, key=lambda x: x[0]):
             href = href.split('#')[0]
             if href not in seen and href.startswith(('http://', 'https://')):
