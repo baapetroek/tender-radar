@@ -110,3 +110,14 @@ EXPECTED = [1, 4, 8, 4, 8, 2, 16, 16, 32, 64, 1088, 2, 0, 256, 16545, 64, 256, 3
 got = [sum(1 << i for i, t in enumerate(TITLES) if m(k, t)) for k in KW]
 assert got == EXPECTED, [(k, a, b) for k, a, b in zip(KW, got, EXPECTED) if a != b]
 print('OK')
+
+# сбой разбора одного слова не роняет Matcher: слово ищется буквально
+import radar.kwquery as _kq
+_orig = _kq.parse
+_kq.parse = lambda w: (_ for _ in ()).throw(KeyError(w))
+try:
+    from radar import matcher as _m
+    assert _m._keywords(['а+б']) == [('а+б', None)]
+finally:
+    _kq.parse = _orig
+print('test_kwquery: защита разбора OK')

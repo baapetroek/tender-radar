@@ -1,5 +1,5 @@
 """Сопоставление закупок с шаблонами (ключевые слова, заказчики, исключения, цена, регион)."""
-import re
+import logging, re
 from . import geo, kwquery, smart
 from .textmatch import phrase_in, tokens, stem as _tstem, tok_match
 
@@ -103,7 +103,15 @@ def _req_rx(w):
 
 def _keywords(words):
     """[(строка, разбор или None для обычного слова)]."""
-    return [(w, kwquery.parse(w)) for w in words]
+    out = []
+    for w in words:
+        try:
+            q = kwquery.parse(w)
+        except Exception as e:  # сбой разбора одного слова не должен останавливать прогон: слово ищется буквально
+            logging.getLogger('radar').warning('Ключевое слово не разобрано (%s), ищется буквально', type(e).__name__)
+            q = None
+        out.append((w, q))
+    return out
 
 
 def _generic(q):

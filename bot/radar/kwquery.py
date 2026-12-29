@@ -100,7 +100,7 @@ def _part(s, need, ban):
                 i += 1
             alts = [_term(s[k:i])]
         else:  # обычный текст; скобки без «|» берём целиком
-            end = pair[i] + 1 if s[i] == '(' else i + 1
+            end = pair.get(i, i) + 1 if s[i] == '(' else i + 1
             text += s[i:end]
             i = end
             continue
