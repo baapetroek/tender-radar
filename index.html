@@ -67,6 +67,7 @@ a{color:var(--blueink)}
 .tab[data-tab=skip]::before{-webkit-mask-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='9'/%3E%3Cpath d='M6 6l12 12'/%3E%3C/svg%3E");mask-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='9'/%3E%3Cpath d='M6 6l12 12'/%3E%3C/svg%3E")}
 .tab[data-tab=all]::before{-webkit-mask-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01'/%3E%3C/svg%3E");mask-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01'/%3E%3C/svg%3E")}
 .tchips{display:flex;flex-direction:column;gap:1px}
+.also{font-size:12px;color:var(--faint);align-self:center}
 .tchip{display:flex;align-items:stretch;border-radius:8px;position:relative}
 .tchip:hover{background:var(--soft)}
 .tchip button{background:none;border:0;color:inherit;min-height:34px;font-size:14px;display:flex;gap:9px;align-items:center;text-align:left}
@@ -527,6 +528,8 @@ button.stat[data-q=all][aria-pressed=true]{box-shadow:none;border-color:var(--li
       <label class="enum">Подача не раньше чем через, дней<input type="number" id="fLead" min="0" placeholder="0"></label></div></div></div>
    <div class="esec"><div class="er"><div class="el">Состояние</div><div class="ec"><label class="eck"><input type="checkbox" id="fOn" checked> Активен</label></div></div></div>
    <details class="esec emore" id="edMore"><summary>Дополнительно</summary>
+    <div class="er"><label class="el" for="fOrd">Порядок</label><div class="ec"><input type="number" id="fOrd" step="any" placeholder="после основных" aria-describedby="ordHelp"><p class="ehelp" id="ordHelp">Закупка показывается только в одном шаблоне — с наименьшим номером из подошедших.</p></div></div>
+    <div class="er"><label class="el" for="fTkind">Тип</label><div class="ec"><select id="fTkind"><option value="any">Любые</option><option value="supply">Только поставки</option><option value="works">Только работы</option><option value="frame">Рамочные процедуры</option><option value="byframe">По действующим рамкам</option></select></div></div>
     <div class="er"><label class="el" for="fReq">Обязательные слова</label><div class="ec"><textarea id="fReq" placeholder="щит*, КРУ" aria-describedby="reqHelp"></textarea><p class="ehelp" id="reqHelp">Хотя бы одно из них должно быть в названии. Через запятую или с новой строки; звёздочка — начало слова.</p></div></div>
     <div class="er"><label class="el" for="fKurl">Шаблон в Контуре</label><div class="ec"><input type="text" id="fKurl" placeholder="https://zakupki.kontur.ru/grid/templates?templates=…"></div></div>
     <div class="er"><label class="el" for="fKeep">Правила: что сохранять</label><div class="ec"><textarea id="fKeep"></textarea></div></div>
@@ -642,6 +645,27 @@ function fmtDl(iso){const t=new Date(iso);if(isNaN(t))return"";return t.toLocale
 function lawGroup(l){l=String(l||"");if(l.includes("44"))return"44-ФЗ";if(l.includes("223"))return"223-ФЗ";if(/коммер/i.test(l))return"Коммерческие";return"Другие"}
 function tplById(id){return tpls.find(t=>t.id===id)}
 function eff(t){if(!t||!t.inheritFrom)return t;const b=tplById(t.inheritFrom);if(!b||b.inheritFrom)return t;const r={...b,...t,id:t.id};if(t.custDropInn)r.customers=(r.customers||[]).filter(c=>!t.custDropInn.includes(c.inn));return r}
+/*tpl-order*/
+/* закупка показывается ровно в одном шаблоне — первом по порядку (то же самое у робота: bot/radar/matcher.py) */
+const TPL_DEF={"по действ. рамкам":[1,"byframe"],"рамки":[2,"frame"],"поставка лэ урал":[3,"any"],"поставки лэ урал":[3,"any"],"поставки ээ":[4,"supply"],"все по заказчику":[5,"any"],"работы сз":[6,"works"],"дилерство":[7,"supply"],"газпром":[8,"any"],"гк автодор":[9,"any"],"цод и электрооборудование сз":[10,"any"]};
+const UNKNOWN_ORDER=7.5; // не из таблицы и без order — после 1–7, перед 8–10
+const tplNorm=n=>String(n||"").toLowerCase().replace(/ё/g,"е").replace(/[\/\s]+/g," ").trim();
+const tplDef=n=>TPL_DEF[tplNorm(n)]||[UNKNOWN_ORDER,"any"];
+const tplOrder=t=>typeof t.order==="number"&&isFinite(t.order)?t.order:tplDef(t.name)[0];
+const withBase=(t,a)=>{const b=t.inheritFrom&&a.find(x=>x.id===t.inheritFrom);return b&&!b.inheritFrom?{...b,...t}:t};
+function sortTpls(a){return a.map((t,i)=>[tplOrder(withBase(t,a)),i,t]).sort((x,y)=>x[0]-y[0]||x[1]-y[1]).map(x=>x[2])}
+/* действующие шаблоны закупки по порядку: первый — основной, остальные — «также» */
+function tplHits(x,a){const ids=x.templateIds||[];return sortTpls(a).filter(t=>{const b=withBase(t,a);return ids.includes(t.id)&&b.on!==false&&b.group!=="test"})}
+/* выключенные и тестовые шаблоны первенства не имеют: показывают все свои закупки */
+const tplIdle=(t,a)=>{const b=withBase(t,a);return b.on===false||b.group==="test"};
+/* в каких шаблонах боковой панели считается закупка */
+function tplListed(x,a){const ids=x.templateIds||[],main=tplHits(x,a)[0];return a.filter(t=>tplIdle(t,a)?ids.includes(t.id):t===main).map(t=>t.id)}
+/* поля «Порядок» и «Тип» редактора: что показать и что записать (пишется только отличие от значения по названию) */
+const tplShown=(v,name)=>[typeof v.order==="number"?String(v.order):String(TPL_DEF[tplNorm(name)]?.[0]??""),v.kind||tplDef(name)[1]];
+function tplFields(t,ord,kind,init){const def=tplDef(t.name);
+ if(ord!==""&&Number(ord)!==def[0])t.order=Number(ord);else if(ord!==init[0])delete t.order;
+ if(kind!==def[1])t.kind=kind;else if(kind!==init[1])delete t.kind}
+/*tpl-order-end*/
 /* поиск по основе слова и с опечаткой в одну букву (тот же алгоритм, что у робота: bot/radar/textmatch.py) */
 const TK=s=>String(s||"").toLowerCase().replace(/ё/g,"е").match(/[0-9a-zа-я]+/g)||[];
 const STM=w=>w.length<=5||!/^[а-я]+$/.test(w)?w:(w.length>7?w.slice(0,Math.max(5,w.length-2)):w.slice(0,w.length-1));
@@ -690,13 +714,13 @@ function tplCard(t,i,cnt){
 let showTests=false;
 function renderTpls(){
  $("sTpl").textContent=tpls.filter(t=>t.on!==false).length;
- const cnt={},unc={};for(const x of tenders){if(daysLeft(x.deadline)<0||excluded(x))continue;for(const id of x.templateIds||[]){cnt[id]=(cnt[id]||0)+1;if(!seen.has(x.id))unc[id]=(unc[id]||0)+1}}
+ const cnt={},unc={};for(const x of tenders){if(daysLeft(x.deadline)<0||excluded(x))continue;for(const id of tplListed(x,tpls)){cnt[id]=(cnt[id]||0)+1;if(!seen.has(x.id))unc[id]=(unc[id]||0)+1}}
  const ft=$("fTpl").value;
  const chip=(t,i)=>`<span class="tchip${ft===t.id?" on":""}${t.on===false?" off":""}"><button class="f" data-f="${esc(t.id)}" title="${esc(t.name)}: показать закупки (${cnt[t.id]||0}${unc[t.id]?", новых "+unc[t.id]:""})"><i style="background:${COLORS[i%COLORS.length]}"></i><span class="n">${esc(t.name)}</span>${unc[t.id]?`<b class="new" title="Новых: ${unc[t.id]} из ${cnt[t.id]||0}. Нажмите, чтобы показать только новые">+${unc[t.id]}</b>`:`<b${cnt[t.id]?"":" class=\"zero\""}>${cnt[t.id]||0}</b>`}</button><button class="dots" data-edit="${esc(t.id)}" aria-label="Настройки шаблона ${esc(t.name)}" title="Настройки шаблона">⋯</button></span>`;
- const list=tpls.map((t,i)=>[t,i]);const main=list.filter(([t])=>(t.group||"main")!=="test"),test=list.filter(([t])=>t.group==="test");
+ const list=sortTpls(tpls).map(t=>[t,tpls.indexOf(t)]);const main=list.filter(([t])=>(t.group||"main")!=="test"),test=list.filter(([t])=>t.group==="test");
  $("tplList").innerHTML=tpls.length?`<span class="tchip all${ft?"":" on"}"><button class="f" data-f=""><i></i><span class="n">Все шаблоны</span></button></span>`+main.map(([t,i])=>chip(t,i)).join("")+
   (test.length?(showTests?test.map(([t,i])=>chip(t,i)).join(""):"")+`<span class="tchip more"><button class="f" data-tests="1"><span class="n">${showTests?"Скрыть тестовые":"Тестовые ("+test.length+")"}</span></button></span>`:""):`<span class="note">Шаблонов пока нет.</span>`;
- const sel=$("fTpl"),v=sel.value;sel.innerHTML=`<option value="">Все шаблоны</option>`+tpls.map(t=>`<option value="${esc(t.id)}">${esc(t.name)}</option>`).join("");sel.value=v;
+ const sel=$("fTpl"),v=sel.value;sel.innerHTML=`<option value="">Все шаблоны</option>`+sortTpls(tpls).map(t=>`<option value="${esc(t.id)}">${esc(t.name)}</option>`).join("");sel.value=v;
 }
 let hotOnly=false;
 function perRange(){const f=$("fFrom").value,to=$("fTo").value;return{from:f?new Date(f+"T00:00:00").getTime():null,to:to?new Date(to+"T23:59:59.999").getTime():null}}
@@ -714,7 +738,7 @@ function filtered(o={}){
   if(tab==="active"&&isHidden(t))return false;
   if(tab==="results"&&!isTracked(t))return false;
   if(tab!=="active"&&tab!=="all"&&tab!=="results"&&(t.status||"new")!==tab)return false;
-  if(ft&&!(t.templateIds||[]).includes(ft))return false;
+  if(ft&&!tplListed(t,tpls).includes(ft))return false;
   if(fp&&(t.etp||t.platform)!==fp)return false;
   if(fr&&(fr==="none"?!!t.geo:(!t.geo||t.geo.rg!==fr)))return false;
   if(fl&&lawGroup(t.law)!==fl)return false;
@@ -854,7 +878,8 @@ function resultBox(t,L){
 }
 function row(t){
  const dl=daysLeft(t.deadline),st=t.status||"new";
- const tags=(t.templateIds||[]).map(id=>{const i=tpls.findIndex(x=>x.id===id);return i<0?"":`<span class="flag" style="--c:${COLORS[i%COLORS.length]}">${esc(tpls[i].name)}</span>`}).join("");
+ const [main,...also]=tplHits(t,tpls);
+ const tags=main?`<span class="flag" style="--c:${COLORS[tpls.indexOf(main)%COLORS.length]}">${esc(main.name)}</span>`+(also.length?`<span class="also">также: ${esc(also.map(x=>x.name).join(", "))}</span>`:""):"";
  const num=String(t.number||"");const isGov=/^\d{11,19}$/.test(num);
  const eis=isGov?"https://zakupki.gov.ru/epz/order/extendedsearch/results.html?searchString="+encodeURIComponent(num):"";
  const kont=okUrl(t.url)||(isGov?"https://zakupki.kontur.ru/"+num:"");
@@ -913,7 +938,13 @@ function custBoxes(show){
  for(const [box,inp] of [["boxCin","fCin"],["boxCex","fCex"]])$(box).hidden=!$(inp).value.trim()&&show!==box&&(!show||$(box).hidden);
  $("custNone").hidden=!$("form").classList.contains("ro")||!$("boxCin").hidden||!$("boxCex").hidden;
 }
-let edInit={};
+let edInit={},ordTouched=false,kindTouched=false;
+$("fOrd").addEventListener("input",()=>ordTouched=true);
+$("fTkind").addEventListener("change",()=>kindTouched=true);
+$("fName").addEventListener("input",()=>{ // без своих order/kind показываются значения по новому названию
+ const [o,k]=tplShown(editing||{},$("fName").value);
+ if(!ordTouched&&typeof editing?.order!=="number")$("fOrd").value=edInit.fOrd=o;
+ if(!kindTouched&&!editing?.kind)$("fTkind").value=edInit.fTkind=k});
 function openEd(t){
  const ro=!canEdit();editing=t||null;$("dTitle").textContent=ro?(t?.name||"Шаблон"):(t?"Изменить шаблон":"Новый шаблон");$("dDel").hidden=!t||ro;$("dDup").hidden=!t||ro;$("dEis").hidden=!t;$("dSave").hidden=ro;$("dCancel").textContent=ro?"Закрыть":"Отменить";$("form").classList.toggle("ro",ro);
  $("dDel").dataset.sure="";$("dDel").textContent="Удалить шаблон";$("exSug").innerHTML="";
@@ -926,7 +957,8 @@ function openEd(t){
  $("fInd").value=(v.industries||[]).join("\n");$("fKurl").value=v.konturUrl||"";$("fKeep").value=v.keepRules||"";$("fDrop").value=v.dropRules||"";$("fGrp").value=v.group||"main";
  $("fRegions").value=(v.regions||[]).join(", ");$("fMin").value=v.priceMin||"";$("fMax").value=v.priceMax||"";$("fDays").value=v.days||"";$("fLead").value=v.lead||"";
  $("fCin").value=(v.customers||[]).map(c=>(c.inn?c.inn+" ":"")+c.name).join("\n");$("fCex").value=(v.custEx||[]).join(", ");$("fExact").checked=!!v.exact;$("fDocs").checked=!!v.docs;$("fOn").checked=v.on!==false;$("fNote").value=v.note||"";
- edInit={fKw:$("fKw").value,fEx:$("fEx").value,fReq:$("fReq").value};
+ [$("fOrd").value,$("fTkind").value]=tplShown(v,v.name);ordTouched=kindTouched=false;
+ edInit={fKw:$("fKw").value,fEx:$("fEx").value,fReq:$("fReq").value,fOrd:$("fOrd").value,fTkind:$("fTkind").value};
  regChips();custBoxes();$("edMore").open=false;
  $("ov").hidden=false;$("edBody").scrollTop=0;if(!ro)$("fName").focus();else if(!live)toast("Чтобы править шаблоны, "+needSync());
 }
@@ -947,6 +979,7 @@ $("form").addEventListener("submit",async e=>{
   customers:cust,custEx:csv($("fCex").value),methods:meth.length===METHODS.length?[]:meth,industries:lines($("fInd").value),konturUrl:$("fKurl").value.trim(),keepRules:$("fKeep").value.trim(),dropRules:$("fDrop").value.trim(),group:$("fGrp").value,exact:$("fExact").checked,docs:$("fDocs").checked,on:$("fOn").checked,note:$("fNote").value.trim(),
   createdAt:editing?.createdAt||new Date().toISOString()};
  delete t.inheritFrom;delete t.custDropInn;
+ tplFields(t,$("fOrd").value,$("fTkind").value,[edInit.fOrd,edInit.fTkind]);
  if(req.length||editing?.requireAny)t.requireAny=req;
  $("ov").hidden=true;await saveTpl(t);toast("Шаблон сохранён");
 });
@@ -1072,13 +1105,13 @@ function renderCard(){
  if(!t){box.innerHTML=`<h4>Карточка закупки</h4><p class="hint">Нажмите на закупку в списке (не на ссылку) — здесь появятся все данные, пометка, заметка и протоколы.</p>`;return}
  const st=t.status||"new",L=lab(st),dl=daysLeft(t.deadline),num=String(t.number||""),isGov=/^\d{11,19}$/.test(num);
  const hasPrice=t.price!=null&&t.price!==""&&isFinite(Number(t.price));
- const tpl=(t.templateIds||[]).map(id=>(tpls.find(x=>x.id===id)||{}).name).filter(Boolean);
+ const [main,...also]=tplHits(t,tpls).map(x=>x.name);
  const d=iso=>Date.parse(iso)?new Date(iso).toLocaleDateString("ru-RU",{timeZone:"Europe/Moscow"}):"";
  const F=[["Номер",num?"№ "+esc(num):""],["Площадка",esc(t.etp||t.platform||"")],["Тип торгов",esc(t.law||"")],["Способ",esc(t.method||"")],
   ["Цена",hasPrice?money(t.price,t.currency)+(t.priceRub&&t.currency&&t.currency!=="RUB"?" (≈ "+money(t.priceRub)+")":""):"не указана"],
   ["Подача до",t.deadline?esc(fmtDl(t.deadline))+(dl!=null?` <span class="hint">(${dl<0?"завершена":Math.floor(dl)===0?"меньше суток":"через "+Math.floor(dl)+" "+plural(Math.floor(dl),["день","дня","дней"])})</span>`:""):""],
   ["Объявлена",d(t.published)],["В радаре с",d(t.foundAt)],["Регион",esc(t.geo?[t.geo.region,t.geo.city].filter(Boolean).join(", "):(t.region||""))],["Адрес",t.geo&&t.geo.addr?esc(t.geo.addr)+' <span class="hint">(на карте — по адресу)</span>':""],
-  ["ИНН заказчика",esc(t.inn||"")],["Шаблоны",esc(tpl.join(", "))],["Аванс",esc(t.advance||"")]].filter(x=>x[1]);
+  ["ИНН заказчика",esc(t.inn||"")],["Шаблон",main?esc(main)+(also.length?` <span class="also">также: ${esc(also.join(", "))}</span>`:""):""],["Аванс",esc(t.advance||"")]].filter(x=>x[1]);
  const u=okUrl(t.url),eis=isGov?"https://zakupki.gov.ru/epz/order/extendedsearch/results.html?searchString="+encodeURIComponent(num):"";
  box.innerHTML=`<h4>Карточка закупки</h4><h3>${u?`<a href="${esc(u)}" target="_blank" rel="noopener">${esc(t.title)}</a>`:esc(t.title)}</h3>
  <div class="cc">${esc(t.customer||"Заказчик не указан")}</div>
@@ -1338,7 +1371,7 @@ const KK="radar-key-v1";
 async function keyFromPw(pw){const k=await crypto.subtle.importKey("raw",new TextEncoder().encode(pw),"PBKDF2",false,["deriveKey"]);
  return crypto.subtle.deriveKey({name:"PBKDF2",salt:b64(enc.salt),iterations:enc.iter,hash:"SHA-256"},k,{name:"AES-GCM",length:256},true,["encrypt","decrypt"])}
 async function openWith(key){const pt=await crypto.subtle.decrypt({name:"AES-GCM",iv:b64(enc.iv)},key,b64(enc.ct));return JSON.parse(new TextDecoder().decode(pt))}
-function apply(d){snap=d;base=d.tenders||[];meta={...(d.meta||{})};if(!live){tpls=(d.templates||[]).sort((a,b)=>String(a.createdAt).localeCompare(String(b.createdAt)));$("mode").hidden=false;$("logout").hidden=false}
+function apply(d){snap=d;base=d.tenders||[];meta={...(d.meta||{})};if(!live){tpls=d.templates||[];$("mode").hidden=false;$("logout").hidden=false}
  $("ovLogin").hidden=true;rebuild();renderAll();showAdd();ghPull();loadTpls()}
 async function tryStored(){let raw=null;try{raw=localStorage.getItem(KK)||sessionStorage.getItem(KK)}catch{}
  if(!raw)return false;try{const st=JSON.parse(raw);if(st.salt!==enc.salt||st.iter!==enc.iter||!(st.exp>Date.now())){localStorage.removeItem(KK);sessionStorage.removeItem(KK);return false}const key=await crypto.subtle.importKey("raw",b64(st.k),{name:"AES-GCM"},true,["encrypt","decrypt"]);
@@ -1450,7 +1483,7 @@ async function pushTpls(retry){
  catch{toast("Нет связи с GitHub — шаблон сохранён только в этом браузере")}finally{tplBusy=false}}
 async function loadTpls(){ // актуальные шаблоны (правки с сайта новее, чем в data.enc.json)
  if(live||!aesKey)return;
- try{const x=await getEnc("templates.enc.json",!!ghTok);if(x&&Array.isArray(x.templates)&&x.templates.length){tpls=x.templates.sort((a,b)=>String(a.createdAt).localeCompare(String(b.createdAt)));rebuild();renderAll()}}catch{}}
+ try{const x=await getEnc("templates.enc.json",!!ghTok);if(x&&Array.isArray(x.templates)&&x.templates.length){tpls=x.templates;rebuild();renderAll()}}catch{}}
 function syncNote(t){const el=$("syncWarn");if(el){el.textContent=t;el.hidden=!t}}
 const LCOL=["#1f4fe0","#c27400","#13804b","#7a3fe0","#0b8597","#d0342c","#8d99a6"];
 let lbDraft=[];

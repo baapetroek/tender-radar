@@ -76,21 +76,22 @@ data = {'tenders': [
 assert [t['number'] for t in daily.select(data, templates, state, NOW)] == ['A', 'NOTPL', 'TRK', 'B']
 raw, cap, ids = daily.build(data, templates, state, NOW)
 assert ids == {'x-A', 'x-NOTPL', 'x-TRK', 'x-B'}
-assert cap == 'Новые с последней выгрузки (4), по шаблонам: Дилерство / Клод — 2, Рамки — 2, Без шаблона — 1', cap
+assert cap == 'Новые с последней выгрузки (4), по шаблонам: Рамки — 2, Дилерство / Клод — 1, Без шаблона — 1', cap
 sheets, z = book(raw)
-assert list(sheets) == ['Дилерство Клод', 'Рамки', 'Без шаблона'], list(sheets)
+assert list(sheets) == ['Рамки', 'Дилерство Клод', 'Без шаблона'], list(sheets)
 assert [r[0] for r in sheets['Без шаблона'][0][1:]] == ['NOTPL']
 r1, root = sheets['Дилерство Клод']
-assert r1[0] == list(daily.HEADERS) and [r[0] for r in r1[1:]] == ['A', 'TRK']
+assert r1[0] == list(daily.HEADERS) and [r[0] for r in r1[1:]] == ['TRK']  # A — только на листе основного
 assert [r[0] for r in sheets['Рамки'][0][1:]] == ['A', 'B']
 a, b = sheets['Рамки'][0][1:]
 assert a[1] == '=1+1 <&> _x005F_x0041_' and a[2] == '+ООО' and a[3] == 'Мурманская область' and a[4] == '1500000.5'
 assert a[5] == '20.01.2027 10:00' and a[6] == 'ТЭК-Торг' and a[7] == 'Рамочный договор, Предварительный отбор'
 assert a[8] == '26.12.2026 10:00' and b[4] == '100 USD' and b[7] == 'По отбору' and b[9] == 'javascript:alert(1)'
-assert root.find('.//m:pane', NS).get('state') == 'frozen' and root.find('m:autoFilter', NS).get('ref') == 'A1:J3'
+assert root.find('.//m:pane', NS).get('state') == 'frozen' and root.find('m:autoFilter', NS).get('ref') == 'A1:J2'
+root = sheets['Рамки'][1]
 price = root.find('.//m:c[@r="E2"]', NS)
 assert price.get('t') is None and price.get('s') == '3'
-rels = z.read('xl/worksheets/_rels/sheet2.xml.rels').decode()
+rels = z.read('xl/worksheets/_rels/sheet1.xml.rels').decode()
 assert 'https://etp.ru/a?x=1&amp;y=2' in rels and 'javascript' not in rels
 
 assert len(daily.caption(5, [('Ш' * 100, [1])] * 30).encode('utf-16-le')) // 2 <= 1024

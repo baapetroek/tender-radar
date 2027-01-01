@@ -6,15 +6,15 @@
 Первый запуск (файла нет) — только за 24 часа; раньше начала учёта выгрузка и потом не заглядывает.
 Берутся те, что сайт показывает во вкладке актуальных: подача не закончилась
 (отслеживаемые — всегда), без скрывающей пометки («Не подходит») и без слов-исключений шаблонов.
-Файл .xlsx: по листу на каждый шаблон с новыми закупками; закупка нескольких шаблонов — на каждом из них.
-Закупки, чьих шаблонов больше нет, — на листе «Без шаблона».
+Файл .xlsx: по листу на каждый шаблон с новыми закупками; закупка нескольких шаблонов — только на листе основного
+(первого по порядку, matcher.primary). Закупки без действующих шаблонов — на листе «Без шаблона».
 В журнал — только счётчики.
 """
 import datetime, json, logging, math, os
 
 from . import notify, paths, tgbot, xlsx
 from .kontur_sheet import _dt
-from .matcher import resolve
+from .matcher import ordered, primary, resolve
 from .sheet import _msk
 from .textmatch import phrase_in
 
@@ -118,16 +118,13 @@ def row(t):
 
 
 def group(tenders, templates):
-    """[(название шаблона, закупки)] в порядке шаблонов; шаблоны без новых закупок пропускаются."""
-    out = []
-    for tpl in templates:
-        ts = [t for t in tenders if tpl.get('id') in (t.get('templateIds') or [])]
-        if ts:
-            out.append((tpl.get('name') or tpl.get('id'), ts))
-    known = {t.get('id') for t in templates}
-    orphans = [t for t in tenders if not known & set(t.get('templateIds') or [])]
-    if orphans:
-        out.append((NO_TEMPLATE, orphans))
+    """[(название шаблона, закупки)] в порядке первенства шаблонов; каждая закупка — только в основном шаблоне."""
+    by = {}
+    for t in tenders:
+        by.setdefault(primary(t.get('templateIds'), templates)[0], []).append(t)
+    out = [(tpl.get('name') or tpl['id'], by[tpl['id']]) for tpl in ordered(templates) if tpl['id'] in by]
+    if None in by:
+        out.append((NO_TEMPLATE, by[None]))
     return out
 
 

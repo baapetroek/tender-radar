@@ -712,7 +712,8 @@ assert B.result_plan(old_t, {**r_nofile, 'protocols': [P(U1, fileErr='size')]}, 
 assert B.result_plan(old_t, {**r_nofile, 'protocols': [P(U1, fileErr='html', fileTries=4)]}, NOW) == 'old'
 assert B.result_plan(old_t, {}, NOW) == 'old'
 assert B.result_plan({**old_t, 'deadline': '2026-12-01T00:00:00Z'}, r_nofile, NOW) == 'full'
-assert B.result_plan({**old_t, 'deadline': '2027-01-01T00:00:00Z'}, r_nofile, NOW) == 'open'
+future = (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(days=30)).strftime('%Y-%m-%dT%H:%M:%SZ')  # «открыта» считается по настоящему времени
+assert B.result_plan({**old_t, 'deadline': future}, r_nofile, NOW) == 'open'
 assert B.result_plan({**old_t, 'deadline': None}, r_nofile, NOW) == 'open'
 assert B.result_plan({**old_t, 'deadline': '2026-12-01T00:00:00Z'}, {**r_nofile, 'checkedAt': '2026-12-22T10:00:00Z'}, NOW) == 'recent'
 with mock.patch.object(B.S, 'DISABLED', {'ЕИС'}):

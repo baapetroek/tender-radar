@@ -18,7 +18,7 @@ import requests
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))  # realpath: код живёт в releases/<версия>, указатель code переключается без остановки прогона
 from radar.crypto import decrypt_file, decrypt_obj, encrypt_obj, file_salt
 from radar import notify, diag, tgbot, sheet, archive, paths
-from radar.matcher import Matcher, derive_queries
+from radar.matcher import Matcher, derive_queries, marks
 from radar.klod import Klod
 from radar import klod as klod_mod, smart
 from radar.similar import Similar
@@ -235,6 +235,19 @@ def frame_links(raw_by_platform):
     return out
 
 
+def match_record(platform, it, links, pq, frames, old_by_id):
+    """Запись площадки для сопоставления с шаблонами: у записи ЕИС метки prequal и frame берутся по тем же правилам, что в
+    relink_eis (с записей площадок по номеру ЕИС или из прошлого прогона) — иначе рамочные шаблоны её не увидят."""
+    if platform != 'ЕИС':
+        return it
+    num = str(it.get('n') or '').strip()
+    prequal, frame = marks(it)
+    old = (old_by_id or {}).get(make_id(platform, num)) or {}
+    frame = bool(frame or num in frames or (num not in links and old.get('frame')))
+    prequal = prequal or pq.get(num) or ('' if num in links else old.get('prequal') or '')
+    return {**it, 'prequal': '' if frame and prequal == 'pq' else prequal, 'frame': frame}
+
+
 def relink_eis(fresh, links, old_by_id=None, pq=None, frames=None):
     """Записи ЕИС (platform и id остаются прежними — на них держатся пометки, carry_over и dedupe): основная ссылка url — на площадку
     проведения, её название — в etp, ссылка на ЕИС — в eisUrl. Номера нет в карте, но в прошлом прогоне ссылка уже была на площадку
@@ -372,9 +385,26 @@ def stale_no_deadline(pub):
     return dt < datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=NO_DEADLINE_DAYS)
 
 
+MARKED_NO_DEADLINE_DAYS = 60
+
+
+def marked_current(t):
+    """Закупку с пометкой ещё держать: подача не закончилась; без срока подачи — найдена не раньше MARKED_NO_DEADLINE_DAYS назад."""
+    if t.get('deadline'):
+        return S.is_open(t['deadline'])
+    try:
+        found = datetime.datetime.fromisoformat(str(t.get('foundAt')).replace('Z', '+00:00'))
+    except ValueError:
+        return False
+    if found.tzinfo is None:
+        found = found.replace(tzinfo=S.MSK)
+    return found > datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=MARKED_NO_DEADLINE_DAYS)
+
+
 def carry_over(old_tenders, fresh, ok, partial, tracked=(), marked=()):
     """Перенос прежних закупок в fresh: площадка не ответила или собрала не всё — её закупки, ещё актуальные, сохраняются;
-    отслеживаемые — всегда. Отключённые площадки (S.DISABLED) не опрашиваются, поэтому «не ответившими» не считаются:
+    отслеживаемые — всегда; с пометкой или заметкой (marked) — пока подача не закончилась (без срока подачи — MARKED_NO_DEADLINE_DAYS
+    с foundAt), даже если закупка больше не проходит ни в один шаблон. Отключённые площадки (S.DISABLED) не опрашиваются, поэтому «не ответившими» не считаются:
     их прежние закупки без пометок убираются, с пометкой — живут до срока подачи (+KEEP_DAYS_AFTER_DEADLINE),
     отслеживаемые — как раньше. Возвращает (сохранено, отброшено не из России, убрано с отключённых)."""
     kept = foreign = off_dropped = 0
@@ -385,7 +415,8 @@ def carry_over(old_tenders, fresh, ok, partial, tracked=(), marked=()):
         if t.get('platform') in S.DISABLED and t['id'] not in tracked and t['id'] not in marked:
             off_dropped += 1  # их берём через ЕИС
             continue
-        if t['id'] not in fresh and (t['id'] in tracked or ((t.get('platform') not in ok or t.get('platform') in partial) and still_relevant(t))):
+        if t['id'] not in fresh and (t['id'] in tracked or (t['id'] in marked and marked_current(t))
+                                     or ((t.get('platform') not in ok or t.get('platform') in partial) and still_relevant(t))):
             fresh[t['id']] = t
             kept += 1
     return kept, foreign, off_dropped
@@ -1189,7 +1220,7 @@ def run(a, slug, logfile=None):
             if foreign_reason(it):
                 foreign += 1
                 continue
-            sc = matcher.match_scored(it)
+            sc = matcher.match_scored(match_record(name, it, links, pq_links, fr_links, old_by_id))
             why = ''
             if klod:
                 okk, why, ks = klod.match(name + ':' + str(it.get('n')), it)

@@ -11,6 +11,7 @@
 import base64, datetime, json, logging, os, re, time
 
 from . import notify
+from .matcher import template_label
 
 log = logging.getLogger('radar')
 MSK = datetime.timezone(datetime.timedelta(hours=3))
@@ -45,10 +46,9 @@ def _dt(v):
 
 def radar_items(data, now=None, hours=HOURS):
     """Закупки радара с foundAt за последние hours часов, без дублей по номеру (и номеру ЕИС).
-    Шаблон радара — имена templateIds; без шаблона — вид (kind)."""
+    Шаблон радара — основной, «(также: …)» — остальные; без шаблона — вид (kind)."""
     now = now or datetime.datetime.now(datetime.timezone.utc)
     since = now - datetime.timedelta(hours=hours)
-    names = {t.get('id'): t.get('name', '') for t in data.get('templates', [])}
     out, seen = [], set()
     for t in data.get('tenders', []):
         found = _dt(t.get('foundAt'))
@@ -59,7 +59,7 @@ def radar_items(data, now=None, hours=HOURS):
         if keys & seen:
             continue
         seen |= keys
-        tpl = ', '.join(n for n in (names.get(i) or i for i in t.get('templateIds') or []) if n)
+        tpl = template_label(t.get('templateIds'), data.get('templates', []))
         if not tpl:
             tpl = ('вид: ' + t['kind']) if t.get('kind') else 'без шаблона'
         pub = _dt(t.get('published'))

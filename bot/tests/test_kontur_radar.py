@@ -26,7 +26,7 @@ data = {'templates': [{'id': 't1', 'name': 'Дилерство'}, {'id': 't2', '
 ]}
 items = K.radar_items(data, NOW)
 assert [i['number'] for i in items] == ['32615432123', 'TEK-2'], items
-assert items[0]['template'] == 'Дилерство, Рамки' and items[0]['published'] == '19.12.2026' and items[0]['etp'] == 'ЕИС'
+assert items[0]['template'] == 'Рамки (также: Дилерство)' and items[0]['published'] == '19.12.2026' and items[0]['etp'] == 'ЕИС'
 assert items[1]['template'] == 'вид: поставка' and items[1]['eis'] == '32699999999'
 
 # запись в закрытый TG_REPO (как sheet.py): без TG_REPO — пропуск; в журнал только число

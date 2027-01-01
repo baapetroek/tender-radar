@@ -6,6 +6,7 @@
 """
 import base64, datetime, json, logging, os
 from . import notify
+from .matcher import template_label
 
 log = logging.getLogger('radar')
 MSK = datetime.timezone(datetime.timedelta(hours=3))
@@ -26,7 +27,6 @@ def _msk(iso, with_time=True):
 def rows(data, labels=None):
     """Актуальные закупки (подача не закончилась) в виде плоских записей для таблицы."""
     now = datetime.datetime.now(datetime.timezone.utc)
-    names = {t['id']: t.get('name', '') for t in data.get('templates', [])}
     out = []
     for t in data.get('tenders', []):
         dl = t.get('deadline')
@@ -46,7 +46,7 @@ def rows(data, labels=None):
             'law': t.get('law') or '', 'method': t.get('method') or '', 'platform': t.get('etp') or t.get('platform') or '',
             'region': g.get('region') or t.get('region') or '', 'city': g.get('city') or '', 'address': g.get('addr') or '',
             'published': _msk(t.get('published'), False), 'deadline': _msk(dl), 'url': t.get('url') or '',
-            'templates': ', '.join(n for n in (names.get(i, i) for i in t.get('templateIds') or []) if n),
+            'templates': template_label(t.get('templateIds'), data.get('templates', [])),
             'found': _msk(t.get('foundAt'), False),
             'prequal': ', '.join(x for x in ({'by': 'по отбору', 'pq': 'предварительный отбор'}.get(t.get('prequal'), ''),
                                              'рамочный договор' if t.get('frame') else '') if x)})
