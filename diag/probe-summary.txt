@@ -1,7 +1,7 @@
 Росэлторг      HTTP 200    541766 байт
 Сбербанк-АСТ   HTTP 404       556 байт
 РТС-тендер     HTTP 200      4797 байт
-ЭТП ГПБ        HTTP 200    888374 байт
-ЕИС            HTTP 434     42971 байт
-РусГидро       НЕДОСТУПНО: ConnectTimeout: HTTPSConnectionPool(host='zakupki.rushydro.ru', port=443): Max retries exceeded with url: / (Caused by ConnectTimeoutError(<HTTPSConnection(host='zakupki.rushydro.ru', port=443) at 0x7742073742d0>, 'Connection to zakupki.rushydro.ru timed out. (connect timeout=30)'))
-Фабрикант      HTTP 200    293772 байт
+ЭТП ГПБ        HTTP 200    888361 байт
+ЕИС            HTTP 434     42971 байт  проверка браузера пройдена за 0.3 с (fast, сложность 5)
+РусГидро       НЕДОСТУПНО: ConnectTimeout: HTTPSConnectionPool(host='zakupki.rushydro.ru', port=443): Max retries exceeded with url: / (Caused by ConnectTimeoutError(<HTTPSConnection(host='zakupki.rushydro.ru', port=443) at 0x7b14ab7147d0>, 'Connection to zakupki.rushydro.ru timed out. (connect timeout=30)'))
+Фабрикант      HTTP 200    293730 байт
