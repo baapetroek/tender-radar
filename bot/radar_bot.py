@@ -937,8 +937,11 @@ def reorganize_templates(spec_path, slug, dry=False):
                 problems.append(f'{what} «{name}»: шаблон не найден')
             return got
 
-        def heirs(tid, field):  # наследники, которые берут поле у этого шаблона
-            return [t['id'] for t in tpls if t.get('inheritFrom') == tid and field not in t]
+        off_ids = set(spec.get('off') or [])
+
+        def heirs(tid, field):  # действующие наследники, которые берут поле у этого шаблона (выключенные и тестовые не в счёт)
+            return [t['id'] for t in tpls if t.get('inheritFrom') == tid and field not in t
+                    and t.get('on') is not False and t['id'] not in off_ids and t.get('group') != 'test']
 
         for tid in spec.get('off') or []:
             t = next((x for x in tpls if x.get('id') == tid), None)

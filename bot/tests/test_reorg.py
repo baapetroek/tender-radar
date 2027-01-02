@@ -77,6 +77,18 @@ class TestReorg(unittest.TestCase):
             self.assertEqual(open(os.path.join(self.d, 'templates.enc.json')).read(), before)
         self.assertEqual(self.pushed, [])
 
+    def test_off_and_test_heirs_ignored(self):
+        doc = decrypt_file(os.path.join(self.d, 'templates.enc.json'), 'pw')
+        doc['templates'] += [{'id': 'h1', 'name': 'Тест_Урал', 'inheritFrom': 'ural', 'group': 'test'},
+                             {'id': 'h2', 'name': 'Дубль', 'inheritFrom': 'dil'}]
+        json.dump(encrypt_obj(doc, 'pw'), open(os.path.join(self.d, 'templates.enc.json'), 'w'))
+        json.dump({'off': ['h2'], 'exclude_add': {'Дилерство': ['220 кв']},
+                   'customers': {'Поставка ЛЭ/Урал': [{'inn': '5', 'name': 'В'}]}}, open(self.spec, 'w'))
+        out = self.run_it()
+        self.assertIn('выключен h2', out)
+        t = {x['id']: x for x in decrypt_file(os.path.join(self.d, 'templates.enc.json'), 'pw')['templates']}
+        self.assertEqual([c['inn'] for c in t['ural']['customers']], ['5'])
+
     def test_inherited_exclude_kept(self):
         doc = decrypt_file(os.path.join(self.d, 'templates.enc.json'), 'pw')
         for t in doc['templates']:
