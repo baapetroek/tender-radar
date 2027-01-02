@@ -906,6 +906,96 @@ def install_template(tid, slug, replace=False):
     print(f'Шаблон {done}:', new['name'], '— обновите страницу сайта; закупки появятся после ближайшего прогона')
 
 
+def reorganize_templates(spec_path, slug, dry=False):
+    """Разовая команда пользователя (решение 01.01.2027). Описание — JSON-файл ВНЕ репозитория (списки заказчиков по шаблонам
+    не публикуются открыто): off — id шаблонов-дублей выключить, exclude_add — дописать исключения, customers — поставить
+    списки заказчиков шаблонам с этими названиями. Остальное не трогается; повтор ничего не меняет. В вывод — только числа.
+    Останавливается без записи, если имя не найдено или изменение задело бы шаблоны-наследники (inheritFrom, custDropInn)."""
+    from radar.matcher import norm_name, resolve
+    pw = os.environ.get('RADAR_PASSWORD')
+    if not pw:
+        sys.exit('Нет RADAR_PASSWORD (см. /etc/tender-radar.env)')
+    spec = json.load(open(spec_path, encoding='utf-8'))
+    lk = paths.lock('run.lock')  # прогон пишет в ту же рабочую копию
+    if lk is None:
+        sys.exit('Идёт прогон робота — повторите через несколько минут')
+    try:
+        repo = os.environ.get('RADAR_DIR', '/opt/tender-radar/repo')
+        sync_repo(repo, slug, os.environ.get('GITHUB_TOKEN', ''))
+        path = os.path.join(repo, 'templates.enc.json')
+        doc = decrypt_file(path, pw)
+        tpls = doc['templates']
+        resolved = resolve(tpls)
+        by_name = {}
+        for t in tpls:
+            by_name.setdefault(norm_name(t.get('name')), []).append(t)
+        lines, problems, changed = [], [], False
+
+        def targets(name, what):
+            got = by_name.get(norm_name(name)) or []
+            if not got:
+                problems.append(f'{what} «{name}»: шаблон не найден')
+            return got
+
+        def heirs(tid, field):  # наследники, которые берут поле у этого шаблона
+            return [t['id'] for t in tpls if t.get('inheritFrom') == tid and field not in t]
+
+        for tid in spec.get('off') or []:
+            t = next((x for x in tpls if x.get('id') == tid), None)
+            if t is None:
+                problems.append(f'выключить {tid}: нет такого шаблона')
+            elif heirs(tid, 'on'):
+                problems.append(f'выключить {tid}: от него наследуют другие шаблоны ({len(heirs(tid, "on"))})')
+            elif t.get('on') is not False:
+                t['on'] = False
+                changed = True
+                lines.append(f'выключен {tid}')
+            else:
+                lines.append(f'{tid} уже выключен')
+        for name, words in (spec.get('exclude_add') or {}).items():
+            for t in targets(name, 'исключения'):
+                if heirs(t['id'], 'exclude'):
+                    problems.append(f'исключения «{name}»: от шаблона наследуют исключения другие шаблоны')
+                    continue
+                ex = list(resolved[t['id']].get('exclude') or [])  # с учётом inheritFrom: унаследованные не теряются
+                low = {w.lower() for w in ex}
+                add = [w for w in words if w.lower() not in low]
+                if add:
+                    t['exclude'] = ex + add
+                    changed = True
+                lines.append(f'исключения «{name}»: добавлено {len(add)}')
+        for name, cus in (spec.get('customers') or {}).items():
+            for t in targets(name, 'заказчики'):
+                if heirs(t['id'], 'customers') or t.get('custDropInn'):
+                    problems.append(f'заказчики «{name}»: у шаблона наследники или исключённые заказчики — меняйте на сайте')
+                    continue
+                cur = resolved[t['id']].get('customers') or []
+                old = {c.get('inn') for c in cur if c.get('inn')}
+                new = {c['inn'] for c in cus}
+                no_inn = sum(1 for c in cur if not c.get('inn'))
+                if old != new or no_inn or len(cur) != len(cus):
+                    t['customers'] = [dict(c) for c in cus]
+                    changed = True
+                lines.append(f'заказчики «{name}»: было {len(cur)}, стало {len(cus)}, добавлено {len(new - old)}, '
+                             f'убрано {len(old - new) + no_inn}')
+        print('\n'.join(lines + problems))
+        if problems:
+            sys.exit('Остановлено, ничего не записано: исправьте описание или шаблоны')
+        if not changed:
+            print('Изменений нет')
+            return
+        if dry:
+            print('Проверка (--dry-run): ничего не записано')
+            return
+        with open(path, 'w') as fh:
+            # соль как у data.enc.json: сайт расшифровывает templates одним ключом с данными
+            json.dump(encrypt_obj(doc, pw, file_salt(os.path.join(repo, 'data.enc.json')) or file_salt(path)), fh)
+        push(repo, ['templates.enc.json'], 'Шаблоны перестроены по решению 01.01.2027')
+        print('Шаблоны записаны — обновите страницу сайта во всех вкладках; распределение закупок — после ближайшего прогона')
+    finally:
+        lk.close()
+
+
 def daily_xlsx():
     """Только читает данные (опубликованные на GitHub, запасной путь — рабочая копия), поэтому run.lock не берёт."""
     from radar import daily, kontur_sheet
@@ -954,6 +1044,7 @@ def main():
     ap.add_argument('--vault-check', action='store_true', help='проверить, что робот открывает хранилище логинов (без вывода секретов)')
     ap.add_argument('--install-template', metavar='ID', help='добавить встроенный шаблон (например dilerstvo-klod) в templates.enc.json; существующий не перезаписывается без --replace')
     ap.add_argument('--replace', action='store_true', help='вместе с --install-template: заменить уже установленный шаблон встроенным (правки с сайта в нём пропадут)')
+    ap.add_argument('--reorganize-templates', metavar='SPEC', help='разовая перестройка шаблонов по JSON-описанию вне репозитория (с --dry-run — только показать числа)')
     ap.add_argument('--tg-loop', action='store_true', help='служба Telegram-бота: команды из группы каждые 20 с')
     ap.add_argument('--sheet-export', action='store_true', help='выгрузить актуальные закупки для Google-таблицы и выйти')
     ap.add_argument('--kontur-sheet', action='store_true', help='закупки радара за 2 суток — в таблицу сверки с Контуром (служба tender-radar-kontur)')
@@ -992,6 +1083,8 @@ def main():
 
     if a.install_template:
         return install_template(a.install_template, slug, a.replace)
+    if a.reorganize_templates:
+        return reorganize_templates(a.reorganize_templates, slug, a.dry_run)
     if a.vault_check:
         print(vault_check())
         return
