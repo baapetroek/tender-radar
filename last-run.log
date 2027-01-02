@@ -1,0 +1,32 @@
+2027-01-02 16:01:21,607 INFO Пометки: отслеживается 2 закупок
+2027-01-02 16:01:21,637 INFO Образцы для поиска похожих: 0
+2027-01-02 16:01:21,644 INFO Обучение на пометках: нужных 7, ненужных 77 (нужно минимум 8 каждого вида)
+2027-01-02 16:01:23,259 INFO Логины площадок: 22 записей: Фабрикант 2, Росэлторг 2, Газпром нефть 1, ТМК 1, ТЭК-Торг 1, Комита 1, МЦУ (tender.mcy-1.ru) 1, Tender.Pro 1, АО Теласи 1, Теласи закупки 1, B2B-Center 1, МТС закупки 1, ЭТП torgi82 1, ЭТП РФ (safe223) 1, ФосАгро 1, Березка (agregatoreat.ru) 1, Bicotender 1, onlinecontract.ru 1, ЭЛТОРГ-ЗАКУПКИ 1, Bidzaar 1
+2027-01-02 16:01:23,263 INFO Шаблонов: 18, запросов: ключевые слова 93, заказчики 63, ИНН 67
+2027-01-02 16:01:23,263 INFO Tender.Pro: отключено: закупки через ЕИС — площадка не опрашивается
+2027-01-02 16:01:23,263 INFO Мягкий лимит площадки: 15 мин, свои: ЕИС 25 мин, ТЭК-Торг 26 мин
+2027-01-02 16:01:23,265 INFO ЕИС: начинаю с запроса 1 из 160
+2027-01-02 16:09:16,182 INFO ЕИС: проверено запросов 160 из 160, следующий прогон начнёт с 1
+2027-01-02 16:12:24,647 INFO ЕИС: получено 6984, подходит 595 (499 с)
+2027-01-02 16:12:25,968 INFO ТЭК-Торг: получено 8473, подходит 102 (429 с)
+2027-01-02 16:12:33,117 INFO РАД: получено 713, подходит 90 (80 с)
+2027-01-02 16:12:33,876 INFO B2B-Center: получено 360, подходит 39 (89 с)
+2027-01-02 16:12:34,531 INFO Bidzaar: получено 1625, подходит 0 (13 с)
+2027-01-02 16:12:34,625 INFO Фабрикант: получено 750, подходит 0 (155 с)
+2027-01-02 16:12:40,101 INFO Росэлторг: получено 2545, подходит 409 (551 с)
+2027-01-02 16:12:41,802 INFO ЭТП ГПБ: получено 2708, подходит 85 (145 с)
+2027-01-02 16:12:42,128 INFO ЭТП ТМК: получено 413, подходит 20 (38 с)
+2027-01-02 16:12:42,128 INFO Поля РАД: currencyCode, customerOkato, customerOkatoCode, demandEndDate{date,time,timezone}, eisNumber, etpNumber, isCloseOffer, isDeposit, isElectronicOffer, isJointOffer, isOnlyForAuthorizedUser, isOnlyForInvitedUser, isOnlyRadMarket, isPurchaseInESSMSP, isQuantityUndefinable, isSmsp, isSubcontractor, lotNumber, offerType, offerUuid, organizationOkatoCode, organizationShortTitle, organizationTitle, price, priceInfo, publicationDate{date,time,timezone}, purchaseCategory, purchaseCategoryCode, purchaseMethod, regionOkato, regionOkatoCode, sectionCode, status, statusGroup, title, titleOffer, uuid
+2027-01-02 16:12:42,128 INFO Поля B2B-Center: additional_stage, date_actual, date_published, description, is_favorite, is_participant, is_recommended, is_simple_purchase, org_name_short, org_name_url, price, region, regions_count, snippet, sphinx_id, tags, tags_list, time_rest, trade_id, url, volume{count,type,units}
+2027-01-02 16:12:42,129 INFO Поля ТЭК-Торг: dates{datePublished}, etp, geoPoints, id, inn, kpp, okpd2, okved2, organizerName, registryNumber, remoteId, sectionAlias, securityDepositEnabled, smallBiz, statusLots, statusName, subsectionAlias, sumPrice, timeToEndRegistration, title, typeCustomName, typeName
+2027-01-02 16:12:42,129 INFO Поля Bidzaar: acceptanceEndDate, companyId, companyName, deliveryAddresses, favorite, finishDate, id, name, number, openType, participantBusinessStatus, procedureType, publishDate, status, tradingType
+2027-01-02 16:12:42,129 INFO Поля ЭТП ТМК: application_explain_requests_answer, applics_count, currency_description, currency_name, date_published, date_reduction, frm, from_soap, has_grant_access, id, is_import, logistic, lots, organizer_contragent_id, organizer_user_id, pending_doc_request_number, price_reduction, private, procedure_type, proposition_accreditation_required, registry_number, request_number, request_result_number, separate_registration, short_name, stage, title, total_price, with_first_parts
+2027-01-02 16:12:42,129 INFO Разделы ТЭК-Торг: bi_44fz 479 (etp: BI 44ФЗ); bi_223fz 974 (etp: BI 223ФЗ); 44fz 969; zakupki 2377; sale_arrest 3; market 512; ncm 1609 (etp: НЦМиКЦ); interrao 516; nornikel 331 (etp: Норникель); irkutskoil_pko 3 (etp: Иркутская нефтяная компания (ИНК) ПКО); sale 519; rosnefttkp 101; irkutskoil 21 (etp: Иркутская нефтяная компания (ИНК)); rosneft 55; sale178 4
+2027-01-02 16:12:42,142 INFO Ссылки на площадку вместо ЕИС: 12
+2027-01-02 16:12:46,489 INFO Итоги: проверено 2, отправлено протоколов 0, файлов для сайта сохранено 0 (0.0 МБ)
+2027-01-02 16:12:46,873 INFO Регион определён у 416 из 438 закупок; по адресу из названия — 0, по КПП — 69, по ИНН — 12, по номеру ЕИС с другой площадки — 0 (геокодер: новых запросов 0, из кэша 0); без региона: ЭТП ТМК 20, B2B-Center 2
+2027-01-02 16:12:46,992 INFO Архив завершённых: 2550 (новых 1)
+2027-01-02 16:12:46,992 INFO Предварительный отбор: 0, по отбору: 5
+2027-01-02 16:12:46,993 INFO Итого 438 закупок (новых 2, сохранено со старых площадок 11, убрано с отключённых 0, отброшено не из России 108, старых без срока подачи 1561). Не ответили: —
+2027-01-02 16:12:52,607 INFO Отправлено на GitHub
+2027-01-02 16:12:58,551 INFO Для Google-таблицы выгружено 436 актуальных закупок
