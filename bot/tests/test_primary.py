@@ -88,6 +88,12 @@ class TestClassifier(unittest.TestCase):
         self.assertTrue(SALE.search('реализация проектора б/у'))
         self.assertFalse(SALE.search('реализация мероприятий по реконструкции пс'))
 
+    def test_no_catastrophic_backtracking(self):
+        import time
+        for t in ('комплексный ' * 40 + 'трансформатор', 'Поставка ' + 'полного ' * 40 + 'х', 'а' * 100000, ('ремонт, ' * 2000)):
+            t0 = time.time(); is_supply(t); is_works(t)
+            self.assertLess(time.time() - t0, 1.0, t[:40])
+
     def test_matcher_not_sale(self):  # «реализация мероприятий» — не продажа имущества
         m = Matcher([{'id': 'w', 'name': 'Работы СЗ', 'keywords': ['реконструкция']}])
         self.assertEqual(m.match({'t': 'Реализация мероприятий по реконструкции ПС'}), ['w'])
